@@ -4,10 +4,22 @@ use super::*;
 
 impl App {
     pub(crate) fn show_toast(&mut self, text: String, ctx: &egui::Context) {
+        self.show_toast_for(text, TOAST_SECONDS, false, ctx);
+    }
+
+    /// Shows a toast for `seconds`; a `warning` isn't hidden by the
+    /// toasts after it.
+    pub(crate) fn show_toast_for(
+        &mut self,
+        text: String,
+        seconds: f64,
+        warning: bool,
+        ctx: &egui::Context,
+    ) {
         self.toast = Some(Toast {
             text,
-            until: ctx.input(|i| i.time) + TOAST_SECONDS,
-            warning: false,
+            until: ctx.input(|i| i.time) + seconds,
+            warning,
         });
     }
 
@@ -33,6 +45,7 @@ impl App {
         let Some((too_big, working)) = &self.too_big else {
             return;
         };
+        let now = ctx.input(|i| i.time);
         let mut make_smaller = false;
         let mut close = false;
         egui::Area::new(egui::Id::unique("too big"))
@@ -48,7 +61,9 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(14, 10))
                     .show(ui, |ui| {
                         ui.set_max_width(card_width(ctx));
-                        if let Some(warning) = self.toast.as_ref().filter(|t| t.warning) {
+                        if let Some(warning) =
+                            self.toast.as_ref().filter(|t| t.warning && t.until > now)
+                        {
                             ui.label(RichText::new(&warning.text).size(14.0));
                             ui.add_space(4.0);
                         }

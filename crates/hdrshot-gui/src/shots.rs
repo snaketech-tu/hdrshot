@@ -147,7 +147,11 @@ impl App {
             let in_front = restored || (!self.hidden && ctx.input(|i| i.focused));
             match outcome {
                 Ok(shot) => {
-                    let note = saved_note(&shot, self.settings.after_screenshot);
+                    let note = saved_note(
+                        &shot,
+                        self.settings.after_screenshot(),
+                        !self.settings.save_folder_missing(),
+                    );
                     self.screenshot_note(note, in_front, ctx);
                     // A watch folder that holds it reports it already: the
                     // watch includes subfolders, such as a game's.
@@ -225,11 +229,7 @@ impl App {
                 } else {
                     SAVED_TOAST_SECONDS
                 };
-                self.toast = Some(Toast {
-                    text: note.toast,
-                    until: ctx.input(|i| i.time) + seconds,
-                    warning: note.warning,
-                });
+                self.show_toast_for(note.toast, seconds, note.warning, ctx);
                 if !in_front && !self.hidden {
                     ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
                         egui::UserAttentionType::Informational,
@@ -370,11 +370,7 @@ impl App {
     }
 
     fn long_toast(&mut self, text: String, ctx: &egui::Context) {
-        self.toast = Some(Toast {
-            text,
-            until: ctx.input(|i| i.time) + PASTE_TOAST_SECONDS,
-            warning: false,
-        });
+        self.show_toast_for(text, PASTE_TOAST_SECONDS, false, ctx);
     }
 
     /// The shortcut and the folder, on the Settings page.
@@ -541,11 +537,12 @@ impl App {
         }
 
         theme::row_label(ui, "After a screenshot");
+        let mut after = s.after_screenshot();
         egui::ComboBox::from_id_salt("after screenshot")
-            .selected_text(s.after_screenshot.label())
+            .selected_text(after.label())
             .show_ui(ui, |ui| {
-                for after in AfterShot::ALL {
-                    ui.selectable_value(&mut s.after_screenshot, after, after.label());
+                for choice in AfterShot::ALL {
+                    ui.selectable_value(&mut after, choice, choice.label());
                 }
             })
             .response
@@ -553,6 +550,7 @@ impl App {
                 "Once converted: copy it, ready to paste into Discord, show it in \
                  Explorer, or neither",
             );
+        s.after_screenshot = Some(after);
         ui.end_row();
 
         ui.label("");
@@ -575,15 +573,19 @@ struct Note {
 }
 
 /// What to say about `shot` once saved; `after` is what happens once it
-/// is converted.
-fn saved_note(shot: &screenshot::Shot, after: AfterShot) -> Note {
-    let of = if shot.game == "Desktop" {
-        "the desktop"
-    } else {
-        &shot.game
+/// is converted, and `convert` whether it can be converted right away.
+fn saved_note(shot: &screenshot::Shot, after: AfterShot, convert: bool) -> Note {
+    let desktop = shot.game == "Desktop";
+    let title = match shot.area {
+        Area::Region if desktop => "Saved a region of the screen".to_owned(),
+        Area::Region => format!("Saved a region of {}", shot.game),
+        Area::Screen if desktop => "Saved a screenshot of the whole screen".to_owned(),
+        _ if desktop => "Saved a screenshot of the desktop".to_owned(),
+        _ => format!("Saved a screenshot of {}", shot.game),
     };
-    let title = format!("Saved a screenshot of {of}");
     let next = match after {
+        // It waits in the list, as converting needs that folder.
+        _ if !convert => "Choose a folder to save converted images in, then click Convert.",
         AfterShot::Copy => "Converting it and copying it for Discord.",
         AfterShot::Reveal => "Converting it, then showing it in its folder.",
         AfterShot::Nothing => "Converting it now.",
@@ -629,18 +631,56 @@ mod tests {
 
     #[test]
     fn saved_note_names_the_game() {
-        let note = saved_note(&shot("Cyberpunk 2077", true), AfterShot::Copy);
+        let note = saved_note(&shot("Cyberpunk 2077", true), AfterShot::Copy, true);
         assert_eq!(note.title, "Saved a screenshot of Cyberpunk 2077");
         assert_eq!(note.toast, note.title);
         assert_eq!(note.text, "Converting it and copying it for Discord.");
         assert!(!note.warning);
-        let desktop = saved_note(&shot("Desktop", true), AfterShot::Nothing);
+        let desktop = saved_note(&shot("Desktop", true), AfterShot::Nothing, true);
         assert_eq!(desktop.title, "Saved a screenshot of the desktop");
+        assert_eq!(desktop.text, "Converting it now.");
+    }
+
+    #[test]
+    fn saved_note_says_how_much_was_saved() {
+        let note = |game: &str, area: Area| {
+            let shot = screenshot::Shot {
+                area,
+                ..shot(game, true)
+            };
+            saved_note(&shot, AfterShot::Copy, true).title
+        };
+        assert_eq!(
+            note("Elden Ring", Area::Region),
+            "Saved a region of Elden Ring"
+        );
+        assert_eq!(
+            note("Desktop", Area::Region),
+            "Saved a region of the screen"
+        );
+        assert_eq!(
+            note("Desktop", Area::Screen),
+            "Saved a screenshot of the whole screen"
+        );
+        // A game in full screen fills it anyway.
+        assert_eq!(
+            note("Elden Ring", Area::Screen),
+            "Saved a screenshot of Elden Ring"
+        );
+    }
+
+    #[test]
+    fn saved_note_says_when_it_cant_be_converted_yet() {
+        let note = saved_note(&shot("Elden Ring", true), AfterShot::Copy, false);
+        assert_eq!(
+            note.text,
+            "Choose a folder to save converted images in, then click Convert."
+        );
     }
 
     #[test]
     fn saved_note_says_when_hdr_is_off() {
-        let note = saved_note(&shot("Elden Ring", false), AfterShot::Copy);
+        let note = saved_note(&shot("Elden Ring", false), AfterShot::Copy, true);
         assert_eq!(note.title, "Saved a screenshot of Elden Ring");
         assert_eq!(note.text, HDR_OFF);
         assert!(

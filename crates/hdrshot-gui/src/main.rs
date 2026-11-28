@@ -192,6 +192,13 @@ struct App {
     watched: (Sender<PathBuf>, Receiver<PathBuf>),
     /// Those not converted yet, waiting for the running batch to end.
     waiting: Vec<PathBuf>,
+    /// Screenshots hdrshot took that were in a batch with other files,
+    /// converted as a batch of their own once that one ends (see
+    /// `App::start_some`). Dropped when it is stopped or cancelled.
+    deferred: Vec<PathBuf>,
+    /// Whether the next screenshot batch leaves the clipboard alone, as
+    /// the batch it was set aside from copied already.
+    keep_clipboard: bool,
     /// `egui` time when the last of them arrived.
     last_arrival: f64,
     /// The icon in the tray, while hdrshot keeps running with its window
@@ -237,7 +244,8 @@ impl App {
         listener: Option<single::Listener>,
         updated: bool,
     ) -> Self {
-        let settings: Settings = storage::load(SETTINGS_KEY).unwrap_or_default();
+        let mut settings: Settings = storage::load(SETTINGS_KEY).unwrap_or_default();
+        settings.settle();
         let hidden = launch == single::Launch::Tray && settings.tray && tray::SUPPORTED;
         let (open, opened) = channel();
         let watched = channel();
@@ -290,6 +298,8 @@ impl App {
             watch_paused: false,
             watched,
             waiting: Vec::new(),
+            deferred: Vec::new(),
+            keep_clipboard: false,
             last_arrival: 0.0,
             tray: None,
             tray_failed: false,

@@ -18,12 +18,15 @@ new file in the watch folder.
   Windows**, which turns on both settings under Background; **Not now**
   hides it for good.
 - **Capture**, under **Screenshots** in Settings, picks what the shortcut
-  saves: **Window** (the default) saves the window in front, usually the
-  game, and **Whole screen** saves the screen that window is on. The camera
-  button at the top of the window takes what is behind it, after the
-  window gets out of the way, and **Take an HDR screenshot** in the tray
-  icon's menu always takes the whole screen the mouse pointer is on. You can
-  also pick another shortcut (Ctrl+PrtScn, Shift+PrtScn) or turn it off.
+  saves: **Game window** (the default) saves the window in front, usually
+  the game, and **Whole screen** saves the screen that window is on. The
+  camera button at the top of the window takes what is behind it, after
+  the window gets out of the way, and **Take an HDR screenshot** in the
+  tray icon's menu always takes the whole screen the mouse pointer is on.
+  You can also pick another shortcut (Ctrl+PrtScn, Shift+PrtScn or
+  Ctrl+Alt+PrtScn) or turn it off. Ctrl+Alt+PrtScn is the region
+  shortcut's default, so taking it for this one means choosing another
+  region shortcut.
 - **Region.** A second shortcut, **Ctrl+Alt+PrtScn** by default, freezes
   the screen the mouse pointer is on. Drag a box around the part you want
   to save just that part in HDR, or click a window to save that window.
@@ -38,15 +41,21 @@ new file in the watch folder.
   Settings: an HDR format and an SDR format, as for converting, or **Same
   as converting** to follow the batch settings. So screenshots can always
   become, for example, HDR AVIF and SDR JPEG, whatever you pick for the
-  files you convert by hand. Where they are saved, the names and
-  fine-tuning stay as for converting. Every JPEG XR file in the screenshot
-  folder counts as a screenshot, also when you convert it again later;
-  converted together with other files, the screenshots follow as a batch
-  of their own.
+  files you convert by hand. Where they are saved and fine-tuning stay as
+  for converting, and so do the names, except that an HDR and an SDR file
+  saved in the same folder always end in `_hdr` and `_sdr` to tell them
+  apart. Every JPEG XR file in the screenshot folder counts as a
+  screenshot, also when you convert it again later; converted together
+  with other files, the screenshots follow as a batch of their own once
+  the others are done. **Replace the original** never moves these JPEG XR
+  files to the Recycle Bin, as the gallery and converting again need them.
 - **After a screenshot**: **Copy for Discord** (the default) puts the
   converted image on the clipboard, ready to paste, **Open the folder**
   shows it in Explorer, and **Nothing** does neither. For screenshots this
-  takes the place of **Copy the last converted image**. A notification
+  takes the place of **Copy the last converted image**; after an update
+  from 2.4.0 with that turned off, it starts out as **Nothing**. When
+  screenshots follow other files in one batch and that batch copied its
+  image, theirs isn't copied over it. A notification
   confirms each capture: in the window when it is in front, otherwise as a
   Windows notification from the tray icon. Without the tray icon, the
   taskbar button flashes instead. **Shutter sound** plays a soft click;
@@ -93,7 +102,8 @@ new file in the watch folder.
   Bin (the Trash on macOS and Linux) once all of its files are saved, so
   only the converted files are left in the folder and the original can
   still be restored. Images that fail, or whose files already existed, are
-  kept, and so is everything when you stop a batch. It is off by default;
+  kept, and so is everything when you stop a batch. hdrshot's own
+  screenshots are always kept (see Screenshot output). It is off by default;
   the button for the steps after converting, under the file list, shows
   whether originals are kept or replaced.
 - **Watch folder**, in Settings, converts each image saved to

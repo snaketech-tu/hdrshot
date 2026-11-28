@@ -31,7 +31,10 @@ pub(crate) enum Shortcut {
 }
 
 impl Shortcut {
-    /// The choices, in the order the Settings page offers them.
+    /// The choices, in the order the Settings page offers them, for both
+    /// shortcuts. Ctrl+Alt+PrtScn, the region shortcut's default, stays a
+    /// choice for the screenshot shortcut, which 2.4.0 offered it for; the
+    /// region shortcut then says to choose another.
     pub(crate) const ALL: [Self; 5] = [
         Self::CtrlShiftPrintScreen,
         Self::CtrlPrintScreen,
@@ -97,6 +100,18 @@ pub(crate) struct Options {
     pub(crate) area: Area,
     /// Save each game's screenshots in a subfolder named after it.
     pub(crate) game_folders: bool,
+}
+
+/// Refuses to take a screenshot without a folder for it, as the
+/// shortcut's thread has before the app has passed it one, rather than
+/// saving it wherever hdrshot was started.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn check_folder(options: &Options) -> Result<(), String> {
+    if options.folder.as_os_str().is_empty() {
+        Err("Choose a folder for screenshots in Settings".to_owned())
+    } else {
+        Ok(())
+    }
 }
 
 /// A screenshot saved.
@@ -529,8 +544,8 @@ pub(crate) mod imp {
     use windows::core::{GUID, HSTRING, Interface, PCWSTR, PWSTR, w};
 
     use super::{
-        Area, Frame, Options, Rect, Rotation, Shortcut, Shot, Taken, Target, file_stem, game_name,
-        is_shell_class, rotate, shot_folder, window_area,
+        Area, Frame, Options, Rect, Rotation, Shortcut, Shot, Taken, Target, check_folder,
+        file_stem, game_name, is_shell_class, rotate, shot_folder, window_area,
     };
 
     /// The hotkey's id for the thread.
@@ -637,6 +652,7 @@ pub(crate) mod imp {
     /// Takes a screenshot of `target` as the options say and saves it as
     /// JPEG XR.
     pub fn take(target: Target, options: &Options) -> Taken {
+        check_folder(options)?;
         // SAFETY: initializes COM for this thread, as WIC needs; the window
         // calls only read.
         let (monitor, window) = unsafe {
@@ -678,12 +694,13 @@ pub(crate) mod imp {
 
     /// Saves `frame` into `folder`, which is made if need be, as a JPEG XR
     /// file named after `game` and the time. Returns the file's path.
-    /// The shutter sounds here, as soon as the picture is kept, rather
-    /// than once the file is written.
+    /// The shutter sounds once the folder is there, before the file is
+    /// encoded, so it comes right away but not for a capture that can't
+    /// be kept.
     pub fn save(frame: &Frame, folder: &Path, game: &str) -> Result<PathBuf, String> {
-        crate::sound::shutter();
         std::fs::create_dir_all(folder)
             .map_err(|e| format!("Can't make {}: {e}", folder.display()))?;
+        crate::sound::shutter();
         // SAFETY: fills a plain struct.
         let now = unsafe { GetLocalTime() };
         let stem = file_stem(
@@ -1309,6 +1326,17 @@ mod tests {
         assert_eq!(game_name("game.exe", "", "Title"), "Title");
         assert_eq!(game_name("  ", "", ""), "Desktop");
         assert_eq!(game_name("", "", "???"), "Desktop");
+    }
+
+    #[test]
+    fn no_screenshot_without_a_folder() {
+        let mut options = Options::default();
+        assert_eq!(
+            check_folder(&options),
+            Err("Choose a folder for screenshots in Settings".to_owned())
+        );
+        options.folder = PathBuf::from("shots");
+        assert_eq!(check_folder(&options), Ok(()));
     }
 
     #[test]

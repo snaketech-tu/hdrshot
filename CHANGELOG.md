@@ -15,7 +15,8 @@
   example, HDR AVIF and SDR JPEG, whatever the batch settings are. This
   holds for every JPEG XR file in the screenshot folder, also when
   converted again.
-- **After a screenshot**: **Copy for Discord** (the default), **Open the
+- **After a screenshot**: **Copy for Discord** (the default, or **Nothing**
+  when **Copy the last converted image** was turned off), **Open the
   folder** or **Nothing**. A notification confirms each capture, as a
   Windows notification when the window isn't in front, with an optional
   shutter sound (off by default).

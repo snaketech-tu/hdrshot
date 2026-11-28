@@ -55,7 +55,7 @@ impl App {
         !self.files.is_empty()
             && !self.running()
             && self.asking.is_none()
-            && (!self.settings.save_to_folder || self.settings.output_dir.is_some())
+            && !self.settings.save_folder_missing()
     }
 
     /// Converts every listed file.
@@ -80,7 +80,10 @@ impl App {
         if !screenshots && !shots.is_empty() {
             for i in shots {
                 self.files[i].status = Status::Waiting;
-                self.waiting.push(self.files[i].path.clone());
+                let path = self.files[i].path.clone();
+                if !self.deferred.contains(&path) {
+                    self.deferred.push(path);
+                }
             }
             indices = others;
         }
@@ -164,17 +167,24 @@ impl App {
         self.notice = None;
         // Undo would put rows back between the batch's rows.
         self.removed = None;
+        // Screenshots set aside from a batch that copied leave its copy
+        // on the clipboard.
+        let keep_clipboard = std::mem::take(&mut self.keep_clipboard);
         let copy = if screenshots {
-            self.settings.after_screenshot == AfterShot::Copy
+            self.settings.after_screenshot() == AfterShot::Copy && !keep_clipboard
         } else {
             self.settings.copy_to_clipboard
         };
+        self.batch.copies = copy;
         let clipboard = copy.then(|| self.clipboard.clone());
+        // The gallery, Ctrl+V and Convert again need the JPEG XR files of
+        // hdrshot's own screenshots, so those are never moved away.
+        let trash = self.settings.trash_originals && !screenshots;
         self.job = Some(Job::start(
             files,
             self.batch_options(existing, screenshots),
             clipboard,
-            self.settings.trash_originals,
+            trash,
             ctx.clone(),
         ));
     }
@@ -233,7 +243,7 @@ impl App {
             let quiet = self.batch.screenshots && self.batch.outcome() != Outcome::Problem;
             if self.batch.screenshots
                 && !self.batch.stopped
-                && self.settings.after_screenshot == AfterShot::Reveal
+                && self.settings.after_screenshot() == AfterShot::Reveal
                 && let Some(output) = &self.batch.last_output
             {
                 show_in_folder(output);
@@ -249,10 +259,35 @@ impl App {
             if !quiet {
                 self.notify_batch(ctx);
             }
+            self.start_deferred(ctx);
         } else {
             // For the time left and the progress between files.
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
             self.job = Some(job);
+        }
+    }
+
+    /// Once a batch has ended, converts the screenshots set aside from it
+    /// as a batch of their own: those still listed and waiting, and none
+    /// if it was stopped.
+    fn start_deferred(&mut self, ctx: &egui::Context) {
+        let deferred = std::mem::take(&mut self.deferred);
+        if self.batch.stopped || deferred.is_empty() {
+            return;
+        }
+        let indices: Vec<usize> = deferred
+            .iter()
+            .filter_map(|p| self.files.iter().position(|e| &e.path == p))
+            .filter(|&i| matches!(self.files[i].status, Status::Waiting))
+            .collect();
+        if indices.is_empty() || !self.can_convert() {
+            return;
+        }
+        self.keep_clipboard = self.batch.copies;
+        self.start_some(indices, ctx);
+        if self.asking.is_none() {
+            // Taken by the batch, or none started.
+            self.keep_clipboard = false;
         }
     }
 
@@ -322,6 +357,9 @@ impl App {
             );
         } else if cancel || modal.should_close() {
             self.asking = None;
+            // Nor the screenshots that were to follow it.
+            self.deferred.clear();
+            self.keep_clipboard = false;
         }
     }
 }
@@ -358,6 +396,8 @@ pub(crate) struct Batch {
     pub(crate) screenshots: bool,
     /// The last file written, the HDR one if made.
     pub(crate) last_output: Option<PathBuf>,
+    /// Whether the batch puts its last image on the clipboard.
+    pub(crate) copies: bool,
 }
 
 /// How a batch went, for the banner's icon.

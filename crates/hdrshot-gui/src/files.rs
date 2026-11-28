@@ -23,6 +23,9 @@ impl App {
             .map(|&i| (i, self.files.remove(i)))
             .collect();
         removed.reverse();
+        // Screenshots set aside to follow the batch stay out too.
+        self.deferred
+            .retain(|p| !removed.iter().any(|(_, entry)| &entry.path == p));
         self.selection.after_removal(&rows);
         self.removed = Some(Removed {
             rows: removed,

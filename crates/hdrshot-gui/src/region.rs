@@ -223,7 +223,9 @@ pub(crate) mod imp {
 
     use super::{Pick, drag_rect, fill_preview, label_place, pick, size_label};
     use crate::screenshot::imp::{app_window, capture, game_of, save, window_rect};
-    use crate::screenshot::{Area, Frame, Options, Rect, Shot, Taken, shot_folder, window_area};
+    use crate::screenshot::{
+        Area, Frame, Options, Rect, Shot, Taken, check_folder, shot_folder, window_area,
+    };
 
     /// The overlay closes by itself after this long without a choice, so
     /// it can never be stuck over the screen.
@@ -240,6 +242,9 @@ pub(crate) mod imp {
     /// Freezes the screen with the pointer, lets the user pick a part of it
     /// and saves that part as the options say. `None` when cancelled.
     pub fn take(options: &Options) -> Option<Taken> {
+        if let Err(e) = check_folder(options) {
+            return Some(Err(e));
+        }
         // SAFETY: initializes COM for this thread, as saving needs; the
         // pointer call only reads.
         let monitor = unsafe {

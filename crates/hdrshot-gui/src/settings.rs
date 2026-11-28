@@ -669,8 +669,10 @@ pub(crate) struct Settings {
     pub(crate) screenshot_mode: Option<Mode>,
     pub(crate) screenshot_hdr_format: Format,
     pub(crate) screenshot_sdr_format: SdrKind,
-    /// What happens once a screenshot is converted.
-    pub(crate) after_screenshot: AfterShot,
+    /// What happens once a screenshot is converted; see
+    /// [`Settings::after_screenshot`]. `None` in settings from before the
+    /// choice existed.
+    pub(crate) after_screenshot: Option<AfterShot>,
     /// Play a click when a screenshot is taken.
     pub(crate) shutter_sound: bool,
 }
@@ -713,6 +715,29 @@ impl Settings {
         options.sdr_format = self.screenshot_sdr_format.into();
         options.naming = self.naming_for(mode);
         options
+    }
+
+    /// Whether converted images go to a folder that isn't chosen yet, so
+    /// nothing can be converted.
+    pub(crate) fn save_folder_missing(&self) -> bool {
+        self.save_to_folder && self.output_dir.is_none()
+    }
+
+    /// What happens once a screenshot is converted. Until chosen, it
+    /// follows **Copy the last converted image**, which screenshots used
+    /// in 2.4.0, so turning that off then still leaves the clipboard alone.
+    pub(crate) fn after_screenshot(&self) -> AfterShot {
+        self.after_screenshot.unwrap_or(if self.copy_to_clipboard {
+            AfterShot::Copy
+        } else {
+            AfterShot::Nothing
+        })
+    }
+
+    /// Fixes the choices that follow others until made, once loaded, so
+    /// they stay as they are when those others change later.
+    pub(crate) fn settle(&mut self) {
+        self.after_screenshot = Some(self.after_screenshot());
     }
 
     /// What the output chip says, e.g. "HDR PNG + SDR JPEG".
@@ -816,7 +841,7 @@ impl Default for Settings {
             screenshot_mode: None,
             screenshot_hdr_format: Format::Png,
             screenshot_sdr_format: SdrKind::Png,
-            after_screenshot: AfterShot::Copy,
+            after_screenshot: None,
             shutter_sound: false,
         }
     }
@@ -1117,6 +1142,24 @@ mod tests {
         let sdr = s.screenshot_options(batch);
         assert_eq!(sdr.mode, OutputMode::Sdr);
         assert_eq!(name_preview(&input, &sdr), ["Game 2026-11-28 20-15-00.jpg"]);
+    }
+
+    #[test]
+    fn after_screenshot_follows_the_clipboard_setting_from_2_4_0() {
+        let copying: Settings = serde_json::from_str(r#"{"copy_to_clipboard": true}"#).unwrap();
+        assert_eq!(copying.after_screenshot(), AfterShot::Copy);
+        let mut off: Settings = serde_json::from_str(r#"{"copy_to_clipboard": false}"#).unwrap();
+        assert_eq!(off.after_screenshot(), AfterShot::Nothing);
+        // Once settled, turning copying back on doesn't change it.
+        off.settle();
+        off.copy_to_clipboard = true;
+        assert_eq!(off.after_screenshot(), AfterShot::Nothing);
+        // A choice made is kept, whatever copying is.
+        let chosen: Settings =
+            serde_json::from_str(r#"{"copy_to_clipboard": false, "after_screenshot": "Reveal"}"#)
+                .unwrap();
+        assert_eq!(chosen.after_screenshot(), AfterShot::Reveal);
+        assert_eq!(Settings::default().after_screenshot(), AfterShot::Copy);
     }
 
     #[test]

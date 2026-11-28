@@ -104,6 +104,8 @@ impl App {
                     .clicked()
                 {
                     job.cancel();
+                    // Nor the screenshots set aside to follow it.
+                    self.deferred.clear();
                 }
             });
             return;
