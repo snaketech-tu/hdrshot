@@ -25,8 +25,12 @@ new file in the watch folder.
   icon's menu always takes the whole screen the mouse pointer is on. You can
   also pick another shortcut (Ctrl+PrtScn, Shift+PrtScn) or turn it off.
 - **Region.** A second shortcut, **Ctrl+Alt+PrtScn** by default, freezes
-  the screen. Drag a box around the part you want to save just that part in
-  HDR; Escape cancels. It can be changed or turned off in Settings.
+  the screen the mouse pointer is on. Drag a box around the part you want
+  to save just that part in HDR, or click a window to save that window.
+  Escape or a right click cancels. **Take a region screenshot** in the tray
+  icon's menu does the same. **Region shortcut** under **Screenshots** in
+  Settings changes it or turns it off; it can't be the same as the
+  screenshot shortcut.
 - **Where they go.** Screenshots are saved in `Pictures\hdrshot`, in a
   folder per game (**Save in a folder per game**, on by default), named
   after the game and the time. **Save in** chooses another folder.
