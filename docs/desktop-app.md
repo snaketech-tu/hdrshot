@@ -26,7 +26,8 @@ new file in the watch folder.
   You can also pick another shortcut (Ctrl+PrtScn, Shift+PrtScn or
   Ctrl+Alt+PrtScn) or turn it off. Ctrl+Alt+PrtScn is the region
   shortcut's default, so taking it for this one means choosing another
-  region shortcut.
+  region shortcut. (If you had it here in 2.4.0, the region shortcut
+  starts as Ctrl+Shift+PrtScn.)
 - **Region.** A second shortcut, **Ctrl+Alt+PrtScn** by default, freezes
   the screen the mouse pointer is on. Drag a box around the part you want
   to save just that part in HDR, or click a window to save that window.

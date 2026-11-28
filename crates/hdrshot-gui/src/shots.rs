@@ -104,7 +104,7 @@ impl App {
                 *options = wanted;
             }
             let region = (
-                self.settings.region_shortcut,
+                self.settings.region_shortcut(),
                 self.settings.screenshot_shortcut,
             );
             let region_changed = self.shots.region_registered != Some(region);
@@ -259,6 +259,10 @@ impl App {
     /// Takes a screenshot of the screen with the pointer, once the tray
     /// menu has closed.
     pub(crate) fn screenshot_from_tray(&mut self, ctx: &egui::Context) {
+        // It would capture the region overlay, dimmed.
+        if region::showing() {
+            return;
+        }
         let _ = self.take_screenshot(Duration::from_millis(300), Target::Pointer, ctx);
     }
 
@@ -408,14 +412,14 @@ impl App {
 
             theme::row_label(ui, "Region shortcut");
             ui.vertical(|ui| {
-                let current = self.settings.region_shortcut;
+                let current = self.settings.region_shortcut();
                 egui::ComboBox::from_id_salt("region shortcut")
                     .selected_text(current.label())
                     .show_ui(ui, |ui| {
                         for shortcut in Shortcut::ALL {
                             ui.selectable_value(
                                 &mut self.settings.region_shortcut,
-                                shortcut,
+                                Some(shortcut),
                                 shortcut.label(),
                             );
                         }

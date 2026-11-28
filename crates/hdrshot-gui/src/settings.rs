@@ -608,6 +608,23 @@ pub(crate) fn size_summary(max_height: Option<u32>) -> String {
     max_height.map_or_else(|| "Source size".to_owned(), |h| format!("Up to {h}p"))
 }
 
+/// Reads a saved shortcut for an optional one.
+fn some_shortcut<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<screenshot::Shortcut>, D::Error> {
+    screenshot::Shortcut::deserialize(deserializer).map(Some)
+}
+
+/// Saves an optional shortcut as a plain one; only called with one.
+fn plain_shortcut<S: serde::Serializer>(
+    shortcut: &Option<screenshot::Shortcut>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    shortcut
+        .unwrap_or(screenshot::Shortcut::CtrlAltPrintScreen)
+        .serialize(serializer)
+}
+
 /// What the user picked last time. Tuning options are deliberately not
 /// remembered: every session starts out matching the original screenshots.
 #[derive(Serialize, Deserialize)]
@@ -654,8 +671,15 @@ pub(crate) struct Settings {
     pub(crate) tray_note_shown: bool,
     /// The shortcut that takes an HDR screenshot (Windows).
     pub(crate) screenshot_shortcut: screenshot::Shortcut,
-    /// The shortcut that takes a region screenshot (Windows).
-    pub(crate) region_shortcut: screenshot::Shortcut,
+    /// The shortcut that takes a region screenshot (Windows); see
+    /// [`Settings::region_shortcut`]. `None` in settings from before it
+    /// existed. Saved as a plain shortcut.
+    #[serde(
+        deserialize_with = "some_shortcut",
+        serialize_with = "plain_shortcut",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) region_shortcut: Option<screenshot::Shortcut>,
     /// Where screenshots are saved; `None` is `hdrshot` in Pictures.
     pub(crate) screenshot_dir: Option<PathBuf>,
     /// Whether screenshots show the window in front or the whole screen.
@@ -734,10 +758,28 @@ impl Settings {
         })
     }
 
+    /// The region shortcut. Until chosen, Ctrl+Alt+PrtScn, or the first
+    /// other choice when the screenshot shortcut has that, as 2.4.0 let
+    /// it, so that both work.
+    pub(crate) fn region_shortcut(&self) -> screenshot::Shortcut {
+        use screenshot::Shortcut;
+        self.region_shortcut.unwrap_or_else(|| {
+            let main = self.screenshot_shortcut;
+            if main != Shortcut::CtrlAltPrintScreen {
+                return Shortcut::CtrlAltPrintScreen;
+            }
+            Shortcut::ALL
+                .into_iter()
+                .find(|&s| s != main && s != Shortcut::Off)
+                .unwrap_or(Shortcut::Off)
+        })
+    }
+
     /// Fixes the choices that follow others until made, once loaded, so
     /// they stay as they are when those others change later.
     pub(crate) fn settle(&mut self) {
         self.after_screenshot = Some(self.after_screenshot());
+        self.region_shortcut = Some(self.region_shortcut());
     }
 
     /// What the output chip says, e.g. "HDR PNG + SDR JPEG".
@@ -833,7 +875,7 @@ impl Default for Settings {
             notify: true,
             tray_note_shown: false,
             screenshot_shortcut: screenshot::Shortcut::CtrlShiftPrintScreen,
-            region_shortcut: screenshot::Shortcut::CtrlAltPrintScreen,
+            region_shortcut: None,
             screenshot_dir: None,
             screenshot_area: screenshot::Area::Window,
             screenshot_game_folders: true,
@@ -1160,6 +1202,44 @@ mod tests {
                 .unwrap();
         assert_eq!(chosen.after_screenshot(), AfterShot::Reveal);
         assert_eq!(Settings::default().after_screenshot(), AfterShot::Copy);
+    }
+
+    #[test]
+    fn region_shortcut_moves_off_the_screenshot_shortcut_from_2_4_0() {
+        use screenshot::Shortcut;
+        // 2.4.0 with Ctrl+Alt+PrtScn for screenshots: the region shortcut
+        // takes the first other choice.
+        let mut s: Settings =
+            serde_json::from_str(r#"{"screenshot_shortcut": "CtrlAltPrintScreen"}"#).unwrap();
+        assert_eq!(s.region_shortcut(), Shortcut::CtrlShiftPrintScreen);
+        s.settle();
+        assert_eq!(s.region_shortcut, Some(Shortcut::CtrlShiftPrintScreen));
+        // Otherwise the default.
+        let mut s: Settings =
+            serde_json::from_str(r#"{"screenshot_shortcut": "ShiftPrintScreen"}"#).unwrap();
+        s.settle();
+        assert_eq!(s.region_shortcut(), Shortcut::CtrlAltPrintScreen);
+        assert_eq!(
+            Settings::default().region_shortcut(),
+            Shortcut::CtrlAltPrintScreen
+        );
+        // A choice saved is kept, even the same one, which then says to
+        // choose another.
+        let mut s: Settings = serde_json::from_str(
+            r#"{"screenshot_shortcut": "CtrlAltPrintScreen", "region_shortcut": "CtrlAltPrintScreen"}"#,
+        )
+        .unwrap();
+        s.settle();
+        assert_eq!(s.region_shortcut(), Shortcut::CtrlAltPrintScreen);
+        // Saved as a plain shortcut, as before, and read back the same.
+        s.region_shortcut = Some(Shortcut::ShiftPrintScreen);
+        let saved = ron::to_string(&s).unwrap();
+        assert!(
+            saved.contains("region_shortcut:ShiftPrintScreen"),
+            "{saved}"
+        );
+        let back: Settings = ron::from_str(&saved).unwrap();
+        assert_eq!(back.region_shortcut, Some(Shortcut::ShiftPrintScreen));
     }
 
     #[test]

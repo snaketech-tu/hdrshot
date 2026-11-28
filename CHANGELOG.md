@@ -25,7 +25,8 @@
 - Region capture: a second shortcut, **Ctrl+Alt+PrtScn** by default, or
   **Take a region screenshot** in the tray icon's menu, freezes the screen;
   drag a box to save just that part in HDR, click a window to save it, or
-  press Escape to cancel.
+  press Escape to cancel. If you had picked Ctrl+Alt+PrtScn for screenshots
+  in 2.4.0, the region shortcut starts as Ctrl+Shift+PrtScn instead.
 - A **Screenshots** gallery next to the file list shows the screenshots
   hdrshot took, by date and with a filter by game. Click one for a large
   preview; copy it for Discord, open it, show it in its folder, move it to

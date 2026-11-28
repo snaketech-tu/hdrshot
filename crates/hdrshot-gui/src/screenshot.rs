@@ -171,7 +171,7 @@ impl Hotkey {
         taken: std::sync::mpsc::Sender<Taken>,
         ctx: egui::Context,
     ) -> Result<Self, String> {
-        imp::HotkeyThread::start_with(shortcut, move || {
+        imp::HotkeyThread::start_with(shortcut, imp::REGION_HOTKEY_ID, move || {
             let options = options.lock().map(|o| o.clone()).unwrap_or_default();
             // Nothing to send when the user cancelled.
             if let Some(outcome) = crate::region::imp::take(&options)
@@ -203,6 +203,11 @@ pub(crate) fn take_later(
 ) {
     std::thread::spawn(move || {
         std::thread::sleep(delay);
+        // From the tray menu while a region is chosen: it would capture
+        // the overlay, dimmed.
+        if target == Target::Pointer && crate::region::showing() {
+            return;
+        }
         #[cfg(windows)]
         let outcome = imp::take(target, &options);
         #[cfg(not(windows))]
@@ -548,8 +553,9 @@ pub(crate) mod imp {
         file_stem, game_name, is_shell_class, rotate, shot_folder, window_area,
     };
 
-    /// The hotkey's id for the thread.
+    /// The hotkeys' ids, one for each shortcut, as each has a thread.
     const HOTKEY_ID: i32 = 1;
+    pub const REGION_HOTKEY_ID: i32 = 2;
 
     /// A thread that owns the registered hotkey and waits for presses.
     pub struct HotkeyThread {
@@ -565,7 +571,11 @@ pub(crate) mod imp {
             taken: Sender<Taken>,
             ctx: egui::Context,
         ) -> Result<Self, String> {
-            Self::start_with(shortcut, move || {
+            Self::start_with(shortcut, HOTKEY_ID, move || {
+                // It would capture the overlay, dimmed.
+                if crate::region::showing() {
+                    return;
+                }
                 let options = options.lock().map(|o| o.clone()).unwrap_or_default();
                 if taken.send(take(Target::Foreground, &options)).is_ok() {
                     ctx.request_repaint();
@@ -578,6 +588,7 @@ pub(crate) mod imp {
         /// region overlay needs.
         pub fn start_with(
             shortcut: Shortcut,
+            hotkey_id: i32,
             mut press: impl FnMut() + Send + 'static,
         ) -> Result<Self, String> {
             let modifiers = match shortcut {
@@ -598,7 +609,7 @@ pub(crate) mod imp {
                     let _ = PeekMessageW(&mut msg, None, WM_USER, WM_USER, PM_NOREMOVE);
                     let modifiers = HOT_KEY_MODIFIERS(modifiers.0 | MOD_NOREPEAT.0);
                     let result =
-                        RegisterHotKey(None, HOTKEY_ID, modifiers, u32::from(VK_SNAPSHOT.0));
+                        RegisterHotKey(None, hotkey_id, modifiers, u32::from(VK_SNAPSHOT.0));
                     let ok = result.is_ok();
                     let _ = ready.send(result.map(|()| GetCurrentThreadId()));
                     if !ok {
@@ -609,7 +620,7 @@ pub(crate) mod imp {
                             press();
                         }
                     }
-                    let _ = UnregisterHotKey(None, HOTKEY_ID);
+                    let _ = UnregisterHotKey(None, hotkey_id);
                 }
             });
             match registered.recv() {

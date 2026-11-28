@@ -9,15 +9,48 @@
 //! app's egui window, so it works the same with the app in the tray. It
 //! shows an SDR copy of the HDR picture, as GDI can only draw SDR.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use rayon::prelude::*;
 
 use crate::screenshot::{Options, Rect, Taken};
 
-/// How far the pointer may move between pressing and releasing the button
-/// and still count as a click, in pixels either way.
-const CLICK_SLOP: i32 = 4;
+/// How wide and high a dragged box must be at least to count as one, in
+/// pixels at 100% scale; a thinner drag is a click.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) const MIN_DRAG: i32 = 8;
+
+/// Whether a region is being taken: the screen captured and the overlay
+/// shown over it, or about to be.
+static SHOWING: AtomicBool = AtomicBool::new(false);
+
+/// Whether the overlay shows, or is about to. Other screenshots wait for
+/// it, as they would capture it, dimmed.
+pub(crate) fn showing() -> bool {
+    SHOWING.load(Ordering::Acquire)
+}
+
+/// Marks the overlay as showing while this lives; `None` if it already
+/// is, from the shortcut or the tray menu.
+#[cfg_attr(not(windows), allow(dead_code))]
+struct Showing;
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Showing {
+    fn begin() -> Option<Self> {
+        SHOWING
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| Self)
+    }
+}
+
+impl Drop for Showing {
+    fn drop(&mut self) {
+        SHOWING.store(false, Ordering::Release);
+    }
+}
 
 /// What the user chose on the overlay, in the overlay's coordinates: 0, 0
 /// is the screen's top left pixel.
@@ -46,15 +79,27 @@ pub(crate) fn drag_rect(from: (i32, i32), to: (i32, i32), width: i32, height: i3
     }
 }
 
-/// What releasing the button at `to` after pressing it at `from` picks.
+/// What releasing the button at `to` after pressing it at `from` picks: a
+/// box at least `min` pixels wide and high, else a click where it was
+/// pressed, so that a thin sliver isn't saved by a shaky click.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) fn pick(from: (i32, i32), to: (i32, i32), width: i32, height: i32) -> Pick {
-    let click = (to.0 - from.0).abs() < CLICK_SLOP && (to.1 - from.1).abs() < CLICK_SLOP;
-    if click {
-        Pick::Point(from.0, from.1)
+pub(crate) fn pick(from: (i32, i32), to: (i32, i32), width: i32, height: i32, min: i32) -> Pick {
+    let rect = drag_rect(from, to, width, height);
+    if rect.width() >= min && rect.height() >= min {
+        Pick::Area(rect)
     } else {
-        Pick::Area(drag_rect(from, to, width, height))
+        Pick::Point(from.0, from.1)
     }
+}
+
+/// The first of `windows`, listed from the front with their places, that
+/// holds the desktop point `(x, y)`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn window_at<T: Copy>(windows: &[(T, Rect)], (x, y): (i32, i32)) -> Option<(T, Rect)> {
+    windows
+        .iter()
+        .find(|(_, r)| (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y))
+        .copied()
 }
 
 /// The size label shown with the box, e.g. "1920 x 1080".
@@ -199,7 +244,7 @@ pub(crate) mod imp {
         FrameRect, GetMonitorInfoW, GetTextExtentPoint32W, HBITMAP, HBRUSH, HDC, HGDIOBJ, HMONITOR,
         InvalidateRect, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MONITORINFOEXW, MonitorFromPoint,
         OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY, SelectObject, SetBkMode, SetTextColor,
-        TRANSPARENT, TextOutW,
+        TRANSPARENT, TextOutW, UpdateWindow,
     };
     use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -212,16 +257,17 @@ pub(crate) mod imp {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         BringWindowToTop, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-        GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, IDC_CROSS,
-        KillTimer, LoadCursorW, MSG, PostQuitMessage, RegisterClassExW, SW_SHOW,
-        SetForegroundWindow, SetTimer, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_CLOSE,
-        WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-        WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW,
-        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WindowFromPoint,
+        EnumWindows, GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongW,
+        GetWindowThreadProcessId, IDC_CROSS, IsWindow, KillTimer, LoadCursorW, MSG,
+        PostQuitMessage, RegisterClassExW, SW_SHOW, SetForegroundWindow, SetTimer, ShowWindow,
+        WA_INACTIVE, WM_ACTIVATE, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND,
+        WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN,
+        WM_RBUTTONUP, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
+        WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
     };
     use windows::core::{BOOL, PCWSTR, w};
 
-    use super::{Pick, drag_rect, fill_preview, label_place, pick, size_label};
+    use super::{Pick, Showing, drag_rect, fill_preview, label_place, pick, size_label, window_at};
     use crate::screenshot::imp::{app_window, capture, game_of, save, window_rect};
     use crate::screenshot::{
         Area, Frame, Options, Rect, Shot, Taken, check_folder, shot_folder, window_area,
@@ -245,6 +291,8 @@ pub(crate) mod imp {
         if let Err(e) = check_folder(options) {
             return Some(Err(e));
         }
+        // Once at a time; other screenshots wait meanwhile.
+        let showing = Showing::begin()?;
         // SAFETY: initializes COM for this thread, as saving needs; the
         // pointer call only reads.
         let monitor = unsafe {
@@ -263,13 +311,19 @@ pub(crate) mod imp {
             // Windows composes an SDR screen with white at 1.
             1.0
         };
-        let picked = match show(&frame, white) {
+        // The windows as they show now, before the overlay covers them: a
+        // game in exclusive full screen can minimize once it shows, and
+        // then no longer counts as one to take.
+        // SAFETY: only reads.
+        let front = unsafe { GetForegroundWindow() };
+        let front_game = app_window(front).map(|window| (window, game_of(Some(window))));
+        let windows = shown_windows();
+        let picked = match show(&frame, monitor, white, front) {
             Ok(picked) => picked,
             Err(e) => return Some(Err(e)),
         };
+        drop(showing);
         let (left, top) = (frame.left, frame.top);
-        // The overlay is gone by now, so the windows found are the ones it
-        // covered.
         let (part, window, area) = match picked {
             Pick::Cancel => return None,
             Pick::Area(rect) => {
@@ -279,20 +333,14 @@ pub(crate) mod imp {
                     right: rect.right + left,
                     bottom: rect.bottom + top,
                 };
-                let center = POINT {
-                    x: rect.left + rect.width() / 2,
-                    y: rect.top + rect.height() / 2,
-                };
-                (Some(rect), window_at(center), Area::Region)
+                let center = (rect.left + rect.width() / 2, rect.top + rect.height() / 2);
+                let window = window_at(&windows, center).map(|(window, _)| window);
+                (Some(rect), window, Area::Region)
             }
             Pick::Point(x, y) => {
-                let window = window_at(POINT {
-                    x: x + left,
-                    y: y + top,
-                });
-                let part = window
-                    .and_then(window_rect)
-                    .and_then(|rect| window_area(rect, frame.bounds()));
+                let found = window_at(&windows, (x + left, y + top));
+                let window = found.map(|(window, _)| window);
+                let part = found.and_then(|(_, rect)| window_area(rect, frame.bounds()));
                 let area = if part.is_some() {
                     Area::Window
                 } else {
@@ -306,7 +354,10 @@ pub(crate) mod imp {
             Some(cut) => (cut, area),
             None => (&frame, Area::Screen),
         };
-        let game = game_of(window);
+        let game = match front_game {
+            Some((front, game)) if window == Some(front) => game,
+            _ => game_of(window),
+        };
         Some(
             save(frame, &shot_folder(options, &game), &game).map(|path| Shot {
                 path,
@@ -317,10 +368,51 @@ pub(crate) mod imp {
         )
     }
 
-    /// The app window shown at `point` on the desktop, if any.
-    fn window_at(point: POINT) -> Option<HWND> {
-        // SAFETY: only reads.
-        app_window(unsafe { WindowFromPoint(point) })
+    /// The app windows that show on the desktop and where, from the front
+    /// back, leaving out those the pointer clicks through, such as a
+    /// game's overlay.
+    fn shown_windows() -> Vec<(HWND, Rect)> {
+        unsafe extern "system" fn add(window: HWND, list: LPARAM) -> BOOL {
+            // SAFETY: `list` is the vector below, borrowed for the call.
+            let list = unsafe { &mut *(list.0 as *mut Vec<HWND>) };
+            list.push(window);
+            BOOL::from(true)
+        }
+        let mut all: Vec<HWND> = Vec::new();
+        // SAFETY: the callback only pushes to `all`, which outlives the
+        // call; EnumWindows lists top-level windows from the front back.
+        unsafe {
+            let _ = EnumWindows(Some(add), LPARAM((&raw mut all) as isize));
+        }
+        all.into_iter()
+            .filter(|&window| app_window(window) == Some(window))
+            .filter(|&window| {
+                // SAFETY: only reads.
+                let style = unsafe { GetWindowLongW(window, GWL_EXSTYLE) } as u32;
+                let through = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0;
+                style & through != through
+            })
+            .filter_map(|window| Some((window, window_rect(window)?)))
+            .collect()
+    }
+
+    /// Where `monitor` is on the desktop now, if it still is.
+    fn monitor_rect(monitor: HMONITOR) -> Option<Rect> {
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: the struct's size is passed with it.
+        if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+            return None;
+        }
+        let r = info.rcMonitor;
+        Some(Rect {
+            left: r.left,
+            top: r.top,
+            right: r.right,
+            bottom: r.bottom,
+        })
     }
 
     /// SDR white on `monitor` in scRGB, as set with the SDR content
@@ -393,6 +485,8 @@ pub(crate) mod imp {
         dc: HDC,
         bitmap: HBITMAP,
         old: HGDIOBJ,
+        /// The DC's own font, once another is selected into it.
+        old_font: Option<HGDIOBJ>,
     }
 
     impl Canvas {
@@ -434,8 +528,24 @@ pub(crate) mod imp {
                         }
                     };
                 let old = SelectObject(dc, bitmap.into());
-                Some((Self { dc, bitmap, old }, bits.cast()))
+                Some((
+                    Self {
+                        dc,
+                        bitmap,
+                        old,
+                        old_font: None,
+                    },
+                    bits.cast(),
+                ))
             }
+        }
+
+        /// Draws text in `font` from now on, which must outlive the canvas.
+        fn select_font(&mut self, font: HGDIOBJ) {
+            // SAFETY: the DC is this canvas's; its own font is put back in
+            // `drop`, so the DC never goes with `font` selected.
+            let old = unsafe { SelectObject(self.dc, font) };
+            self.old_font.get_or_insert(old);
         }
     }
 
@@ -444,6 +554,9 @@ pub(crate) mod imp {
             // SAFETY: frees what `new` made, the bitmap once it's no longer
             // selected.
             unsafe {
+                if let Some(font) = self.old_font {
+                    SelectObject(self.dc, font);
+                }
                 SelectObject(self.dc, self.old);
                 let _ = DeleteDC(self.dc);
                 let _ = DeleteObject(self.bitmap.into());
@@ -484,6 +597,11 @@ pub(crate) mod imp {
         /// text, for the screen's scale.
         gap: i32,
         pad: i32,
+        /// The least width and height of a box, for the screen's scale.
+        min_drag: i32,
+        /// The screen shown and where it was on the desktop when captured.
+        monitor: HMONITOR,
+        bounds: Rect,
         /// Where the drag started, while dragging.
         anchor: Cell<Option<(i32, i32)>>,
         pointer: Cell<(i32, i32)>,
@@ -728,7 +846,8 @@ pub(crate) mod imp {
                 }
                 WM_LBUTTONUP => {
                     if let Some(anchor) = o.anchor.get() {
-                        o.finish(pick(anchor, mouse_point(lparam), o.width, o.height));
+                        let to = mouse_point(lparam);
+                        o.finish(pick(anchor, to, o.width, o.height, o.min_drag));
                     }
                     let _ = ReleaseCapture();
                 }
@@ -736,7 +855,10 @@ pub(crate) mod imp {
                 // below, e.g. opening a menu in it.
                 WM_RBUTTONDOWN => {}
                 WM_RBUTTONUP => o.finish(Pick::Cancel),
-                WM_KEYDOWN if wparam.0 == usize::from(VK_ESCAPE.0) => o.finish(Pick::Cancel),
+                // With Alt held too, as when switching windows is started.
+                WM_KEYDOWN | WM_SYSKEYDOWN if wparam.0 == usize::from(VK_ESCAPE.0) => {
+                    o.finish(Pick::Cancel);
+                }
                 WM_ACTIVATE => {
                     if o.watch_focus.get() {
                         if (wparam.0 & 0xffff) as u32 == WA_INACTIVE {
@@ -750,8 +872,14 @@ pub(crate) mod imp {
                     // Which gives the overlay the keyboard focus.
                     return DefWindowProcW(hwnd, msg, wparam, lparam);
                 }
-                // The picture no longer matches the screen.
-                WM_DISPLAYCHANGE | WM_TIMER | WM_CLOSE => o.finish(Pick::Cancel),
+                // Only when the picture no longer matches the screen: a game
+                // leaving full screen as the overlay shows sends this too.
+                WM_DISPLAYCHANGE => {
+                    if monitor_rect(o.monitor) != Some(o.bounds) {
+                        o.finish(Pick::Cancel);
+                    }
+                }
+                WM_TIMER | WM_CLOSE => o.finish(Pick::Cancel),
                 // Stays where it is, covering its screen pixel for pixel.
                 WM_DPICHANGED => {}
                 _ => return DefWindowProcW(hwnd, msg, wparam, lparam),
@@ -760,8 +888,10 @@ pub(crate) mod imp {
         LRESULT(0)
     }
 
-    /// Shows `frame` over its screen and waits for the user's choice.
-    fn show(frame: &Frame, white: f32) -> Result<Pick, String> {
+    /// Shows `frame`, captured from `monitor`, over it and waits for the
+    /// user's choice. `front`, the window in front before, is put back in
+    /// front after, unless the user switched to another one.
+    fn show(frame: &Frame, monitor: HMONITOR, white: f32, front: HWND) -> Result<Pick, String> {
         let failed = || "Couldn't show the screen to choose a region on".to_owned();
         let (width, height) = (frame.width as i32, frame.height as i32);
         let count = frame.width * frame.height;
@@ -782,7 +912,7 @@ pub(crate) mod imp {
             // that the window covers the screen pixel for pixel.
             let dpi_before =
                 SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            let picked = run(frame, width, height, bright, dim, back);
+            let picked = run(frame, monitor, front, (bright, dim, back));
             if !dpi_before.is_invalid() {
                 SetThreadDpiAwarenessContext(dpi_before);
             }
@@ -793,12 +923,11 @@ pub(crate) mod imp {
     /// Makes the overlay window and runs it until the user chooses.
     unsafe fn run(
         frame: &Frame,
-        width: i32,
-        height: i32,
-        bright: Canvas,
-        dim: Canvas,
-        back: Canvas,
+        monitor: HMONITOR,
+        front: HWND,
+        (bright, dim, mut back): (Canvas, Canvas, Canvas),
     ) -> Option<Pick> {
+        let (width, height) = (frame.width as i32, frame.height as i32);
         // SAFETY: see `show`.
         unsafe {
             let instance = HINSTANCE(GetModuleHandleW(PCWSTR::null()).ok()?.0);
@@ -858,7 +987,7 @@ pub(crate) mod imp {
                 0,
                 w!("Segoe UI"),
             );
-            SelectObject(back.dc, font.into());
+            back.select_font(font.into());
             SetBkMode(back.dc, TRANSPARENT);
             SetTextColor(back.dc, COLORREF(0x00ff_ffff));
             let overlay = Rc::new(Overlay {
@@ -872,6 +1001,9 @@ pub(crate) mod imp {
                 label: Object(CreateSolidBrush(COLORREF(0x0020_2020)).into()),
                 gap: scaled(6),
                 pad: scaled(4),
+                min_drag: scaled(super::MIN_DRAG),
+                monitor,
+                bounds: frame.bounds(),
                 anchor: Cell::new(None),
                 pointer: Cell::new((0, 0)),
                 picked: Cell::new(None),
@@ -881,6 +1013,8 @@ pub(crate) mod imp {
             OVERLAY.with(|o| *o.borrow_mut() = Some(overlay.clone()));
             SetTimer(Some(hwnd), TIMER_ID, TIMEOUT_MS, None);
             let _ = ShowWindow(hwnd, SW_SHOW);
+            // Painted at once, not a blank window first.
+            let _ = UpdateWindow(hwnd);
             bring_to_front(hwnd);
             overlay.active.set(GetForegroundWindow() == hwnd);
             overlay.watch_focus.set(true);
@@ -902,7 +1036,12 @@ pub(crate) mod imp {
             }
             let _ = KillTimer(Some(hwnd), TIMER_ID);
             let _ = ReleaseCapture();
+            // Not when the user switched to another window, which cancels.
+            let had_focus = GetForegroundWindow() == hwnd;
             let _ = DestroyWindow(hwnd);
+            if had_focus && !front.is_invalid() && IsWindow(Some(front)).as_bool() {
+                let _ = SetForegroundWindow(front);
+            }
             OVERLAY.with(|o| *o.borrow_mut() = None);
             // The thread is asked to end: the loop it runs ends too.
             if let Some(code) = quit {
@@ -979,15 +1118,48 @@ mod tests {
 
     #[test]
     fn clicks_and_drags() {
-        assert_eq!(pick((10, 10), (12, 13), 100, 100), Pick::Point(10, 10));
+        let min = MIN_DRAG;
+        assert_eq!(pick((10, 10), (12, 13), 100, 100, min), Pick::Point(10, 10));
+        // Both sides 8 pixels: a box.
         assert_eq!(
-            pick((10, 10), (14, 10), 100, 100),
-            Pick::Area(rect(10, 10, 15, 11))
+            pick((10, 10), (17, 17), 100, 100, min),
+            Pick::Area(rect(10, 10, 18, 18))
         );
         assert_eq!(
-            pick((40, 40), (10, 41), 100, 100),
-            Pick::Area(rect(10, 40, 41, 42))
+            pick((40, 40), (10, 50), 100, 100, min),
+            Pick::Area(rect(10, 40, 41, 51))
         );
+        // Long but thin either way, or one pixel short: a click.
+        assert_eq!(pick((10, 10), (90, 11), 100, 100, min), Pick::Point(10, 10));
+        assert_eq!(pick((40, 10), (38, 90), 100, 100, min), Pick::Point(40, 10));
+        assert_eq!(pick((10, 10), (16, 30), 100, 100, min), Pick::Point(10, 10));
+        // Scaled for a screen at 200%.
+        assert_eq!(pick((10, 10), (20, 20), 100, 100, 16), Pick::Point(10, 10));
+        assert_eq!(
+            pick((10, 10), (25, 25), 100, 100, 16),
+            Pick::Area(rect(10, 10, 26, 26))
+        );
+    }
+
+    #[test]
+    fn windows_from_the_front() {
+        let windows = [
+            ("dialog", rect(100, 100, 200, 200)),
+            ("game", rect(0, 0, 1920, 1080)),
+            ("other", rect(-1920, 0, 0, 1080)),
+        ];
+        let name = |point| window_at(&windows, point).map(|(name, _)| name);
+        assert_eq!(name((150, 150)), Some("dialog"));
+        assert_eq!(
+            window_at(&windows, (150, 150)),
+            Some(("dialog", rect(100, 100, 200, 200)))
+        );
+        // Right and bottom edges are outside.
+        assert_eq!(name((200, 150)), Some("game"));
+        assert_eq!(name((0, 0)), Some("game"));
+        assert_eq!(name((-1, 500)), Some("other"));
+        assert_eq!(name((1920, 500)), None);
+        assert_eq!(window_at::<&str>(&[], (0, 0)), None);
     }
 
     #[test]
