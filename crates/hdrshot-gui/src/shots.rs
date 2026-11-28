@@ -141,7 +141,7 @@ impl App {
     }
 
     /// The shortcut's name for messages, if one is on.
-    fn shortcut_name(&self) -> Option<&'static str> {
+    pub(crate) fn shortcut_name(&self) -> Option<&'static str> {
         let shortcut = self.settings.screenshot_shortcut;
         (screenshot::SUPPORTED && shortcut != Shortcut::Off && self.shots.error.is_none())
             .then(|| shortcut.label())
