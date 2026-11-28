@@ -4,8 +4,8 @@
 
 # hdrshot
 
-**Converts HDR screenshots, phone HDR photos and other HDR images to HDR
-PNG, AVIF, Ultra HDR JPEG and SDR PNG.**
+**HDR screenshots that look right everywhere. Also converts the HDR images
+you already have.**
 
 [![Release](https://img.shields.io/github/v/release/snaketech-tu/hdrshot?style=flat-square&color=0e7fc0)](https://github.com/snaketech-tu/hdrshot/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/snaketech-tu/hdrshot/total?style=flat-square&color=0e7fc0&cacheSeconds=3600)](https://github.com/snaketech-tu/hdrshot/releases)
@@ -15,6 +15,7 @@ PNG, AVIF, Ultra HDR JPEG and SDR PNG.**
 ![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-555?style=flat-square)
 
 [**Download**](https://github.com/snaketech-tu/hdrshot/releases/latest) ·
+[HDR screenshots](#hdr-screenshots) ·
 [Try it in your browser](https://snaketech-tu.github.io/hdrshot/) ·
 [Desktop app](#desktop-app) ·
 [Command line](#command-line) ·
@@ -24,11 +25,16 @@ PNG, AVIF, Ultra HDR JPEG and SDR PNG.**
 
 </div>
 
-Windows Game Bar, the NVIDIA app and Xbox save HDR screenshots as JPEG XR,
-a format few applications can open. hdrshot converts them, and other HDR
-images, to HDR PNG, AVIF or Ultra HDR JPEG for screens and apps that support
-HDR, and to SDR PNG for everything else. The HDR result keeps the original
-brightness.
+Press **Ctrl+Shift+PrtScn** in a game and hdrshot saves an HDR screenshot
+of its window on Windows, as HDR PNG, AVIF or Ultra HDR JPEG with an SDR
+copy, ready to paste into Discord. Game Bar and the NVIDIA app save HDR
+screenshots as JPEG XR, which few apps can open, and most screenshot tools
+capture only SDR. hdrshot keeps the brightness of the game and writes
+formats that browsers, Discord and phones show correctly.
+
+It also converts the HDR images you already have, such as Game Bar and
+NVIDIA app screenshots, phone HDR photos, OpenEXR and JPEG XL, on Windows,
+macOS and Linux.
 
 <p align="center">
 <img src="https://raw.githubusercontent.com/snaketech-tu/hdrshot/main/docs/images/before-after.jpg" width="100%" alt="One screenshot split in two: on the left, dark and gray, as an app without HDR support shows the HDR file; on the right, with warm torchlight and clear detail, as hdrshot converts it.">
@@ -38,6 +44,31 @@ brightness.
 <p align="center">
 <img src="https://raw.githubusercontent.com/snaketech-tu/hdrshot/main/docs/images/conversions.svg" width="100%" alt="hdrshot reads JPEG XR, gain map JPEG, HEIC, OpenEXR, Radiance, HDR PNG, HDR AVIF and JPEG XL, and writes HDR PNG, HDR AVIF, Ultra HDR JPEG and SDR PNG or JPEG. Use it as a desktop app, on the command line, in the browser, from the right-click menu or as a watch folder.">
 </p>
+
+## HDR screenshots
+
+On Windows 10 and 11, the desktop app takes the screenshots itself, in the
+16-bit float data the screen shows, so nothing is lost before converting.
+
+- **One key.** **Ctrl+Shift+PrtScn** saves the game's window; Settings can
+  switch it to the whole screen. A second shortcut, **Ctrl+Alt+PrtScn**,
+  freezes the screen so you can drag a box around the part you want.
+- **Ready to share.** Each screenshot is saved in a folder per game under
+  `Pictures\hdrshot`, converted to the formats you choose for screenshots
+  (for example HDR AVIF and SDR JPEG), and copied for Discord. A
+  notification confirms each one.
+- **Gallery.** The **Screenshots** view lists your screenshots by date and
+  game, with a large preview, Copy for Discord and Convert.
+- **Always ready.** The shortcut works while hdrshot runs, so on first
+  start the app offers to stay in the tray and start with Windows.
+
+| | Captures HDR | Saves HDR as | Region capture |
+| --- | --- | --- | --- |
+| Windows Game Bar | Yes | JPEG XR | No |
+| NVIDIA app | Yes, with an NVIDIA graphics card | JPEG XR | No |
+| Steam | Depends on the Steam version and settings | Depends on the Steam version and settings | No |
+| ShareX, Snipping Tool | No, SDR only | No | Yes |
+| hdrshot | Yes | HDR PNG, AVIF, Ultra HDR JPEG, plus an SDR copy | Yes |
 
 ## Features
 
@@ -52,9 +83,7 @@ brightness.
   screenshot on an SDR screen, with highlights that roll off smoothly and
   colors that keep their hue.
 - **No settings needed.** Brightness, peak and white level come from the
-  screenshot itself. Tuning is optional.
-- **Drag and drop.** Drop files or whole folders, pick HDR, SDR or both,
-  press Convert.
+  image itself. Drop files or folders, pick HDR, SDR or both, press Convert.
 - **Copy for Discord.** One click puts the image on the clipboard in a
   form Discord shows with correct colors. On Windows you can also drag it
   straight from the list into Discord.
@@ -65,8 +94,6 @@ brightness.
 - **Other HDR inputs.** Also reads OpenEXR (`.exr`), Radiance (`.hdr`),
   HDR PNG, HDR AVIF (including AVIFs with a gain map) and JPEG XL (`.jxl`)
   files, for game photo modes, renders, photo exports and re-tone-mapping.
-- **HDR screenshots.** On Windows, press Ctrl+Shift+PrtScn in a game and
-  hdrshot saves an HDR screenshot and converts it right away.
 - **Watch folder.** Converts each new screenshot saved to a
   folder, such as the Game Bar or NVIDIA app captures folder, as soon as it
   is written. On Windows it can keep doing so from the tray, starting with
@@ -168,14 +195,9 @@ updates**.
 
 ## Desktop app
 
-1. Drop `.jxr` files or folders anywhere on the window, click the drop
-   area or **Add files** to choose files, or paste files copied in Explorer
-   or Finder with Ctrl+V. With no files copied, Ctrl+V adds the HDR
-   screenshot you just took.
-   On Windows and Linux, files dropped onto the program's icon are added
-   too. Files opened while the app is running, for example several
-   screenshots picked with **Open with**, go to the window that is already
-   open.
+1. Drop `.jxr` files or folders on the window, click the drop area or
+   **Add files**, or paste files copied in Explorer or Finder with Ctrl+V.
+   With no files copied, Ctrl+V adds the HDR screenshot you just took.
 2. The row of buttons under the list shows the current settings: what to
    create (for example **HDR PNG + SDR PNG**), where to save, the largest
    size and what happens after converting. Click one to change it, for
@@ -185,12 +207,12 @@ updates**.
    **Retry failed**.
 
 All settings are also on the **Settings** page, opened with the button at
-the top right; Esc or the back button returns to the list. The window opens
-where it was last closed, at the same size.
+the top right; Esc or the back button returns to the list.
 
-The app can also copy images for Discord, watch a folder for new
-screenshots, run in the tray, convert from the right-click menu, replace
-originals with the converted files and more. All options are described in
+The app can also take HDR screenshots (see [above](#hdr-screenshots)),
+copy images for Discord, watch a folder for new screenshots, run in the
+tray, convert from the right-click menu, replace originals with the
+converted files and more. All options are described in
 [the desktop app guide](https://github.com/snaketech-tu/hdrshot/blob/main/docs/desktop-app.md).
 
 ## Command line
@@ -233,11 +255,9 @@ different file than the one saved. The saved files are never changed.
 | AVIF | Ignores the PQ transfer, so the image looks far too bright. | An HDR PNG made for Discord and kept in a temporary folder. The desktop app makes it while converting the last image of a batch, and for the others when Copy for Discord is clicked or the image is first dragged out. |
 | Ultra HDR JPEG | Drops the gain map and shows only the SDR base image. | The same HDR PNG made for Discord. |
 
-The saved PNG keeps `cICP` because Windows Photos and most HDR image viewers
-need it to show the image in HDR; an ICC profile alone makes them show SDR.
-`mDCV` is left out of the copy because the PNG specification only allows it
-together with `cICP`. To save PNGs that are already in the Discord form,
-turn on **Discord-compatible PNG** in the app or use `--for-discord`.
+The saved PNG keeps `cICP` because Windows Photos and most HDR viewers need
+it to show HDR. To save PNGs in the Discord form, turn on
+**Discord-compatible PNG** in the app or use `--for-discord`.
 
 HDR in Discord works in the desktop app and in Chromium-based browsers on an
 HDR display. The mobile apps do not reliably show HDR images, at least in
@@ -250,13 +270,6 @@ Windows HDR screenshots store linear scRGB: BT.709 primaries, where 1.0 is
 80 nits, values above 1.0 are highlights and negative values are colors
 outside BT.709. Decoding uses [`jxr`](https://crates.io/crates/jxr), a pure
 Rust JPEG XR decoder, so no C toolchain is needed.
-
-| | HDR PNG | SDR PNG |
-| --- | --- | --- |
-| Color | Rec.2020, PQ (absolute nits) | sRGB |
-| Bit depth | 16-bit, rounded to 10 bits | 8-bit |
-| Metadata | `cICP`, `mDCV`, `cLLI`, ICC v4.4 with `cicp` tag and SDR fallback | sRGB |
-| Brightness | Exactly the screenshot's | 80-nit SDR white, highlights rolled off |
 
 The details, including AVIF, Ultra HDR JPEG and every input format, are in
 [How hdrshot works](https://github.com/snaketech-tu/hdrshot/blob/main/docs/how-it-works.md).

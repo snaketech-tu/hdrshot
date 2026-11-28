@@ -3,6 +3,57 @@
 All options of the desktop app. The basics are in the
 [README](../README.md#desktop-app).
 
+## HDR screenshots (Windows)
+
+The desktop app takes HDR screenshots on Windows 10 and 11. The picture
+comes straight from Windows in 16-bit float, the same data a Game Bar
+screenshot holds, without the mouse pointer. It is saved as a lossless
+JPEG XR file, the format Game Bar uses, and then converted right away like a
+new file in the watch folder.
+
+- **The shortcut.** Press **Ctrl+Shift+PrtScn** in a game to save its
+  window. The shortcut works while hdrshot is open or running in the tray,
+  not while it is closed. The first time the window opens, a card in the
+  empty window explains this and offers **Keep in tray and start with
+  Windows**, which turns on both settings under Background; **Not now**
+  hides it for good.
+- **Capture**, under **Screenshots** in Settings, picks what the shortcut
+  saves: **Window** (the default) saves the window in front, usually the
+  game, and **Whole screen** saves the screen that window is on. The camera
+  button at the top of the window takes what is behind it, after the
+  window gets out of the way, and **Take an HDR screenshot** in the tray
+  icon's menu always takes the whole screen the mouse pointer is on. You can
+  also pick another shortcut (Ctrl+PrtScn, Shift+PrtScn) or turn it off.
+- **Region.** A second shortcut, **Ctrl+Alt+PrtScn** by default, freezes
+  the screen. Drag a box around the part you want to save just that part in
+  HDR; Escape cancels. It can be changed or turned off in Settings.
+- **Where they go.** Screenshots are saved in `Pictures\hdrshot`, in a
+  folder per game (**Save in a folder per game**, on by default), named
+  after the game and the time. **Save in** chooses another folder.
+- **Screenshot output.** Screenshots have their own output choice in
+  Settings: an HDR format and an SDR format, as for converting, or **Same
+  as converting** to follow the batch settings. So screenshots can always
+  become, for example, HDR AVIF and SDR JPEG, whatever you pick for the
+  files you convert by hand.
+- **After a screenshot**: **Copy for Discord** (the default) puts the
+  converted image on the clipboard, ready to paste, **Open the folder**
+  shows it in Explorer, and **Nothing** does neither. A notification
+  confirms each capture: in the window when it is in front, otherwise as a
+  Windows notification. **Shutter sound** adds a sound; it is off by
+  default.
+- **HDR off.** When HDR is off on the screen the game is on, Windows only
+  has an SDR picture to give, and the app says the screenshot is SDR. Turn
+  on HDR in Windows' display settings to get HDR screenshots.
+- **The Screenshots gallery.** A **Screenshots** view next to the file
+  list shows the screenshots hdrshot took, newest first and grouped by
+  date, with a filter by game. Click one for a large preview. From there
+  you can copy it for Discord, open it, show it in its folder, move it to
+  the Recycle Bin or convert it again with the current settings.
+- Video protected against copying comes out black, and a few older games
+  in exclusive full screen may too.
+
+## Converting and other options
+
 - **Copy for Discord.** After converting, the last PNG (the HDR one if made)
   is copied to the clipboard as a file, so pasting it into Discord, a
   browser upload or a folder gives the full file. Each converted image also
@@ -46,24 +97,9 @@ All options of the desktop app. The basics are in the
   pill at the top of the window names the folder; click it to pause
   watching until you click it again or restart the app. With **Copy the
   last converted image** on, each new screenshot is on the clipboard, ready
-  to paste into Discord. While the list is empty, the app offers to turn it
-  on for the Game Bar or NVIDIA app folder, whichever holds the newest HDR
-  screenshot.
-- **HDR screenshots** (Windows). Press **Ctrl+Shift+PrtScn** in a game to
-  save an HDR screenshot of the screen it is on, then hdrshot converts it
-  with the current settings, like a new file in the watch folder. The
-  screenshot is saved as a lossless JPEG XR file, the format Game Bar uses,
-  in `Pictures\hdrshot` (named after the game's window and the time), and
-  the converted files go where your settings say. The shortcut works while
-  the app is open, or running in the tray. The camera button at the top of
-  the window and **Take an HDR screenshot** in the tray icon's menu take
-  one too: the window first gets out of the way, and the tray takes the
-  screen with the mouse pointer. Under **Screenshots** in Settings you can
-  pick another shortcut (Ctrl+PrtScn, Shift+PrtScn, Ctrl+Alt+PrtScn) or turn
-  it off, and choose the folder. The picture comes straight from Windows in
-  16-bit float, the same data a Game Bar screenshot holds, without the
-  mouse pointer. Video protected against copying comes out black, and a
-  few older games in exclusive full screen may too.
+  to paste into Discord. While the list is empty (on Windows, once the
+  screenshot card is dismissed), the app offers to turn it on for the Game
+  Bar or NVIDIA app folder, whichever holds the newest HDR screenshot.
 - **Background** (Windows), in Settings: with **Keep running in the tray
   when the window is closed** on, closing the window leaves hdrshot in the
   notification area, where it keeps watching. Click its icon to open the
@@ -73,7 +109,8 @@ All options of the desktop app. The basics are in the
   are converted in the background** shows a Windows notification when
   images were converted while the window was closed or behind other
   windows; click it to open hdrshot. All of these are off by default,
-  except the notifications once the tray is on.
+  except the notifications once the tray is on. Keep the tray on to have
+  the screenshot shortcuts ready at all times.
 - **Previews.** Each file gets a thumbnail; hover it for a larger SDR
   preview. When the fine-tuning settings are changed, the preview shows the
   automatic result and the result with your settings, so you can compare.
