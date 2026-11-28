@@ -49,6 +49,21 @@ All options of the desktop app. The basics are in the
   to paste into Discord. While the list is empty, the app offers to turn it
   on for the Game Bar or NVIDIA app folder, whichever holds the newest HDR
   screenshot.
+- **HDR screenshots** (Windows). Press **Ctrl+Shift+PrtScn** in a game to
+  save an HDR screenshot of the screen it is on, then hdrshot converts it
+  with the current settings, like a new file in the watch folder. The
+  screenshot is saved as a lossless JPEG XR file, the format Game Bar uses,
+  in `Pictures\hdrshot` (named after the game's window and the time), and
+  the converted files go where your settings say. The shortcut works while
+  the app is open, or running in the tray. The camera button at the top of
+  the window and **Take an HDR screenshot** in the tray icon's menu take
+  one too: the window first gets out of the way, and the tray takes the
+  screen with the mouse pointer. Under **Screenshots** in Settings you can
+  pick another shortcut (Ctrl+PrtScn, Shift+PrtScn, Ctrl+Alt+PrtScn) or turn
+  it off, and choose the folder. The picture comes straight from Windows in
+  16-bit float, the same data a Game Bar screenshot holds, without the
+  mouse pointer. Video protected against copying comes out black, and a
+  few older games in exclusive full screen may too.
 - **Background** (Windows), in Settings: with **Keep running in the tray
   when the window is closed** on, closing the window leaves hdrshot in the
   notification area, where it keeps watching. Click its icon to open the
@@ -89,7 +104,7 @@ All options of the desktop app. The basics are in the
   | Space | Shows the selected image as large as the window |
   | Ctrl+C | Copies the selected image for Discord |
   | Ctrl+O | Adds files |
-  | Ctrl+V | Adds files copied in Explorer or Finder |
+  | Ctrl+V | Adds files copied in Explorer or Finder; with none copied, the HDR screenshot taken in the last five minutes (hdrshot's, Game Bar's or the NVIDIA app's) |
   | Arrow keys | Move the selection |
   | Escape | Clears the selection, or closes Settings and the large preview |
 - **PNGs that already exist.** When some of the PNGs a batch would make

@@ -66,14 +66,48 @@ pub trait App {
         false
     }
 
-    /// Files pasted with Ctrl+V (Cmd+V on macOS), e.g. copied in Explorer.
-    /// egui only passes on pasted text, so the window reads files itself.
-    fn paste_files(&mut self, _files: Vec<std::path::PathBuf>) {}
+    /// Ctrl+V (Cmd+V on macOS) was pressed, with files copied e.g. in
+    /// Explorer or without. egui only passes on pasted text, so the window
+    /// reads files itself.
+    fn paste(&mut self, _pasted: Pasted, _ctx: &egui::Context) {}
 
     /// Progress (0 to 1) to show on the taskbar button, or `None`.
     fn taskbar_progress(&self) -> Option<f32> {
         None
     }
+}
+
+/// What the clipboard held when Ctrl+V was pressed.
+pub enum Pasted {
+    Files(Vec<std::path::PathBuf>),
+    /// A picture but no files, as after PrtScn or the Snipping Tool.
+    Picture,
+    /// Neither, e.g. text or nothing.
+    Nothing,
+}
+
+impl Pasted {
+    fn read() -> Self {
+        match arboard::Clipboard::new().and_then(|mut c| c.get().file_list()) {
+            Ok(files) if !files.is_empty() => Self::Files(files),
+            _ if clipboard_has_picture() => Self::Picture,
+            _ => Self::Nothing,
+        }
+    }
+}
+
+#[cfg(windows)]
+fn clipboard_has_picture() -> bool {
+    use windows_sys::Win32::System::DataExchange::IsClipboardFormatAvailable;
+    use windows_sys::Win32::System::Ole::CF_DIB;
+    // SAFETY: only asks whether the clipboard holds a bitmap; Windows
+    // offers one as CF_DIB for any format a picture was copied in.
+    unsafe { IsClipboardFormatAvailable(u32::from(CF_DIB)) != 0 }
+}
+
+#[cfg(not(windows))]
+fn clipboard_has_picture() -> bool {
+    false
 }
 
 /// Opens the window and runs until it is closed.
@@ -395,12 +429,8 @@ impl<A: App> ApplicationHandler<Repaint> for Runner<A> {
                 if let WindowEvent::ModifiersChanged(modifiers) = &event {
                     running.modifiers = modifiers.state();
                 }
-                if is_paste(&event, running.modifiers)
-                    && let Ok(files) =
-                        arboard::Clipboard::new().and_then(|mut c| c.get().file_list())
-                    && !files.is_empty()
-                {
-                    self.app.paste_files(files);
+                if is_paste(&event, running.modifiers) {
+                    self.app.paste(Pasted::read(), &self.ctx);
                     running.window.request_redraw();
                 }
                 if running

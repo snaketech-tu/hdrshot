@@ -25,6 +25,7 @@ impl App {
             match event {
                 TrayEvent::Open => self.show_window(ctx),
                 TrayEvent::TogglePause => self.watch_paused = !self.watch_paused,
+                TrayEvent::Screenshot => self.screenshot_from_tray(ctx),
                 TrayEvent::Quit => self.quit = true,
             }
         }

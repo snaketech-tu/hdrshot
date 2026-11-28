@@ -16,6 +16,8 @@ pub(crate) enum TrayEvent {
     Open,
     /// Chose Pause watching or Resume watching.
     TogglePause,
+    /// Chose Take a screenshot.
+    Screenshot,
     Quit,
 }
 
@@ -97,6 +99,7 @@ mod imp {
     const OPEN: usize = 1;
     const TOGGLE: usize = 2;
     const QUIT: usize = 3;
+    const SCREENSHOT: usize = 4;
 
     /// The icon and the hidden window that receives its messages.
     pub struct Icon {
@@ -293,6 +296,12 @@ mod imp {
                 return None;
             }
             AppendMenuW(menu, MF_STRING, OPEN, wide("Open hdrshot").as_ptr());
+            AppendMenuW(
+                menu,
+                MF_STRING,
+                SCREENSHOT,
+                wide("Take an HDR screenshot").as_ptr(),
+            );
             let watch_label = match watch {
                 WatchItem::None => None,
                 WatchItem::Pause => Some("Pause watching"),
@@ -324,6 +333,7 @@ mod imp {
             match choice as usize {
                 OPEN => Some(TrayEvent::Open),
                 TOGGLE => Some(TrayEvent::TogglePause),
+                SCREENSHOT => Some(TrayEvent::Screenshot),
                 QUIT => Some(TrayEvent::Quit),
                 _ => None,
             }
