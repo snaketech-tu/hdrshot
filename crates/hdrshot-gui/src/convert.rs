@@ -250,10 +250,35 @@ pub fn copy(
     outputs: &Outputs,
     options: &ConvertOptions,
 ) -> Copied {
-    let (copy, hdr) = match discord_file(input, outputs, options) {
-        Ok(file) => file,
-        Err(e) => return Copied::from(format!("Could not copy to the clipboard: {e}")),
-    };
+    match discord_file(input, outputs, options) {
+        Ok((copy, hdr)) => copy_file(clipboard, input, copy, hdr),
+        Err(e) => Copied::from(format!("Could not copy to the clipboard: {e}")),
+    }
+}
+
+/// Put the HDR PNG for Discord of `input`, which has not been converted,
+/// on the clipboard as a file, made from it now as for an AVIF output.
+pub fn copy_original(
+    clipboard: &SharedClipboard,
+    input: &Path,
+    options: &ConvertOptions,
+) -> Copied {
+    let stem = input.file_stem().unwrap_or_default().to_string_lossy();
+    let made = share::discord_png(input, options)
+        .map_err(|e| e.to_string())
+        // Already without its cICP chunk.
+        .and_then(|png| {
+            share::clipboard_file(&format!("{stem}.png"), &png, false).map_err(|e| e.to_string())
+        });
+    match made {
+        Ok(copy) => copy_file(clipboard, input, copy, true),
+        Err(e) => Copied::from(format!("Could not copy to the clipboard: {e}")),
+    }
+}
+
+/// Put `copy`, made from `input`, on the clipboard, saying if it is over
+/// Discord's limit.
+fn copy_file(clipboard: &SharedClipboard, input: &Path, copy: PathBuf, hdr: bool) -> Copied {
     if let Err(e) = set_file(clipboard, copy.clone()) {
         return Copied::from(e);
     }

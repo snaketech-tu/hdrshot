@@ -66,6 +66,32 @@ pub fn cross(painter: &Painter, rect: Rect, color: Color32) {
     painter.line_segment([at(rect, 0.78, 0.22), at(rect, 0.22, 0.78)], stroke);
 }
 
+/// A bin with a lid: move to the Recycle Bin.
+pub fn trash(painter: &Painter, rect: Rect, color: Color32) {
+    let stroke = stroke(rect, color);
+    painter.line_segment([at(rect, 0.12, 0.24), at(rect, 0.88, 0.24)], stroke);
+    painter.line(
+        vec![
+            at(rect, 0.38, 0.24),
+            at(rect, 0.4, 0.1),
+            at(rect, 0.6, 0.1),
+            at(rect, 0.62, 0.24),
+        ],
+        stroke,
+    );
+    painter.line(
+        vec![
+            at(rect, 0.22, 0.24),
+            at(rect, 0.28, 0.9),
+            at(rect, 0.72, 0.9),
+            at(rect, 0.78, 0.24),
+        ],
+        stroke,
+    );
+    painter.line_segment([at(rect, 0.42, 0.4), at(rect, 0.43, 0.74)], stroke);
+    painter.line_segment([at(rect, 0.58, 0.4), at(rect, 0.57, 0.74)], stroke);
+}
+
 /// A folder: show in folder.
 pub fn folder(painter: &Painter, rect: Rect, color: Color32) {
     let points = vec![

@@ -91,6 +91,9 @@ impl App {
             if std::mem::take(&mut self.shots.restore) {
                 self.show_window(ctx);
             }
+            if outcome.is_ok() {
+                self.rescan_gallery(ctx);
+            }
             match outcome {
                 // A watch folder that holds it reports it already.
                 Ok(path)
@@ -141,7 +144,7 @@ impl App {
     }
 
     /// The shortcut's name for messages, if one is on.
-    fn shortcut_name(&self) -> Option<&'static str> {
+    pub(crate) fn shortcut_name(&self) -> Option<&'static str> {
         let shortcut = self.settings.screenshot_shortcut;
         (screenshot::SUPPORTED && shortcut != Shortcut::Off && self.shots.error.is_none())
             .then(|| shortcut.label())

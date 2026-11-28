@@ -27,6 +27,8 @@ impl App {
     pub(crate) fn add_paths(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
         let mut skipped = 0;
         for path in paths {
+            // Added files show at once, even from the Screenshots view.
+            self.settings.view = View::Files;
             if path.is_dir() {
                 for file in hdrshot_core::find_inputs(&path, true) {
                     self.add_file(file);

@@ -1,6 +1,7 @@
 //! The large preview: one image as big as the window, tone-mapped to SDR.
-//! Clicking a thumbnail or pressing Space opens it. It is decoded when
-//! asked and freed when closed, so the list keeps only its small previews.
+//! Clicking a thumbnail or pressing Space opens it, in the file list or the
+//! Screenshots view. It is decoded when asked and freed when closed, so the
+//! list keeps only its small previews.
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -15,7 +16,16 @@ const BOTTOM: f32 = 40.0;
 /// Room on each side for the previous and next buttons.
 const SIDE: f32 = 52.0;
 
+/// The images the large preview steps through.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Source {
+    Files,
+    /// The screenshots the Screenshots view shows.
+    Gallery,
+}
+
 pub(crate) struct Viewer {
+    source: Source,
     path: PathBuf,
     /// The row's small preview, enlarged, until the large one is ready.
     placeholder: Option<egui::TextureHandle>,
@@ -77,16 +87,30 @@ impl App {
         let Some(entry) = self.files.get(row) else {
             return;
         };
-        let options = self.convert_options(Existing::Skip);
         let placeholder = match &entry.thumb {
             Thumb::Ready { preview, .. } => Some(previews::texture(
                 ctx,
                 "viewer placeholder",
                 &preview.restore(),
-                &options.sdr,
+                &self.convert_options(Existing::Skip).sdr,
             )),
             Thumb::Loading | Thumb::Failed => None,
         };
+        let path = entry.path.clone();
+        self.show_viewer(Source::Files, path, placeholder, ctx);
+        self.selection.set(row);
+    }
+
+    /// Shows the large preview of `path`, one of `source`'s images, with
+    /// the current settings and `placeholder` enlarged until it is ready.
+    pub(crate) fn show_viewer(
+        &mut self,
+        source: Source,
+        path: PathBuf,
+        placeholder: Option<egui::TextureHandle>,
+        ctx: &egui::Context,
+    ) {
+        let options = self.convert_options(Existing::Skip);
         let screen = ctx.content_rect().size() * ctx.pixels_per_point();
         let size = (
             (screen.x as u32).clamp(1, MAX_SIZE.0),
@@ -98,34 +122,48 @@ impl App {
         };
         // Fails only if the thread panicked; the spinner then stays.
         let _ = loader.requests.send(Request {
-            path: entry.path.clone(),
+            path: path.clone(),
             size,
             input: options.input,
             sdr: options.sdr,
         });
         self.viewer = Some(Viewer {
-            path: entry.path.clone(),
+            source,
+            path,
             placeholder,
             image: None,
             error: None,
             loader,
         });
-        self.selection.set(row);
     }
 
-    /// The row shown, if it is still in the list.
-    fn viewer_row(&self) -> Option<usize> {
-        let viewer = self.viewer.as_ref()?;
-        self.files.iter().position(|e| e.path == viewer.path)
+    /// Where the image shown is in its list, if it is still there, and
+    /// how many images the list has.
+    fn viewer_place(&self) -> (Option<usize>, usize) {
+        let Some(viewer) = &self.viewer else {
+            return (None, 0);
+        };
+        match viewer.source {
+            Source::Files => (
+                self.files.iter().position(|e| e.path == viewer.path),
+                self.files.len(),
+            ),
+            Source::Gallery => (self.gallery.position(&viewer.path), self.gallery.len()),
+        }
     }
 
     /// Shows the previous (`step` -1) or next (1) image.
     fn viewer_step(&mut self, step: isize, ctx: &egui::Context) {
-        if let Some(row) = self.viewer_row()
-            && let Some(next) = row.checked_add_signed(step)
-            && next < self.files.len()
-        {
-            self.open_viewer(next, ctx);
+        let (Some(row), count) = self.viewer_place() else {
+            return;
+        };
+        let Some(next) = row.checked_add_signed(step).filter(|&n| n < count) else {
+            return;
+        };
+        match self.viewer.as_ref().map(|v| v.source) {
+            Some(Source::Files) => self.open_viewer(next, ctx),
+            Some(Source::Gallery) => self.open_gallery_viewer(next, ctx),
+            None => {}
         }
     }
 
@@ -144,8 +182,7 @@ impl App {
 
     /// Covers the window with the large preview while it is open.
     pub(crate) fn viewer_ui(&mut self, ctx: &egui::Context) {
-        let row = self.viewer_row();
-        let count = self.files.len();
+        let (row, count) = self.viewer_place();
         let Some(viewer) = &mut self.viewer else {
             return;
         };

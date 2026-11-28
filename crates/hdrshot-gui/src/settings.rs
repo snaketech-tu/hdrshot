@@ -642,6 +642,8 @@ pub(crate) struct Settings {
     pub(crate) screenshot_shortcut: screenshot::Shortcut,
     /// Where screenshots are saved; `None` is `hdrshot` in Pictures.
     pub(crate) screenshot_dir: Option<PathBuf>,
+    /// The view shown last: the file list or the Screenshots view.
+    pub(crate) view: View,
 }
 
 impl Settings {
@@ -755,6 +757,7 @@ impl Default for Settings {
             tray_note_shown: false,
             screenshot_shortcut: screenshot::Shortcut::CtrlShiftPrintScreen,
             screenshot_dir: None,
+            view: View::Files,
         }
     }
 }
