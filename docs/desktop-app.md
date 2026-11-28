@@ -34,13 +34,19 @@ new file in the watch folder.
   Settings: an HDR format and an SDR format, as for converting, or **Same
   as converting** to follow the batch settings. So screenshots can always
   become, for example, HDR AVIF and SDR JPEG, whatever you pick for the
-  files you convert by hand.
+  files you convert by hand. Where they are saved, the names and
+  fine-tuning stay as for converting. Every JPEG XR file in the screenshot
+  folder counts as a screenshot, also when you convert it again later;
+  converted together with other files, the screenshots follow as a batch
+  of their own.
 - **After a screenshot**: **Copy for Discord** (the default) puts the
   converted image on the clipboard, ready to paste, **Open the folder**
-  shows it in Explorer, and **Nothing** does neither. A notification
+  shows it in Explorer, and **Nothing** does neither. For screenshots this
+  takes the place of **Copy the last converted image**. A notification
   confirms each capture: in the window when it is in front, otherwise as a
-  Windows notification. **Shutter sound** adds a sound; it is off by
-  default.
+  Windows notification from the tray icon. Without the tray icon, the
+  taskbar button flashes instead. **Shutter sound** plays a soft click;
+  it is off by default.
 - **HDR off.** When HDR is off on the screen the game is on, Windows only
   has an SDR picture to give, and the app says the screenshot is SDR. Turn
   on HDR in Windows' display settings to get HDR screenshots.

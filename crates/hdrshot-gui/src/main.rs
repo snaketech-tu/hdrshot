@@ -17,6 +17,7 @@ mod selection;
 mod settings;
 mod shots;
 mod single;
+mod sound;
 mod startup;
 mod storage;
 mod taskbar;

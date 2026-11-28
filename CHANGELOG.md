@@ -12,7 +12,9 @@
   (**Save in a folder per game**, on by default).
 - Screenshots have their own output choice in Settings: an HDR and an SDR
   format, or **Same as converting**. Screenshots can always become, for
-  example, HDR AVIF and SDR JPEG, whatever the batch settings are.
+  example, HDR AVIF and SDR JPEG, whatever the batch settings are. This
+  holds for every JPEG XR file in the screenshot folder, also when
+  converted again.
 - **After a screenshot**: **Copy for Discord** (the default), **Open the
   folder** or **Nothing**. A notification confirms each capture, as a
   Windows notification when the window isn't in front, with an optional
