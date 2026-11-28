@@ -642,6 +642,10 @@ pub(crate) struct Settings {
     pub(crate) screenshot_shortcut: screenshot::Shortcut,
     /// Where screenshots are saved; `None` is `hdrshot` in Pictures.
     pub(crate) screenshot_dir: Option<PathBuf>,
+    /// Whether screenshots show the window in front or the whole screen.
+    pub(crate) screenshot_area: screenshot::Area,
+    /// Save screenshots in a subfolder per game.
+    pub(crate) screenshot_game_folders: bool,
 }
 
 impl Settings {
@@ -755,6 +759,8 @@ impl Default for Settings {
             tray_note_shown: false,
             screenshot_shortcut: screenshot::Shortcut::CtrlShiftPrintScreen,
             screenshot_dir: None,
+            screenshot_area: screenshot::Area::Window,
+            screenshot_game_folders: true,
         }
     }
 }

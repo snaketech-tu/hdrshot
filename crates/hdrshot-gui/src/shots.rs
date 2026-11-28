@@ -5,12 +5,16 @@
 
 use std::time::Duration;
 
-use screenshot::{Shortcut, Taken, Target};
+use screenshot::{Area, Shortcut, Taken, Target};
 
 use super::*;
 
 /// How recent a screenshot Ctrl+V adds when no files were copied.
 const RECENT_CAPTURE: Duration = Duration::from_secs(5 * 60);
+
+/// What to say when a screenshot was taken while Windows had HDR off.
+const HDR_OFF: &str = "HDR is off on this screen, so the screenshot is SDR. Turn on HDR in \
+                       Windows display settings for an HDR screenshot.";
 
 /// How long a toast explaining what Ctrl+V did stays up.
 const PASTE_TOAST_SECONDS: f64 = 7.0;
@@ -24,9 +28,9 @@ pub(crate) struct Shots {
     registered: Option<Shortcut>,
     /// Why the shortcut couldn't be registered.
     pub(crate) error: Option<String>,
-    /// Where the shortcut saves, shared with its thread.
+    /// Where and how the shortcut saves, shared with its thread.
     #[cfg_attr(not(windows), allow(dead_code))]
-    folder: std::sync::Arc<std::sync::Mutex<PathBuf>>,
+    options: std::sync::Arc<std::sync::Mutex<screenshot::Options>>,
     pub(crate) taken: (Sender<Taken>, Receiver<Taken>),
     /// Whether the window was minimized for a screenshot and comes back
     /// once it's taken.
@@ -39,7 +43,7 @@ impl Default for Shots {
             hotkey: None,
             registered: None,
             error: None,
-            folder: Default::default(),
+            options: Default::default(),
             taken: channel(),
             restore: false,
         }
@@ -55,6 +59,16 @@ impl App {
             .or_else(screenshot::default_folder)
     }
 
+    /// Where and how screenshots are saved, from the settings; `None`
+    /// without a folder.
+    pub(crate) fn screenshot_options(&self) -> Option<screenshot::Options> {
+        Some(screenshot::Options {
+            folder: self.screenshot_dir()?,
+            area: self.settings.screenshot_area,
+            game_folders: self.settings.screenshot_game_folders,
+        })
+    }
+
     /// Registers the shortcut to match the settings and converts the
     /// screenshots taken.
     pub(crate) fn sync_screenshots(&mut self, ctx: &egui::Context) {
@@ -63,10 +77,11 @@ impl App {
         }
         #[cfg(windows)]
         {
-            if let (Ok(mut folder), Some(dir)) = (self.shots.folder.lock(), self.screenshot_dir())
-                && *folder != dir
+            if let (Ok(mut options), Some(wanted)) =
+                (self.shots.options.lock(), self.screenshot_options())
+                && *options != wanted
             {
-                *folder = dir;
+                *options = wanted;
             }
             let wanted = self.settings.screenshot_shortcut;
             if self.shots.registered != Some(wanted) {
@@ -76,7 +91,7 @@ impl App {
                 if wanted != Shortcut::Off {
                     match screenshot::Hotkey::register(
                         wanted,
-                        self.shots.folder.clone(),
+                        self.shots.options.clone(),
                         self.shots.taken.0.clone(),
                         ctx.clone(),
                     ) {
@@ -92,25 +107,32 @@ impl App {
                 self.show_window(ctx);
             }
             match outcome {
-                // A watch folder that holds it reports it already.
-                Ok(path)
-                    if self
+                Ok(shot) => {
+                    if !shot.hdr {
+                        self.screenshot_note("Screenshot is SDR", HDR_OFF.to_owned(), ctx);
+                    }
+                    // A watch folder that holds it reports it already: the
+                    // watch includes subfolders, such as a game's.
+                    let watched = self
                         .watching
                         .as_ref()
-                        .is_some_and(|w| path.starts_with(&w.dir)) => {}
-                Ok(path) => {
-                    let _ = self.watched.0.send(path);
+                        .is_some_and(|w| shot.path.starts_with(&w.dir));
+                    if !watched {
+                        let _ = self.watched.0.send(shot.path);
+                    }
                 }
-                Err(e) => self.screenshot_failed(e, ctx),
+                Err(e) => self.screenshot_note("Screenshot not taken", e, ctx),
             }
         }
     }
 
-    fn screenshot_failed(&mut self, error: String, ctx: &egui::Context) {
+    /// Tells the user about a screenshot: with a notification when the
+    /// window is in the background, else with a toast.
+    fn screenshot_note(&mut self, title: &str, text: String, ctx: &egui::Context) {
         let background = self.hidden || !ctx.input(|i| i.focused);
         match &self.tray {
-            Some(tray) if background => tray.notify("Screenshot not taken", &error),
-            _ => self.show_toast(error, ctx),
+            Some(tray) if background => tray.notify(title, &text),
+            _ => self.long_toast(text, ctx),
         }
     }
 
@@ -132,11 +154,17 @@ impl App {
 
     /// Starts taking a screenshot; `false` if there's no folder for it.
     fn take_screenshot(&mut self, delay: Duration, target: Target, ctx: &egui::Context) -> bool {
-        let Some(dir) = self.screenshot_dir() else {
+        let Some(options) = self.screenshot_options() else {
             self.show_toast("Choose a folder for screenshots in Settings".into(), ctx);
             return false;
         };
-        screenshot::take_later(delay, target, dir, self.shots.taken.0.clone(), ctx.clone());
+        screenshot::take_later(
+            delay,
+            target,
+            options,
+            self.shots.taken.0.clone(),
+            ctx.clone(),
+        );
         true
     }
 
@@ -232,10 +260,10 @@ impl App {
     pub(crate) fn screenshot_ui(&mut self, ui: &mut egui::Ui) {
         ui.label(
             RichText::new(
-                "Press the shortcut in a game to save an HDR screenshot of the screen it's \
-                 on, as a JPEG XR file like Game Bar's. hdrshot then converts it with the \
-                 settings above. It works while hdrshot is open, or running in the tray \
-                 (see Background).",
+                "Press the shortcut in a game to save an HDR screenshot of its window, or of \
+                 the whole screen, as a JPEG XR file like Game Bar's. hdrshot then converts \
+                 it with the settings above. It works while hdrshot is open, or running in \
+                 the tray (see Background).",
             )
             .weak(),
         );
@@ -259,6 +287,23 @@ impl App {
                     ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
                 }
             });
+            ui.end_row();
+
+            theme::row_label(ui, "Capture");
+            let current = self.settings.screenshot_area;
+            egui::ComboBox::from_id_salt("screenshot area")
+                .selected_text(current.label())
+                .show_ui(ui, |ui| {
+                    for area in Area::ALL {
+                        ui.selectable_value(&mut self.settings.screenshot_area, area, area.label());
+                    }
+                })
+                .response
+                .on_hover_text(
+                    "Game window takes only the window in front, without the taskbar or \
+                     other windows. A game in full screen fills the screen either way. The \
+                     tray menu always takes the whole screen.",
+                );
             ui.end_row();
 
             theme::row_label(ui, "Save in");
@@ -289,6 +334,14 @@ impl App {
                     reveal(&dir);
                 }
             });
+            ui.end_row();
+
+            ui.label("");
+            ui.checkbox(
+                &mut self.settings.screenshot_game_folders,
+                "Save in a folder per game",
+            )
+            .on_hover_text("Put each game's screenshots in a folder named after the game");
             ui.end_row();
         });
     }
