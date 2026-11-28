@@ -382,7 +382,7 @@ impl App {
         .on_hover_text(if screenshot::SUPPORTED {
             "After converting, copy the last image to the clipboard as a file \
                  (the HDR one if made), ready to paste into Discord, a browser or a \
-                 folder. Screenshots follow After a screenshot instead."
+                 folder. Screenshots follow Afterwards under Screenshots instead."
         } else {
             "After converting, copy the last image to the clipboard as a file \
                  (the HDR one if made), ready to paste into Discord, a browser or a folder"

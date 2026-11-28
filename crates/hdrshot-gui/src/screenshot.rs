@@ -203,9 +203,8 @@ pub(crate) fn take_later(
 ) {
     std::thread::spawn(move || {
         std::thread::sleep(delay);
-        // From the tray menu while a region is chosen: it would capture
-        // the overlay, dimmed.
-        if target == Target::Pointer && crate::region::showing() {
+        // While a region is chosen it would capture the overlay, dimmed.
+        if crate::region::showing() {
             return;
         }
         #[cfg(windows)]

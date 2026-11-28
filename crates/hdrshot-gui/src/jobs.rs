@@ -78,8 +78,9 @@ impl App {
             .partition(|&&i| self.is_screenshot(&self.files[i].path));
         let screenshots = others.is_empty();
         if !screenshots && !shots.is_empty() {
+            // Their rows keep their status until their batch starts, so a
+            // Stop or Cancel before then leaves them as they were.
             for i in shots {
-                self.files[i].status = Status::Waiting;
                 let path = self.files[i].path.clone();
                 if !self.deferred.contains(&path) {
                     self.deferred.push(path);
@@ -268,7 +269,7 @@ impl App {
     }
 
     /// Once a batch has ended, converts the screenshots set aside from it
-    /// as a batch of their own: those still listed and waiting, and none
+    /// as a batch of their own: those still listed and not converting, and none
     /// if it was stopped.
     fn start_deferred(&mut self, ctx: &egui::Context) {
         let deferred = std::mem::take(&mut self.deferred);
@@ -278,7 +279,7 @@ impl App {
         let indices: Vec<usize> = deferred
             .iter()
             .filter_map(|p| self.files.iter().position(|e| &e.path == p))
-            .filter(|&i| matches!(self.files[i].status, Status::Waiting))
+            .filter(|&i| !matches!(self.files[i].status, Status::Converting))
             .collect();
         if indices.is_empty() || !self.can_convert() {
             return;

@@ -540,7 +540,7 @@ impl App {
             ui.end_row();
         }
 
-        theme::row_label(ui, "After a screenshot");
+        theme::row_label(ui, "Afterwards");
         let mut after = s.after_screenshot();
         egui::ComboBox::from_id_salt("after screenshot")
             .selected_text(after.label())

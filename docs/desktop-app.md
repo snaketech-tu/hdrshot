@@ -50,7 +50,7 @@ new file in the watch folder.
   with other files, the screenshots follow as a batch of their own once
   the others are done. **Replace the original** never moves these JPEG XR
   files to the Recycle Bin, as the gallery and converting again need them.
-- **After a screenshot**: **Copy for Discord** (the default) puts the
+- **Afterwards**, what happens after a screenshot: **Copy for Discord** (the default) puts the
   converted image on the clipboard, ready to paste, **Open the folder**
   shows it in Explorer, and **Nothing** does neither. For screenshots this
   takes the place of **Copy the last converted image**; after an update
