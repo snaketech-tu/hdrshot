@@ -18,7 +18,7 @@ clap_mangen = "0.3.4"
 ctrlc = "3.5.3"
 rayon = "1.12.0"
 wild = "2"
-hdrshot-core = { version = "2.3.3", path = "../hdrshot-core" }
+hdrshot-core = { version = "2.4.0", path = "../hdrshot-core" }
 trash = "5.4"
 
 [dev-dependencies]
