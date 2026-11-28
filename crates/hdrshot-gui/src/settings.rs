@@ -646,6 +646,8 @@ pub(crate) struct Settings {
     pub(crate) screenshot_area: screenshot::Area,
     /// Save screenshots in a subfolder per game.
     pub(crate) screenshot_game_folders: bool,
+    /// The view shown last: the file list or the Screenshots view.
+    pub(crate) view: View,
 }
 
 impl Settings {
@@ -761,6 +763,7 @@ impl Default for Settings {
             screenshot_dir: None,
             screenshot_area: screenshot::Area::Window,
             screenshot_game_folders: true,
+            view: View::Files,
         }
     }
 }

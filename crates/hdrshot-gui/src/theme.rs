@@ -321,6 +321,35 @@ pub fn primary(ui: &egui::Ui, button: egui::Button<'static>) -> egui::Button<'st
     button.fill(accent(ui))
 }
 
+/// Room on each side of a segment's label.
+const SEGMENT_PAD: f32 = 12.0;
+
+fn segment_galleys<'a>(
+    ui: &egui::Ui,
+    labels: impl Iterator<Item = &'a str>,
+) -> Vec<std::sync::Arc<egui::Galley>> {
+    let font = egui::FontId::proportional(13.5);
+    labels
+        .map(|label| {
+            ui.painter()
+                .layout_no_wrap(label.to_owned(), font.clone(), Color32::PLACEHOLDER)
+        })
+        .collect()
+}
+
+fn segments_width(galleys: &[std::sync::Arc<egui::Galley>]) -> f32 {
+    galleys
+        .iter()
+        .map(|g| g.size().x + 2.0 * SEGMENT_PAD)
+        .sum::<f32>()
+        + 4.0
+}
+
+/// How wide [`segmented`] is with these labels.
+pub fn segmented_width<'a>(ui: &egui::Ui, labels: impl IntoIterator<Item = &'a str>) -> f32 {
+    segments_width(&segment_galleys(ui, labels.into_iter()))
+}
+
 /// One of several choices, shown as a row of joined segments with the
 /// chosen one filled. Returns whether the choice changed.
 pub fn segmented<T: PartialEq + Copy>(
@@ -328,16 +357,9 @@ pub fn segmented<T: PartialEq + Copy>(
     value: &mut T,
     options: &[(T, &str, &str)],
 ) -> bool {
-    let font = egui::FontId::proportional(13.5);
-    let pad = 12.0;
-    let galleys: Vec<_> = options
-        .iter()
-        .map(|(_, label, _)| {
-            ui.painter()
-                .layout_no_wrap((*label).to_owned(), font.clone(), Color32::PLACEHOLDER)
-        })
-        .collect();
-    let width: f32 = galleys.iter().map(|g| g.size().x + 2.0 * pad).sum::<f32>() + 4.0;
+    let galleys = segment_galleys(ui, options.iter().map(|(_, label, _)| *label));
+    let width = segments_width(&galleys);
+    let pad = SEGMENT_PAD;
     let base_id = ui.next_auto_id();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, ROW_HEIGHT), Sense::hover());
     let enabled = ui.is_enabled();

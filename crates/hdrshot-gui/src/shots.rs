@@ -106,6 +106,9 @@ impl App {
             if std::mem::take(&mut self.shots.restore) {
                 self.show_window(ctx);
             }
+            if outcome.is_ok() {
+                self.rescan_gallery(ctx);
+            }
             match outcome {
                 Ok(shot) => {
                     if !shot.hdr {
