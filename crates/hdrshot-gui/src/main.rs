@@ -12,8 +12,10 @@ mod jobs;
 #[cfg(target_os = "macos")]
 mod macos;
 mod previews;
+mod screenshot;
 mod selection;
 mod settings;
+mod shots;
 mod single;
 mod startup;
 mod storage;
@@ -198,6 +200,7 @@ struct App {
     hidden: bool,
     /// Quit chosen from the tray icon's menu.
     quit: bool,
+    shots: shots::Shots,
 }
 
 /// Tooltip for the Copy for Discord buttons; the README's "Sharing on
@@ -288,6 +291,7 @@ impl App {
             tray_events: channel(),
             hidden,
             quit: false,
+            shots: shots::Shots::default(),
         };
         if assoc::SUPPORTED {
             assoc::refresh();
@@ -386,6 +390,7 @@ impl App {
                 {
                     self.settings_open = true;
                 }
+                self.camera_button(ui);
                 self.watch_pill(ui);
             });
         });
@@ -425,6 +430,7 @@ impl window::App for App {
         self.shortcuts(&ctx);
         self.receive_opened(&ctx);
         self.sync_watch(&ctx);
+        self.sync_screenshots(&ctx);
         self.receive_watched(&ctx);
         self.sync_tray(&ctx);
         for (path, thumb) in self.previews.finished(&ctx) {
@@ -507,8 +513,8 @@ impl window::App for App {
             .then(|| batch.done as f32 / batch.total.max(1) as f32)
     }
 
-    fn paste_files(&mut self, files: Vec<PathBuf>) {
-        self.add_paths(files);
+    fn paste(&mut self, pasted: window::Pasted, ctx: &egui::Context) {
+        self.paste_clipboard(pasted, ctx);
     }
 }
 

@@ -211,6 +211,8 @@ pub(crate) struct CaptureFolder {
     /// The app's name, e.g. "Game Bar".
     pub(crate) app: &'static str,
     pub(crate) dir: PathBuf,
+    /// How many levels of subfolders hold screenshots too.
+    depth: usize,
 }
 
 /// The screenshot folders on this computer (Windows only), the one holding
@@ -238,16 +240,31 @@ fn capture_folders_in(videos: &Path) -> Vec<CaptureFolder> {
         .into_iter()
         .map(|(app, name, depth)| (app, videos.join(name), depth))
         .filter(|(_, dir, _)| dir.is_dir())
-        .map(|(app, dir, depth)| (newest_jxr(&dir, depth), CaptureFolder { app, dir }))
+        .map(|(app, dir, depth)| {
+            let newest = newest_jxr(&dir, depth).map(|(time, _)| time);
+            (newest, CaptureFolder { app, dir, depth })
+        })
         .collect();
     // Stable, so folders without screenshots keep their order.
     found.sort_by(|(a, _), (b, _)| b.cmp(a));
     found.into_iter().map(|(_, folder)| folder).collect()
 }
 
-/// When the newest `.jxr` file in `dir`, or in its subfolders down to
-/// `depth` levels, was saved.
-fn newest_jxr(dir: &Path, depth: usize) -> Option<SystemTime> {
+/// The newest `.jxr` screenshot saved in the last `max_age` in the
+/// screenshot folders on this computer or in `own`, hdrshot's.
+pub(crate) fn recent_capture(own: Option<&Path>, max_age: std::time::Duration) -> Option<PathBuf> {
+    let folders = capture_folders().iter().map(|f| (f.dir.as_path(), f.depth));
+    let (time, path) = folders
+        .chain(own.map(|dir| (dir, 0)))
+        .filter_map(|(dir, depth)| newest_jxr(dir, depth))
+        .max()?;
+    let age = SystemTime::now().duration_since(time).unwrap_or_default();
+    (age <= max_age).then_some(path)
+}
+
+/// The newest `.jxr` file in `dir`, or in its subfolders down to `depth`
+/// levels, and when it was saved.
+fn newest_jxr(dir: &Path, depth: usize) -> Option<(SystemTime, PathBuf)> {
     let mut newest = None;
     for entry in std::fs::read_dir(dir).ok()?.flatten() {
         let Ok(kind) = entry.file_type() else {
@@ -262,7 +279,8 @@ fn newest_jxr(dir: &Path, depth: usize) -> Option<SystemTime> {
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("jxr"))
         {
-            newest = newest.max(entry.metadata().ok().and_then(|m| m.modified().ok()));
+            let modified = entry.metadata().ok().and_then(|m| m.modified().ok());
+            newest = newest.max(modified.map(|time| (time, path)));
         }
     }
     newest
@@ -301,5 +319,29 @@ mod tests {
         std::fs::remove_dir_all(videos.join("Captures")).unwrap();
         assert_eq!(apps(&videos), ["NVIDIA app"]);
         let _ = std::fs::remove_dir_all(&videos);
+    }
+
+    #[test]
+    fn recent_capture_in_own_folder() {
+        let dir = std::env::temp_dir().join(format!("hdrshot-shots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let save = |name: &str, age: u64| {
+            let path = dir.join(name);
+            let file = std::fs::File::create(&path).unwrap();
+            file.set_modified(SystemTime::now() - Duration::from_secs(age))
+                .unwrap();
+            path
+        };
+        let minutes = Duration::from_secs(300);
+        save("old.jxr", 3600);
+        // Other systems' capture folders may hold something newer.
+        if capture_folders().is_empty() {
+            assert_eq!(recent_capture(Some(&dir), minutes), None);
+            let new = save("new.jxr", 5);
+            save("newer.png", 0);
+            assert_eq!(recent_capture(Some(&dir), minutes), Some(new));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

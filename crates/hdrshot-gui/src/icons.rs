@@ -139,6 +139,25 @@ pub fn image(painter: &Painter, rect: Rect, color: Color32) {
     painter.circle_stroke(at(rect, 0.7, 0.34), rect.width() * 0.07, stroke);
 }
 
+/// A camera: take a screenshot.
+pub fn camera(painter: &Painter, rect: Rect, color: Color32) {
+    let stroke = stroke(rect, color);
+    painter.add(Shape::closed_line(
+        vec![
+            at(rect, 0.06, 0.3),
+            at(rect, 0.3, 0.3),
+            at(rect, 0.38, 0.16),
+            at(rect, 0.62, 0.16),
+            at(rect, 0.7, 0.3),
+            at(rect, 0.94, 0.3),
+            at(rect, 0.94, 0.84),
+            at(rect, 0.06, 0.84),
+        ],
+        stroke,
+    ));
+    painter.circle_stroke(at(rect, 0.5, 0.56), rect.width() * 0.17, stroke);
+}
+
 /// An arrow pointing down onto a line: drop.
 pub fn drop(painter: &Painter, rect: Rect, color: Color32) {
     let stroke = stroke(rect, color);

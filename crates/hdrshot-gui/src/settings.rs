@@ -107,6 +107,10 @@ impl App {
                     theme::card(ui, |ui| {
                         settings_grid(ui, "after", |ui| self.after_rows(ui))
                     });
+                    if screenshot::SUPPORTED {
+                        theme::section(ui, "Screenshots");
+                        theme::card(ui, |ui| self.screenshot_ui(ui));
+                    }
                     theme::section(ui, "Watch folder");
                     theme::card(ui, |ui| self.watch_ui(ui));
                     if tray::SUPPORTED {
@@ -551,7 +555,7 @@ pub(crate) fn report_url() -> String {
     )
 }
 
-fn settings_grid(ui: &mut egui::Ui, id: &str, add_rows: impl FnOnce(&mut egui::Ui)) {
+pub(crate) fn settings_grid(ui: &mut egui::Ui, id: &str, add_rows: impl FnOnce(&mut egui::Ui)) {
     egui::Grid::new(id)
         .num_columns(2)
         .spacing([16.0, 10.0])
@@ -634,6 +638,10 @@ pub(crate) struct Settings {
     pub(crate) notify: bool,
     /// Whether the note that hdrshot keeps running in the tray showed.
     pub(crate) tray_note_shown: bool,
+    /// The shortcut that takes an HDR screenshot (Windows).
+    pub(crate) screenshot_shortcut: screenshot::Shortcut,
+    /// Where screenshots are saved; `None` is `hdrshot` in Pictures.
+    pub(crate) screenshot_dir: Option<PathBuf>,
 }
 
 impl Settings {
@@ -745,6 +753,8 @@ impl Default for Settings {
             start_with_windows: false,
             notify: true,
             tray_note_shown: false,
+            screenshot_shortcut: screenshot::Shortcut::CtrlShiftPrintScreen,
+            screenshot_dir: None,
         }
     }
 }

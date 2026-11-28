@@ -66,11 +66,23 @@ pub fn decode(bytes: &[u8]) -> Result<ScRgbImage> {
     let (pixels, alpha, hdr) = match sample_format {
         SampleFormat::Float16 | SampleFormat::Float32 | SampleFormat::FixedPoint { .. } => {
             let request = DecodeRequest::new(PixelFormat::F32(layout));
-            let image = view.decoder().decode(&request).map_err(decode_error)?;
-            match image.samples {
+            let decoded = match view.decoder().decode(&request) {
+                // Half floats with a separate alpha plane, as Windows'
+                // encoder writes 64bppRGBAHalf, decode only as half floats.
+                Err(_) if matches!(sample_format, SampleFormat::Float16) => view
+                    .decoder()
+                    .decode(&DecodeRequest::new(PixelFormat::F16(layout))),
+                decoded => decoded,
+            };
+            match decoded.map_err(decode_error)?.samples {
                 DecodedSamples::F32(samples) => (
                     to_pixels(&samples, channels, |v| v),
                     to_alpha(&samples, channels, |v| v),
+                    true,
+                ),
+                DecodedSamples::F16(samples) => (
+                    to_pixels(&samples, channels, half_to_f32),
+                    to_alpha(&samples, channels, half_to_f32),
                     true,
                 ),
                 _ => return Err(unsupported(sample_format)),
@@ -169,6 +181,21 @@ fn to_alpha<T: Copy>(samples: &[T], channels: usize, f: impl Fn(T) -> f32) -> Op
     alpha.iter().any(|&a| a < 1.0).then_some(alpha)
 }
 
+/// An IEEE 754 half float, given as its bits, as a single float.
+fn half_to_f32(bits: u16) -> f32 {
+    let negative = bits & 0x8000 != 0;
+    let exponent = u32::from((bits >> 10) & 0x1f);
+    let mantissa = u32::from(bits & 0x3ff);
+    let magnitude = match exponent {
+        // Subnormal: no implicit leading one.
+        0 => mantissa as f32 * 2f32.powi(-24),
+        // Infinity or NaN.
+        0x1f => f32::from_bits(0xff << 23 | mantissa << 13),
+        _ => f32::from_bits((exponent + 127 - 15) << 23 | mantissa << 13),
+    };
+    if negative { -magnitude } else { magnitude }
+}
+
 fn decode_error(e: jxr::JxrError) -> Error {
     Error::Decode(e.to_string())
 }
@@ -198,6 +225,20 @@ mod tests {
             h.extend(value.to_le_bytes());
         }
         h
+    }
+
+    #[test]
+    fn half_floats() {
+        assert_eq!(half_to_f32(0x3c00), 1.0);
+        assert_eq!(half_to_f32(0x3800), 0.5);
+        assert_eq!(half_to_f32(0x4400), 4.0);
+        assert_eq!(half_to_f32(0xc000), -2.0);
+        assert_eq!(half_to_f32(0x0000), 0.0);
+        assert_eq!(half_to_f32(0x7bff), 65504.0);
+        assert_eq!(half_to_f32(0x0001), 2f32.powi(-24));
+        assert_eq!(half_to_f32(0x8001), -(2f32.powi(-24)));
+        assert!(half_to_f32(0x7c00).is_infinite());
+        assert!(half_to_f32(0x7e00).is_nan());
     }
 
     #[test]

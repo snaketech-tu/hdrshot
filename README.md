@@ -65,6 +65,8 @@ brightness.
 - **Other HDR inputs.** Also reads OpenEXR (`.exr`), Radiance (`.hdr`),
   HDR PNG, HDR AVIF (including AVIFs with a gain map) and JPEG XL (`.jxl`)
   files, for game photo modes, renders, photo exports and re-tone-mapping.
+- **HDR screenshots.** On Windows, press Ctrl+Shift+PrtScn in a game and
+  hdrshot saves an HDR screenshot and converts it right away.
 - **Watch folder.** Converts each new screenshot saved to a
   folder, such as the Game Bar or NVIDIA app captures folder, as soon as it
   is written. On Windows it can keep doing so from the tray, starting with
@@ -158,7 +160,7 @@ The desktop app is faster and does more:
 | Speed | All CPU cores for each image | One core per image; AVIF takes about four times as long |
 | Saving | Next to the originals or into a folder, keeping the capture date | Downloads (one file or a .zip that keeps the capture date), or into a folder in Chrome and Edge |
 | Copy for Discord | Clipboard, and drag out on Windows | Download, then drop the file into Discord; browsers can't copy HDR images |
-| Watch folder, tray, right-click convert, Recycle Bin | Yes | No |
+| HDR screenshots, watch folder, tray, right-click convert, Recycle Bin | Yes | No |
 
 hdrshot was called jxr2png up to version 1.2. Settings and the `.jxr` file
 association carry over, and version 1.2 updates to it from **Check for
@@ -168,7 +170,8 @@ updates**.
 
 1. Drop `.jxr` files or folders anywhere on the window, click the drop
    area or **Add files** to choose files, or paste files copied in Explorer
-   or Finder with Ctrl+V.
+   or Finder with Ctrl+V. With no files copied, Ctrl+V adds the HDR
+   screenshot you just took.
    On Windows and Linux, files dropped onto the program's icon are added
    too. Files opened while the app is running, for example several
    screenshots picked with **Open with**, go to the window that is already
