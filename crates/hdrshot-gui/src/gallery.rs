@@ -486,7 +486,7 @@ impl App {
 
     /// The options the outputs of a screenshot were made with.
     fn shot_options(&self) -> ConvertOptions {
-        self.convert_options(Existing::Skip)
+        self.batch_options(Existing::Skip, true)
     }
 
     /// Opens or closes the view as it shows or not, and takes in what the

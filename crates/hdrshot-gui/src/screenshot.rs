@@ -639,7 +639,10 @@ pub(crate) mod imp {
 
     /// Saves `frame` into `folder`, which is made if need be, as a JPEG XR
     /// file named after `game` and the time. Returns the file's path.
+    /// The shutter sounds here, as soon as the picture is kept, rather
+    /// than once the file is written.
     pub fn save(frame: &Frame, folder: &Path, game: &str) -> Result<PathBuf, String> {
+        crate::sound::shutter();
         std::fs::create_dir_all(folder)
             .map_err(|e| format!("Can't make {}: {e}", folder.display()))?;
         // SAFETY: fills a plain struct.

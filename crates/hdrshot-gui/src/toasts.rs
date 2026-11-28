@@ -7,14 +7,26 @@ impl App {
         self.toast = Some(Toast {
             text,
             until: ctx.input(|i| i.time) + TOAST_SECONDS,
+            warning: false,
         });
     }
 
     /// Shows the outcome of a clipboard copy. One too large for Discord
-    /// stays up with an offer to copy a smaller version.
+    /// stays up with an offer to copy a smaller version. A warning still
+    /// showing, such as that a screenshot is SDR, stays: the message goes
+    /// under it, or the card for a large copy shows it.
     pub(crate) fn copied_ui(&mut self, copied: Copied, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
         self.too_big = copied.too_big.map(|too_big| (too_big, false));
-        self.show_toast(copied.message, ctx);
+        match &mut self.toast {
+            Some(toast) if toast.warning && toast.until > now => {
+                if self.too_big.is_none() {
+                    toast.text = format!("{}\n{}", toast.text, copied.message);
+                    toast.until = toast.until.max(now + TOAST_SECONDS);
+                }
+            }
+            _ => self.show_toast(copied.message, ctx),
+        }
     }
 
     pub(crate) fn too_big_ui(&mut self, ctx: &egui::Context) {
@@ -36,6 +48,10 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(14, 10))
                     .show(ui, |ui| {
                         ui.set_max_width(card_width(ctx));
+                        if let Some(warning) = self.toast.as_ref().filter(|t| t.warning) {
+                            ui.label(RichText::new(&warning.text).size(14.0));
+                            ui.add_space(4.0);
+                        }
                         ui.label(
                             RichText::new(format!(
                                 "Copied {}. At {} it is over Discord's 10 MB limit.",
@@ -177,6 +193,9 @@ pub(crate) struct Toast {
     pub(crate) text: String,
     /// `egui` time at which it disappears.
     pub(crate) until: f64,
+    /// Whether it warns about something, so that a toast coming after it
+    /// doesn't hide it.
+    pub(crate) warning: bool,
 }
 
 pub(crate) const TOAST_SECONDS: f64 = 3.0;
