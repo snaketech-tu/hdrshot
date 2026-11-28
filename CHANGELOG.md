@@ -19,9 +19,10 @@
   shutter sound (off by default).
 - When HDR is off on the screen being captured, the app says the
   screenshot is SDR.
-- Region capture: a second shortcut, **Ctrl+Alt+PrtScn** by default,
-  freezes the screen; drag a box to save just that part in HDR, or press
-  Escape to cancel.
+- Region capture: a second shortcut, **Ctrl+Alt+PrtScn** by default, or
+  **Take a region screenshot** in the tray icon's menu, freezes the screen;
+  drag a box to save just that part in HDR, click a window to save it, or
+  press Escape to cancel.
 - A **Screenshots** gallery next to the file list shows the screenshots
   hdrshot took, by date and with a filter by game. Click one for a large
   preview; copy it for Discord, open it, show it in its folder, move it to

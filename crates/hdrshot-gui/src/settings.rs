@@ -640,6 +640,8 @@ pub(crate) struct Settings {
     pub(crate) tray_note_shown: bool,
     /// The shortcut that takes an HDR screenshot (Windows).
     pub(crate) screenshot_shortcut: screenshot::Shortcut,
+    /// The shortcut that takes a region screenshot (Windows).
+    pub(crate) region_shortcut: screenshot::Shortcut,
     /// Where screenshots are saved; `None` is `hdrshot` in Pictures.
     pub(crate) screenshot_dir: Option<PathBuf>,
     /// Whether screenshots show the window in front or the whole screen.
@@ -758,6 +760,7 @@ impl Default for Settings {
             notify: true,
             tray_note_shown: false,
             screenshot_shortcut: screenshot::Shortcut::CtrlShiftPrintScreen,
+            region_shortcut: screenshot::Shortcut::CtrlAltPrintScreen,
             screenshot_dir: None,
             screenshot_area: screenshot::Area::Window,
             screenshot_game_folders: true,

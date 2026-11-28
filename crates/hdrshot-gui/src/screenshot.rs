@@ -2,7 +2,8 @@
 //! tray menu or the window's camera button, saves what a screen shows as
 //! a JPEG XR file, like Game Bar does, which the app then converts with the
 //! current settings. By default only the window in front is kept, and each
-//! game's screenshots go in a folder named after it.
+//! game's screenshots go in a folder named after it. A second shortcut
+//! takes a part of the screen (see `region`).
 //!
 //! The picture comes from DXGI desktop duplication in 16-bit float
 //! (scRGB), the format Windows composes an HDR desktop in, so nothing is
@@ -70,6 +71,9 @@ pub(crate) enum Area {
     Window,
     /// The whole screen the window in front is on.
     Screen,
+    /// A part of the screen the user dragged a box around (see `region`).
+    /// Not a setting: only region screenshots are this.
+    Region,
 }
 
 impl Area {
@@ -80,6 +84,7 @@ impl Area {
         match self {
             Self::Window => "Game window",
             Self::Screen => "Whole screen",
+            Self::Region => "Region",
         }
     }
 }
@@ -140,6 +145,27 @@ impl Hotkey {
         ctx: egui::Context,
     ) -> Result<Self, String> {
         imp::HotkeyThread::start(shortcut, options, taken, ctx).map(|thread| Self { thread })
+    }
+
+    /// Registers `shortcut` for region screenshots: each press freezes the
+    /// screen for the user to drag a box on (see `region`).
+    #[cfg(windows)]
+    pub(crate) fn register_region(
+        shortcut: Shortcut,
+        options: Arc<Mutex<Options>>,
+        taken: std::sync::mpsc::Sender<Taken>,
+        ctx: egui::Context,
+    ) -> Result<Self, String> {
+        imp::HotkeyThread::start_with(shortcut, move || {
+            let options = options.lock().map(|o| o.clone()).unwrap_or_default();
+            // Nothing to send when the user cancelled.
+            if let Some(outcome) = crate::region::imp::take(&options)
+                && taken.send(outcome).is_ok()
+            {
+                ctx.request_repaint();
+            }
+        })
+        .map(|thread| Self { thread })
     }
 }
 
@@ -517,11 +543,27 @@ pub(crate) mod imp {
     }
 
     impl HotkeyThread {
+        /// Takes a screenshot on each press.
         pub fn start(
             shortcut: Shortcut,
             options: Arc<Mutex<Options>>,
             taken: Sender<Taken>,
             ctx: egui::Context,
+        ) -> Result<Self, String> {
+            Self::start_with(shortcut, move || {
+                let options = options.lock().map(|o| o.clone()).unwrap_or_default();
+                if taken.send(take(Target::Foreground, &options)).is_ok() {
+                    ctx.request_repaint();
+                }
+            })
+        }
+
+        /// Calls `press` on the thread on each press. Windows lets the
+        /// thread that gets a hotkey bring its windows to the front, as the
+        /// region overlay needs.
+        pub fn start_with(
+            shortcut: Shortcut,
+            mut press: impl FnMut() + Send + 'static,
         ) -> Result<Self, String> {
             let modifiers = match shortcut {
                 Shortcut::Off => return Err("No shortcut".to_owned()),
@@ -549,10 +591,7 @@ pub(crate) mod imp {
                     }
                     while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                         if msg.message == WM_HOTKEY {
-                            let options = options.lock().map(|o| o.clone()).unwrap_or_default();
-                            if taken.send(take(Target::Foreground, &options)).is_ok() {
-                                ctx.request_repaint();
-                            }
+                            press();
                         }
                     }
                     let _ = UnregisterHotKey(None, HOTKEY_ID);

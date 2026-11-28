@@ -1,7 +1,8 @@
 //! The app's side of HDR screenshots: the shortcut, the tray menu item and
 //! the camera button take them (see `screenshot`), and each one saved is
-//! converted right away like a new file in the watch folder. Ctrl+V
-//! without copied files adds the screenshot just taken instead.
+//! converted right away like a new file in the watch folder. A second
+//! shortcut and a tray menu item take a region instead (see `region`).
+//! Ctrl+V without copied files adds the screenshot just taken instead.
 
 use std::time::Duration;
 
@@ -28,6 +29,13 @@ pub(crate) struct Shots {
     registered: Option<Shortcut>,
     /// Why the shortcut couldn't be registered.
     pub(crate) error: Option<String>,
+    /// The same for the region shortcut, registered for the region and
+    /// screenshot shortcuts last tried.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    region_hotkey: Option<screenshot::Hotkey>,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    region_registered: Option<(Shortcut, Shortcut)>,
+    pub(crate) region_error: Option<String>,
     /// Where and how the shortcut saves, shared with its thread.
     #[cfg_attr(not(windows), allow(dead_code))]
     options: std::sync::Arc<std::sync::Mutex<screenshot::Options>>,
@@ -43,6 +51,9 @@ impl Default for Shots {
             hotkey: None,
             registered: None,
             error: None,
+            region_hotkey: None,
+            region_registered: None,
+            region_error: None,
             options: Default::default(),
             taken: channel(),
             restore: false,
@@ -83,6 +94,15 @@ impl App {
             {
                 *options = wanted;
             }
+            let region = (
+                self.settings.region_shortcut,
+                self.settings.screenshot_shortcut,
+            );
+            let region_changed = self.shots.region_registered != Some(region);
+            // First, as it may hold the keys the other shortcut now takes.
+            if region_changed {
+                self.shots.region_hotkey = None;
+            }
             let wanted = self.settings.screenshot_shortcut;
             if self.shots.registered != Some(wanted) {
                 self.shots.hotkey = None;
@@ -99,6 +119,9 @@ impl App {
                         Err(e) => self.shots.error = Some(e),
                     }
                 }
+            }
+            if region_changed {
+                self.register_region(region, ctx);
             }
         }
         let taken: Vec<_> = self.shots.taken.1.try_iter().collect();
@@ -124,6 +147,47 @@ impl App {
                 Err(e) => self.screenshot_note("Screenshot not taken", e, ctx),
             }
         }
+    }
+
+    /// Registers the region shortcut, unless it is off or the same as the
+    /// screenshot shortcut, which then keeps the keys.
+    #[cfg(windows)]
+    fn register_region(&mut self, wanted: (Shortcut, Shortcut), ctx: &egui::Context) {
+        self.shots.region_registered = Some(wanted);
+        self.shots.region_error = None;
+        let (region, main) = wanted;
+        if region == Shortcut::Off {
+            return;
+        }
+        if region == main {
+            self.shots.region_error =
+                Some("Same as the screenshot shortcut. Choose another one.".to_owned());
+            return;
+        }
+        match screenshot::Hotkey::register_region(
+            region,
+            self.shots.options.clone(),
+            self.shots.taken.0.clone(),
+            ctx.clone(),
+        ) {
+            Ok(hotkey) => self.shots.region_hotkey = Some(hotkey),
+            Err(e) => self.shots.region_error = Some(e),
+        }
+    }
+
+    /// Lets the user drag a box on the screen with the pointer, once the
+    /// tray menu has closed, and saves that part.
+    pub(crate) fn region_from_tray(&mut self, ctx: &egui::Context) {
+        let Some(options) = self.screenshot_options() else {
+            self.show_toast("Choose a folder for screenshots in Settings".into(), ctx);
+            return;
+        };
+        region::take_later(
+            Duration::from_millis(300),
+            options,
+            self.shots.taken.0.clone(),
+            ctx.clone(),
+        );
     }
 
     /// Tells the user about a screenshot: with a notification when the
@@ -284,6 +348,31 @@ impl App {
                         }
                     });
                 if let Some(error) = &self.shots.error {
+                    ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
+                }
+            });
+            ui.end_row();
+
+            theme::row_label(ui, "Region shortcut");
+            ui.vertical(|ui| {
+                let current = self.settings.region_shortcut;
+                egui::ComboBox::from_id_salt("region shortcut")
+                    .selected_text(current.label())
+                    .show_ui(ui, |ui| {
+                        for shortcut in Shortcut::ALL {
+                            ui.selectable_value(
+                                &mut self.settings.region_shortcut,
+                                shortcut,
+                                shortcut.label(),
+                            );
+                        }
+                    })
+                    .response
+                    .on_hover_text(
+                        "Freezes the screen with the mouse pointer: drag a box to save that \
+                         part, or click a window to save it. Escape cancels.",
+                    );
+                if let Some(error) = &self.shots.region_error {
                     ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
                 }
             });

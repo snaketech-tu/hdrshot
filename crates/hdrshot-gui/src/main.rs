@@ -12,6 +12,7 @@ mod jobs;
 #[cfg(target_os = "macos")]
 mod macos;
 mod previews;
+mod region;
 mod screenshot;
 mod selection;
 mod settings;
