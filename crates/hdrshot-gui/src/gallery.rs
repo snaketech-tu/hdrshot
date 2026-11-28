@@ -150,7 +150,9 @@ fn parse_stamp(text: &str) -> Option<Stamp> {
         minute: number(14, 16)? as u8,
         second: number(17, 19)? as u8,
     };
-    let valid = (1..=12).contains(&stamp.month)
+    // Year 0 isn't a real one, and the weekday needs the year before.
+    let valid = stamp.year > 0
+        && (1..=12).contains(&stamp.month)
         && (1..=31).contains(&stamp.day)
         && stamp.hour < 24
         && stamp.minute < 60
@@ -190,7 +192,7 @@ pub(crate) fn day_heading((year, month, day): (u16, u8, u8)) -> String {
 fn weekday(year: u16, month: u8, day: u8) -> usize {
     const OFFSETS: [usize; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
     let month = usize::from(month.clamp(1, 12));
-    let year = usize::from(year) - usize::from(month < 3);
+    let year = usize::from(year).saturating_sub(usize::from(month < 3));
     (year + year / 4 - year / 100 + year / 400 + OFFSETS[month - 1] + usize::from(day)) % 7
 }
 
@@ -322,10 +324,7 @@ impl Loader {
                         hdrshot_core::preview(&path, &Default::default(), THUMB_BOX, THUMB_BOX)
                             .ok()
                             .map(|preview| previews::sdr_image(&preview, &SdrOptions::default()));
-                    lock.lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .busy
-                        .remove(&path);
+                    // Still busy until the app has it (see `take_done`).
                     if sender.send((path, image)).is_err() {
                         return;
                     }
@@ -334,6 +333,20 @@ impl Loader {
             });
         }
         Self { queue, done }
+    }
+
+    /// The thumbnails decoded since last asked. Only now are they no
+    /// longer busy: until the app has them, a frame asking for those not
+    /// shown yet would otherwise have them decoded again.
+    fn take_done(&self) -> Vec<Decoded> {
+        let done: Vec<Decoded> = self.done.try_iter().collect();
+        if !done.is_empty() {
+            let mut q = self.queue.0.lock().unwrap_or_else(|e| e.into_inner());
+            for (path, _) in &done {
+                q.busy.remove(path);
+            }
+        }
+        done
     }
 
     /// Decodes `paths` next, in order, in place of those asked for before.
@@ -381,6 +394,8 @@ pub(crate) struct Gallery {
     loader: Option<Loader>,
     /// Counts the frames the view showed in, for dropping old thumbnails.
     frame: u64,
+    /// Whether Settings showed over the view last frame.
+    under_settings: bool,
     /// Screenshots moved to the Recycle Bin, or why they couldn't be.
     trashed: (Sender<Trashed>, Receiver<Trashed>),
 }
@@ -403,6 +418,7 @@ impl Default for Gallery {
             thumbs: HashMap::new(),
             loader: None,
             frame: 0,
+            under_settings: false,
             trashed: channel(),
         }
     }
@@ -492,23 +508,28 @@ impl App {
     /// Opens or closes the view as it shows or not, and takes in what the
     /// background threads found.
     pub(crate) fn sync_gallery(&mut self, ctx: &egui::Context) {
-        let active = self.showing_gallery() && !self.settings_open && !self.hidden;
+        // Settings over the view keeps its thumbnails, so closing it
+        // shows them right away; only no more are decoded meanwhile.
+        let active = self.showing_gallery() && !self.hidden;
+        let settings_closed =
+            std::mem::replace(&mut self.gallery.under_settings, self.settings_open)
+                && !self.settings_open;
         if active && !self.gallery.open {
             self.gallery.open = true;
             self.gallery.loader = Some(Loader::new(ctx));
-            let dir = self.screenshot_dir();
-            if dir != self.gallery.dir {
-                self.gallery.dir = dir;
-                self.gallery.shots.clear();
-                self.gallery.filter = None;
-                self.gallery.refilter();
-                self.gallery.scanned = false;
-                // What a scan of the folder before finds is out of date.
-                self.gallery.scan = None;
-            }
+            self.gallery_folder();
             self.rescan_gallery(ctx);
         } else if !active && self.gallery.open {
             self.gallery.close();
+        } else if active && settings_closed {
+            // The folder may have been changed there.
+            self.gallery_folder();
+            self.rescan_gallery(ctx);
+        }
+        if self.settings_open
+            && let Some(loader) = &self.gallery.loader
+        {
+            loader.want(Vec::new());
         }
         if let Some(scan) = &self.gallery.scan {
             match scan.try_recv() {
@@ -545,7 +566,7 @@ impl App {
             self.rescan_gallery(ctx);
         }
         if let Some(loader) = &self.gallery.loader {
-            for (path, image) in loader.done.try_iter() {
+            for (path, image) in loader.take_done() {
                 let texture = image.map(|image| {
                     ctx.load_texture("gallery thumb", image, egui::TextureOptions::LINEAR)
                 });
@@ -554,6 +575,23 @@ impl App {
                     .thumbs
                     .insert(path, Thumbnail { texture, seen });
             }
+        }
+    }
+
+    /// Points the view at the screenshot folder, emptying it if that is
+    /// another one than before.
+    fn gallery_folder(&mut self) {
+        let dir = self.screenshot_dir();
+        if dir != self.gallery.dir {
+            self.gallery.dir = dir;
+            self.gallery.shots.clear();
+            self.gallery.thumbs.clear();
+            self.gallery.filter = None;
+            self.gallery.refilter();
+            self.gallery.scanned = false;
+            // What a scan of the folder before finds is out of date.
+            self.gallery.scan = None;
+            self.gallery.rescan = false;
         }
     }
 
@@ -1229,6 +1267,8 @@ mod tests {
             "Game 2026-11-28 09:05:02",
             "Game2026-11-28 09-05-02",
             "Game 2026-11-28 09-05-02 (x)",
+            // No year 0, which has no weekday to head its day with.
+            "Game 0000-01-15 09-05-02",
             "",
         ] {
             assert_eq!(
@@ -1268,6 +1308,8 @@ mod tests {
         assert_eq!(day_heading((2026, 11, 28)), "Saturday, 28 November 2026");
         assert_eq!(day_heading((2024, 2, 29)), "Thursday, 29 February 2024");
         assert_eq!(day_heading((2000, 1, 1)), "Saturday, 1 January 2000");
+        // Never underflows, even for a year 0 that names don't give.
+        let _ = day_heading((0, 1, 1));
     }
 
     #[test]
