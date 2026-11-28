@@ -251,11 +251,12 @@ fn capture_folders_in(videos: &Path) -> Vec<CaptureFolder> {
 }
 
 /// The newest `.jxr` screenshot saved in the last `max_age` in the
-/// screenshot folders on this computer or in `own`, hdrshot's.
+/// screenshot folders on this computer or in `own`, hdrshot's, including
+/// its folders per game.
 pub(crate) fn recent_capture(own: Option<&Path>, max_age: std::time::Duration) -> Option<PathBuf> {
     let folders = capture_folders().iter().map(|f| (f.dir.as_path(), f.depth));
     let (time, path) = folders
-        .chain(own.map(|dir| (dir, 0)))
+        .chain(own.map(|dir| (dir, 1)))
         .filter_map(|(dir, depth)| newest_jxr(dir, depth))
         .max()?;
     let age = SystemTime::now().duration_since(time).unwrap_or_default();
@@ -341,6 +342,10 @@ mod tests {
             let new = save("new.jxr", 5);
             save("newer.png", 0);
             assert_eq!(recent_capture(Some(&dir), minutes), Some(new));
+            // In a game's folder.
+            std::fs::create_dir_all(dir.join("Some Game")).unwrap();
+            let game = save("Some Game/newest.jxr", 1);
+            assert_eq!(recent_capture(Some(&dir), minutes), Some(game));
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
