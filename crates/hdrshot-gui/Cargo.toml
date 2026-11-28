@@ -18,17 +18,17 @@ egui-winit = "0.37.0"
 hdrshot-egui-backend = { version = "0.2.0", path = "../egui-software-backend" }
 egui_system_font_provider = "0.37.0"
 half = "2.7.1"
-interprocess = "2.4.6"
+interprocess = "2.4.10"
 hdrshot-core = { version = "2.3.3", path = "../hdrshot-core" }
 png = "0.18.1"
-rfd = "0.17.2"
+rfd = "0.18.0"
 ring = "0.17.14"
-ron = "0.12.2"
+ron = "0.12.3"
 serde = { version = "1.0.229", features = ["derive"] }
 softbuffer = "0.4"
-ureq = { version = "3.4.2", default-features = false, features = ["json", "platform-verifier", "rustls"] }
+ureq = { version = "3.5.2", default-features = false, features = ["json", "platform-verifier", "rustls"] }
 winit = "0.30.13"
-trash = "5.2"
+trash = "5.4"
 
 [target."cfg(windows)".dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_Ole", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
