@@ -363,7 +363,15 @@ impl App {
                         }
                         // The newest result keeps its button, ready to share.
                         let latest = self.last_converted.as_ref() == Some(&entry.path);
-                        if outputs.is_some() && (full || latest) {
+                        let copy = outputs.is_some() && (full || latest);
+                        let retry = matches!(entry.status, Status::Failed(_)) && !running;
+                        // Room for the buttons above while they're hidden, so
+                        // pointing at the row doesn't move Copy for Discord.
+                        if !full && (copy || retry) {
+                            let icons = usize::from(!running) + 1 + usize::from(primary.is_some());
+                            ui.add_space(icons as f32 * (24.0 + ui.spacing().item_spacing.x));
+                        }
+                        if copy {
                             ui.add_space(4.0);
                             if ui
                                 .small_button("Copy for Discord")
@@ -373,7 +381,7 @@ impl App {
                                 action = Some(RowAction::Copy(i));
                             }
                         }
-                        if matches!(entry.status, Status::Failed(_)) && !running {
+                        if retry {
                             ui.add_space(4.0);
                             if ui
                                 .small_button("Retry")
