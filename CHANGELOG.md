@@ -1,5 +1,37 @@
 # Changelog
 
+## [2.4.0] - 2026-11-28
+
+### Added
+
+- HDR screenshots in the desktop app on Windows. Press **Ctrl+Shift+PrtScn**
+  in a game, click the camera button in the window, or pick **Take an HDR
+  screenshot** in the tray icon's menu. hdrshot captures the screen in
+  16-bit float, saves it as a lossless JPEG XR file and converts it right
+  away with the current settings. The shortcut can be changed or turned off
+  under **Screenshots** in Settings.
+- Ctrl+V with no files copied adds the HDR screenshot taken in the last
+  five minutes (hdrshot's own, Game Bar's or the NVIDIA app's). When there
+  is none, or the clipboard only holds an SDR picture, the app says why
+  nothing was added instead of doing nothing.
+
+### Fixed
+
+- JPEG XR files that store half floats with a separate alpha plane, as
+  Windows' own encoder writes them, failed to convert. They are now read
+  correctly.
+- **Copy for Discord** no longer moves to the left when the mouse points
+  at a row in the file list.
+
+### Changed
+
+- Updated the libraries hdrshot is built with to their latest versions,
+  among them the JPEG XR decoder (jxr 0.5; converted images are
+  byte-identical to before), notify, rfd, ureq and trash, and url 2.5.9 for
+  a security advisory (RUSTSEC-2026-0592).
+- Shorter, clearer wording in the README, the documentation, the bug
+  report form and the browser version's page.
+
 ## [2.3.3] - 2026-11-10
 
 ### Added
