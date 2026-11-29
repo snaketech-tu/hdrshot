@@ -1352,6 +1352,7 @@ version = "2.5.0"
 dependencies = [
  "avif-serialize",
  "exr",
+ "half",
  "heic-decoder",
  "image",
  "jpeg-decoder",
@@ -1363,7 +1364,9 @@ dependencies = [
  "rav1d",
  "rav1e",
  "rayon",
+ "serde",
  "thiserror 2.0.21",
+ "windows",
  "zune-core",
  "zune-jpeg",
 ]

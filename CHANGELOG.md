@@ -1,5 +1,24 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- The command line takes HDR screenshots on Windows, like the desktop app:
+  `--capture` takes one now (`--area window`, `screen` or `region`, with
+  `--delay`), and `--shortcuts` keeps running with the screenshot and region
+  shortcuts until Ctrl+C. `--screenshot-dir`, `--no-game-folders`,
+  `--screenshot-output`, `--screenshot-format`, `--screenshot-sdr-format`
+  and `--shutter-sound` match the app's screenshot settings, and JPEG XR
+  files in the screenshot folder get the screenshot output there too.
+- Command line: `--keep-both` keeps existing files and saves new ones with a
+  number, as the app offers; `--reveal` shows the result in its folder.
+- Desktop app: **AVIF quality**, **AVIF speed**, **Smaller AVIF color
+  (4:2:0)** and **JPEG quality** under Output in Settings, and **Custom file
+  names** with a pattern, as the command line has.
+- [docs/feature-parity.md](docs/feature-parity.md) pairs every app setting
+  with its command-line option; tests keep it complete.
+
 ## [2.5.0] - 2026-11-29
 
 ### Added

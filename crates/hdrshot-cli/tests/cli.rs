@@ -251,3 +251,79 @@ fn watch_converts_new_images() {
     // Images that were there before are left alone.
     assert!(!dir.join("old_sdr.png").exists());
 }
+
+#[test]
+fn keep_both_writes_a_numbered_file() {
+    let dir = temp_dir("keep-both");
+    let shot = with_shot(&dir, "shot.jxr");
+    let first = hdrshot(args![&shot, "--hdr"]);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    let again = hdrshot(args![&shot, "--hdr", "--keep-both"]);
+    assert_eq!(again.status.code(), Some(0), "{}", text(&again.stderr));
+    assert_eq!(
+        files(&dir),
+        ["shot.jxr", "shot_hdr (2).png", "shot_hdr.png"]
+    );
+    let both = hdrshot(args![&shot, "--overwrite", "--keep-both"]);
+    assert_eq!(both.status.code(), Some(2));
+}
+
+#[test]
+fn screenshot_folder_gets_its_own_output_and_is_kept() {
+    let dir = temp_dir("shot-output");
+    let shots = dir.join("shots");
+    std::fs::create_dir_all(shots.join("Some Game")).unwrap();
+    let shot = with_shot(
+        &shots.join("Some Game"),
+        "Some Game 2026-11-29 10-00-00.jxr",
+    );
+    let other = with_shot(&dir, "other.jxr");
+    let out = hdrshot(args![
+        "--screenshot-dir",
+        &shots,
+        "--screenshot-output",
+        "sdr",
+        "--screenshot-sdr-format",
+        "jpeg",
+        "--trash-originals",
+        &shot,
+        &other,
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    // The screenshot: SDR JPEG only, and kept.
+    assert_eq!(
+        files(&shots.join("Some Game")),
+        [
+            "Some Game 2026-11-29 10-00-00.jxr",
+            "Some Game 2026-11-29 10-00-00_sdr.jpg"
+        ]
+    );
+    // Other images: the usual output, and the original moved away.
+    let left = files(&dir);
+    assert!(left.contains(&"other_hdr.png".to_owned()), "{left:?}");
+    assert!(left.contains(&"other_sdr.png".to_owned()), "{left:?}");
+}
+
+#[cfg(not(windows))]
+#[test]
+fn screenshots_need_windows() {
+    for option in ["--capture", "--shortcuts"] {
+        let out = hdrshot(args![option]);
+        assert_eq!(out.status.code(), Some(2), "{option}");
+        assert!(text(&out.stderr).contains("need Windows"), "{option}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn shortcut_choices_are_checked() {
+    let out = hdrshot(args!["--shortcuts", "--area", "region"]);
+    assert_eq!(out.status.code(), Some(2));
+    let out = hdrshot(args![
+        "--shortcuts",
+        "--region-shortcut",
+        "ctrl-shift-prtscn"
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(text(&out.stderr).contains("same as"));
+}

@@ -1,0 +1,83 @@
+# Desktop app and command line
+
+Every feature and setting of the desktop app is also in the command-line
+tool, and the other way round, wherever it makes sense there. This table
+pairs them up. A change that adds a feature to one side adds it to the
+other in the same pull request, and adds a row here; tests in both crates
+fail when a command-line option or a saved app setting is missing from it.
+
+The app column names the field in the app's saved settings (`Settings` in
+`crates/hdrshot-gui/src/settings.rs`) or, in plain words, where the
+feature lives when it isn't a saved setting.
+
+## Converting
+
+| Feature | Command line | Desktop app |
+| --- | --- | --- |
+| Images and folders to convert | `<INPUTS>...` | Drop, Add files, Ctrl+V |
+| Subfolders of given folders | `--recursive` | Always included when a folder is dropped |
+| HDR, SDR or both | `--hdr`, `--sdr` | `mode` |
+| HDR format | `--format` | `hdr_format` |
+| AVIF quality | `--avif-quality` | `avif_quality` |
+| AVIF encoder speed | `--avif-speed` | `avif_speed` |
+| AVIF 4:2:0 color | `--avif-420` | `avif_420` |
+| Discord-compatible HDR PNG | `--for-discord` | `discord_png` |
+| SDR format | `--sdr-format` | `sdr_format` |
+| JPEG quality | `--jpeg-quality` | `jpeg_quality` |
+| Output folder | `--output` | `save_to_folder`, `output_dir`, `recent_dirs` |
+| File names | `--name` | `type_suffix`, `custom_names`, `name_pattern` |
+| HDR and SDR subfolders | `--subfolders` | `subfolders` |
+| Largest output height | `--max-height` | Size chip (for the session) |
+| Limit HDR peak | `--hdr-peak` | Fine-tuning (for the session) |
+| SDR white | `--sdr-white` | Fine-tuning (for the session) |
+| Fixed SDR peak | `--sdr-peak` | Fine-tuning (for the session) |
+| Render white | `--input-white` | Fine-tuning (for the session) |
+| Existing files: skip | default | Asked when files exist |
+| Existing files: replace | `--overwrite` | Asked when files exist |
+| Existing files: keep both | `--keep-both` | Asked when files exist |
+| Keep the capture date | `--no-keep-date` | `keep_date` |
+| Replace originals (Recycle Bin) | `--trash-originals` | `trash_originals` |
+| Copy for Discord | `--copy` | `copy_to_clipboard`, Copy for Discord button |
+| Copy a smaller version | `--copy-small` | Copy a smaller version button |
+| Show the result in its folder | `--reveal` | Show in folder (row menu), `after_screenshot` |
+| Watch folder | `--watch` | `watch`, `watch_dir` |
+
+## Screenshots (Windows)
+
+| Feature | Command line | Desktop app |
+| --- | --- | --- |
+| Take a screenshot now | `--capture` | Camera button, tray menu |
+| Window, whole screen or region | `--area` | `screenshot_area`, region shortcut |
+| Wait before taking it | `--delay` | Camera button (waits for the window to get out of the way) |
+| Shortcuts that work in games | `--shortcuts` | Registered while the app runs |
+| Screenshot shortcut | `--screenshot-shortcut` | `screenshot_shortcut` |
+| Region shortcut | `--region-shortcut` | `region_shortcut` |
+| Screenshot folder | `--screenshot-dir` | `screenshot_dir` |
+| A folder per game | `--no-game-folders` | `screenshot_game_folders` |
+| Screenshot output | `--screenshot-output` | `screenshot_mode` |
+| Screenshot HDR format | `--screenshot-format` | `screenshot_hdr_format` |
+| Screenshot SDR format | `--screenshot-sdr-format` | `screenshot_sdr_format` |
+| Afterwards: copy, open the folder, nothing | `--copy`, `--copy-small`, `--reveal` | `after_screenshot` |
+| Shutter sound | `--shutter-sound` | `shutter_sound` |
+| HDR off warning | Printed | Toast or notification |
+
+## Only on one side
+
+These exist on one side only, because they belong to a window or to a
+terminal.
+
+| Feature | Command line | Desktop app | Why |
+| --- | --- | --- | --- |
+| Messages for scripts | `--quiet`, `--json` | None | The window shows results itself |
+| Help and version | `--help`, `--version` | Version in the title bar | |
+| Shell completions and man page | `--generate` | None | Only shells use them |
+| Light or dark theme | None | `theme` | No window on the command line |
+| Check for updates | None | `update_check`, `last_update_check` | Package managers update the CLI |
+| Window place and size | None | `window` | No window on the command line |
+| Screenshots gallery | None | `view` | The screenshot folder holds the files |
+| Tips and welcome card | None | `hidden_tips` | No window on the command line |
+| Keep running in the tray | `--watch`, `--shortcuts` keep running | `tray`, `tray_note_shown` | |
+| Start with Windows | None | `start_with_windows` | Start the CLI from Task Scheduler instead |
+| Notifications in the background | None | `notify` | The CLI prints instead |
+| Drag out, previews, undo, row selection | None | Window only | No window on the command line |
+| Default app and right-click Convert | None | Settings, General | Opening files is the app's job |
