@@ -16,9 +16,46 @@ const FORMATS: [&str; 8] = [
     "HDR PNG",
 ];
 
-/// Name of the tip under the empty drop area, kept in the settings once
+/// Names of the tips under the empty drop area, kept in the settings once
 /// hidden.
 const WATCH_TIP: &str = "watch-folder";
+const SCREENSHOT_TIP: &str = "screenshots";
+
+/// A tip under the empty drop area. Only one shows at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tip {
+    /// How to take screenshots. `offer_tray` adds a button that keeps
+    /// hdrshot in the tray and starts it with Windows, so the shortcut is
+    /// always ready.
+    Screenshot { offer_tray: bool },
+    /// Watching the folder Game Bar saves screenshots in.
+    Watch,
+}
+
+/// The tip to show: the screenshot one first, since a new user can't find
+/// the shortcut alone, then the watch folder one. `shortcut_on` is whether
+/// the screenshot shortcut is registered, `always_running` whether hdrshot
+/// already stays in the tray and starts with Windows, `can_run_in_background`
+/// whether this platform has a tray, and `watch_applies` whether the watch
+/// folder tip applies.
+fn choose_tip(
+    hidden: &[String],
+    shortcut_on: bool,
+    always_running: bool,
+    can_run_in_background: bool,
+    watch_applies: bool,
+) -> Option<Tip> {
+    let hidden = |name: &str| hidden.iter().any(|t| t == name);
+    if shortcut_on && !hidden(SCREENSHOT_TIP) {
+        Some(Tip::Screenshot {
+            offer_tray: can_run_in_background && !always_running,
+        })
+    } else if watch_applies && !hidden(WATCH_TIP) {
+        Some(Tip::Watch)
+    } else {
+        None
+    }
+}
 
 /// Smallest height of the empty window's drop area, which fits its text.
 const MIN_DROP_HEIGHT: f32 = 180.0;
@@ -27,6 +64,8 @@ impl App {
     pub(crate) fn add_paths(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
         let mut skipped = 0;
         for path in paths {
+            // Added files show at once, even from the Screenshots view.
+            self.settings.view = View::Files;
             if path.is_dir() {
                 for file in hdrshot_core::find_inputs(&path, true) {
                     self.add_file(file);
@@ -83,59 +122,118 @@ impl App {
         let tip_id = egui::Id::unique("empty window tip height");
         let tip_height = ui.data(|d| d.get_temp::<f32>(tip_id)).unwrap_or_default();
         let available = ui.available_height();
-        let folder = watching::capture_folders()
-            .first()
-            .filter(|_| self.shows_tip(WATCH_TIP) && available - tip_height >= MIN_DROP_HEIGHT);
-        let reserved = if folder.is_some() { tip_height } else { 0.0 };
+        let tip = self
+            .current_tip()
+            .filter(|_| available - tip_height >= MIN_DROP_HEIGHT);
+        let reserved = if tip.is_some() { tip_height } else { 0.0 };
         self.drop_area(ui, (available - reserved).max(MIN_DROP_HEIGHT));
         let top = ui.cursor().top();
-        if let Some(folder) = folder {
-            match tip(
-                ui,
-                icons::eye,
-                &format!("Watch the {} folder", folder.app),
-                &format!(
-                    "Convert new {} screenshots as soon as you take them, while \
-                     hdrshot is open.",
-                    folder.app
-                ),
-                "Turn on",
-            ) {
-                Some(true) => {
-                    let ctx = ui.ctx().clone();
-                    self.show_toast(format!("Watching {}", folder.dir.display()), &ctx);
-                    self.settings.watch_dir = Some(folder.dir.clone());
-                    self.settings.watch = true;
-                }
-                Some(false) => self.settings.hidden_tips.push(WATCH_TIP.into()),
-                None => {}
-            }
-            let used = ui.cursor().top() - top;
-            if (used - tip_height).abs() > 0.5 {
-                ui.data_mut(|d| d.insert_temp(tip_id, used));
-                ui.ctx().request_discard("the tip's height changed");
-            }
+        match tip {
+            Some(Tip::Screenshot { offer_tray }) => self.screenshot_tip(ui, offer_tray),
+            Some(Tip::Watch) => self.watch_tip(ui),
+            None => return,
+        }
+        let used = ui.cursor().top() - top;
+        if (used - tip_height).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(tip_id, used));
+            ui.ctx().request_discard("the tip's height changed");
         }
     }
 
-    /// Whether the tip `name` applies and isn't hidden.
-    fn shows_tip(&self, name: &str) -> bool {
-        if self.settings.hidden_tips.iter().any(|t| t == name) {
-            return false;
-        }
-        match name {
-            // Not once another folder is chosen to watch.
-            WATCH_TIP => {
-                let folders = watching::capture_folders();
-                !self.settings.watch
-                    && !folders.is_empty()
-                    && self
-                        .settings
-                        .watch_dir
-                        .as_ref()
-                        .is_none_or(|dir| folders.iter().any(|f| &f.dir == dir))
+    /// The tip that applies and isn't hidden, if any.
+    fn current_tip(&self) -> Option<Tip> {
+        let s = &self.settings;
+        choose_tip(
+            &s.hidden_tips,
+            self.shortcut_name().is_some(),
+            s.tray && (s.start_with_windows || !startup::SUPPORTED),
+            tray::SUPPORTED,
+            self.watch_tip_applies(),
+        )
+    }
+
+    /// Whether the watch folder tip applies: not once watching is on or
+    /// another folder is chosen to watch.
+    fn watch_tip_applies(&self) -> bool {
+        let folders = watching::capture_folders();
+        !self.settings.watch
+            && !folders.is_empty()
+            && self
+                .settings
+                .watch_dir
+                .as_ref()
+                .is_none_or(|dir| folders.iter().any(|f| &f.dir == dir))
+    }
+
+    /// The first-start card: how to take screenshots, and that the
+    /// shortcut needs hdrshot running, with an offer to keep it running.
+    fn screenshot_tip(&mut self, ui: &mut egui::Ui, offer_tray: bool) {
+        let Some(keys) = self.shortcut_name() else {
+            return;
+        };
+        let text = if offer_tray {
+            format!(
+                "Press {keys} in a game to save an HDR screenshot. The shortcut \
+                 only works while hdrshot runs, so keep it in the tray to have it \
+                 ready."
+            )
+        } else {
+            format!(
+                "Press {keys} in a game to save an HDR screenshot. The shortcut \
+                 only works while hdrshot runs, open or in the tray."
+            )
+        };
+        let buttons: &[&str] = if offer_tray {
+            &["Keep in tray and start with Windows", "Not now"]
+        } else {
+            &["Got it"]
+        };
+        match stacked_tip(ui, icons::camera, "Take HDR screenshots", &text, buttons) {
+            Some(0) if offer_tray => {
+                let ctx = ui.ctx().clone();
+                self.settings.tray = true;
+                // The same as turning both on in Settings.
+                let started = !startup::SUPPORTED || {
+                    self.settings.start_with_windows = true;
+                    self.apply_start_with_windows(&ctx)
+                };
+                if started {
+                    self.show_toast(
+                        "hdrshot now starts with Windows and stays in the tray".into(),
+                        &ctx,
+                    );
+                }
+                self.settings.hidden_tips.push(SCREENSHOT_TIP.into());
             }
-            _ => false,
+            Some(_) => self.settings.hidden_tips.push(SCREENSHOT_TIP.into()),
+            None => {}
+        }
+    }
+
+    /// The tip offering to watch the folder Game Bar saves screenshots in.
+    fn watch_tip(&mut self, ui: &mut egui::Ui) {
+        let Some(folder) = watching::capture_folders().first() else {
+            return;
+        };
+        match tip(
+            ui,
+            icons::eye,
+            &format!("Watch the {} folder", folder.app),
+            &format!(
+                "Convert new {} screenshots as soon as you take them, while \
+                 hdrshot is open.",
+                folder.app
+            ),
+            "Turn on",
+        ) {
+            Some(true) => {
+                let ctx = ui.ctx().clone();
+                self.show_toast(format!("Watching {}", folder.dir.display()), &ctx);
+                self.settings.watch_dir = Some(folder.dir.clone());
+                self.settings.watch = true;
+            }
+            Some(false) => self.settings.hidden_tips.push(WATCH_TIP.into()),
+            None => {}
         }
     }
 
@@ -363,4 +461,108 @@ fn tip(
         });
     });
     clicked
+}
+
+/// A card with an icon, a title and text beside it, and a row of buttons
+/// under the text, which fits a narrow window better than [`tip`] when the
+/// buttons are long. Returns the index of the button clicked.
+fn stacked_tip(
+    ui: &mut egui::Ui,
+    icon: icons::Icon,
+    title: &str,
+    text: &str,
+    buttons: &[&str],
+) -> Option<usize> {
+    let mut clicked = None;
+    theme::card(ui, |ui| {
+        ui.horizontal_top(|ui| {
+            let accent = theme::accent(ui);
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::hover());
+            ui.painter()
+                .circle_filled(rect.center(), 16.0, accent.gamma_multiply(0.14));
+            icon(
+                ui.painter(),
+                egui::Rect::from_center_size(rect.center(), Vec2::splat(16.0)),
+                accent,
+            );
+            ui.add_space(4.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(RichText::new(title).font(theme::semibold(13.5)));
+                ui.label(RichText::new(text).size(12.5).weak());
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    for (i, label) in buttons.iter().enumerate() {
+                        let button = if i == 0 {
+                            theme::primary(
+                                ui,
+                                egui::Button::new(
+                                    RichText::new(*label).color(egui::Color32::WHITE),
+                                ),
+                            )
+                        } else {
+                            egui::Button::new(*label)
+                        };
+                        if ui.add(button).clicked() {
+                            clicked = Some(i);
+                        }
+                    }
+                });
+            });
+        });
+    });
+    clicked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hidden(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| (*n).to_owned()).collect()
+    }
+
+    #[test]
+    fn screenshot_tip_comes_before_watch_tip() {
+        assert_eq!(
+            choose_tip(&[], true, false, true, true),
+            Some(Tip::Screenshot { offer_tray: true })
+        );
+    }
+
+    #[test]
+    fn screenshot_tip_offers_tray_only_when_useful() {
+        // Already in the tray and starting with Windows.
+        assert_eq!(
+            choose_tip(&[], true, true, true, false),
+            Some(Tip::Screenshot { offer_tray: false })
+        );
+        // No tray on this platform.
+        assert_eq!(
+            choose_tip(&[], true, false, false, false),
+            Some(Tip::Screenshot { offer_tray: false })
+        );
+    }
+
+    #[test]
+    fn hidden_or_unusable_screenshot_tip_leaves_watch_tip() {
+        let watch = Some(Tip::Watch);
+        assert_eq!(
+            choose_tip(&hidden(&[SCREENSHOT_TIP]), true, false, true, true),
+            watch
+        );
+        // No shortcut registered, e.g. turned off or taken by another app.
+        assert_eq!(choose_tip(&[], false, false, true, true), watch);
+    }
+
+    #[test]
+    fn no_tip_once_all_are_hidden_or_moot() {
+        let both = hidden(&[SCREENSHOT_TIP, WATCH_TIP]);
+        assert_eq!(choose_tip(&both, true, false, true, true), None);
+        assert_eq!(
+            choose_tip(&hidden(&[WATCH_TIP]), false, false, true, true),
+            None
+        );
+        assert_eq!(choose_tip(&[], false, false, true, false), None);
+    }
 }

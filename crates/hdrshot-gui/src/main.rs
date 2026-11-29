@@ -7,16 +7,19 @@ mod background;
 mod convert;
 mod dragout;
 mod files;
+mod gallery;
 mod icons;
 mod jobs;
 #[cfg(target_os = "macos")]
 mod macos;
 mod previews;
+mod region;
 mod screenshot;
 mod selection;
 mod settings;
 mod shots;
 mod single;
+mod sound;
 mod startup;
 mod storage;
 mod taskbar;
@@ -43,6 +46,7 @@ use serde::{Deserialize, Serialize};
 use adding::drop_overlay;
 use convert::{Copied, Event, Job, SharedClipboard, TooBig};
 use files::*;
+use gallery::{Gallery, View};
 use jobs::*;
 use previews::{Previews, THUMB_SIZE, Thumb};
 use selection::Selection;
@@ -188,6 +192,13 @@ struct App {
     watched: (Sender<PathBuf>, Receiver<PathBuf>),
     /// Those not converted yet, waiting for the running batch to end.
     waiting: Vec<PathBuf>,
+    /// Screenshots hdrshot took that were in a batch with other files,
+    /// converted as a batch of their own once that one ends (see
+    /// `App::start_some`). Dropped when it is stopped or cancelled.
+    deferred: Vec<PathBuf>,
+    /// Whether the next screenshot batch leaves the clipboard alone, as
+    /// the batch it was set aside from copied already.
+    keep_clipboard: bool,
     /// `egui` time when the last of them arrived.
     last_arrival: f64,
     /// The icon in the tray, while hdrshot keeps running with its window
@@ -201,6 +212,7 @@ struct App {
     /// Quit chosen from the tray icon's menu.
     quit: bool,
     shots: shots::Shots,
+    gallery: Gallery,
 }
 
 /// Tooltip for the Copy for Discord buttons; the README's "Sharing on
@@ -232,7 +244,8 @@ impl App {
         listener: Option<single::Listener>,
         updated: bool,
     ) -> Self {
-        let settings: Settings = storage::load(SETTINGS_KEY).unwrap_or_default();
+        let mut settings: Settings = storage::load(SETTINGS_KEY).unwrap_or_default();
+        settings.settle();
         let hidden = launch == single::Launch::Tray && settings.tray && tray::SUPPORTED;
         let (open, opened) = channel();
         let watched = channel();
@@ -285,6 +298,8 @@ impl App {
             watch_paused: false,
             watched,
             waiting: Vec::new(),
+            deferred: Vec::new(),
+            keep_clipboard: false,
             last_arrival: 0.0,
             tray: None,
             tray_failed: false,
@@ -292,6 +307,7 @@ impl App {
             hidden,
             quit: false,
             shots: shots::Shots::default(),
+            gallery: Gallery::default(),
         };
         if assoc::SUPPORTED {
             assoc::refresh();
@@ -300,6 +316,8 @@ impl App {
             startup::refresh();
         }
         if launch == single::Launch::Convert {
+            // To see them convert.
+            app.settings.view = View::Files;
             app.waiting = files;
         } else {
             app.add_paths(files);
@@ -377,12 +395,33 @@ impl App {
     }
 
     /// The app's icon and name, with the Settings button and, while the
-    /// watch folder is on, its pill.
+    /// watch folder is on, its pill. Where screenshots are supported, the
+    /// switch between the file list and the Screenshots view follows the
+    /// name, or takes its place in a narrow window, or goes on a row of
+    /// its own if even that leaves no room.
     fn header(&mut self, ui: &mut egui::Ui) {
+        // The buttons on the right, as wide as in the last frame.
+        let right_id = egui::Id::unique("header buttons width");
+        let right = ui.data(|d| d.get_temp::<f32>(right_id)).unwrap_or(70.0);
+        let toggle = screenshot::SUPPORTED.then(|| self.view_toggle_width(ui));
+        let font = theme::semibold(18.0);
+        let name_width = ui
+            .painter()
+            .layout_no_wrap("hdrshot".to_owned(), font.clone(), Color32::PLACEHOLDER)
+            .size()
+            .x
+            + ui.spacing().item_spacing.x;
+        let mut below = false;
         ui.horizontal(|ui| {
             ui.add(egui::Image::new((self.logo.id(), Vec2::splat(26.0))).corner_radius(6.0));
             ui.add_space(2.0);
-            ui.label(RichText::new("hdrshot").font(theme::semibold(18.0)));
+            // Room between the logo and the buttons, less a gap on each side.
+            let free = ui.available_width() - right - 12.0;
+            let inline = toggle.is_some_and(|width| width <= free);
+            below = toggle.is_some() && !inline;
+            if toggle.is_none_or(|width| width + name_width <= free || below) {
+                ui.label(RichText::new("hdrshot").font(font));
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if theme::icon_button(ui, icons::settings)
                     .on_hover_text("Settings")
@@ -392,8 +431,23 @@ impl App {
                 }
                 self.camera_button(ui);
                 self.watch_pill(ui);
+                let used = ui.min_rect().width();
+                if (used - right).abs() > 0.5 {
+                    ui.data_mut(|d| d.insert_temp(right_id, used));
+                    ui.ctx().request_discard("the header's buttons changed");
+                }
+                if inline {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add_space(6.0);
+                        self.view_toggle(ui);
+                    });
+                }
             });
         });
+        if below {
+            ui.add_space(8.0);
+            self.view_toggle(ui);
+        }
     }
 }
 
@@ -433,6 +487,7 @@ impl window::App for App {
         self.sync_screenshots(&ctx);
         self.receive_watched(&ctx);
         self.sync_tray(&ctx);
+        self.sync_gallery(&ctx);
         for (path, thumb) in self.previews.finished(&ctx) {
             if let Some(entry) = self.files.iter_mut().find(|e| e.path == path) {
                 entry.thumb = thumb;
@@ -446,6 +501,16 @@ impl window::App for App {
             egui::CentralPanel::default()
                 .frame(frame)
                 .show(ui, |ui| self.settings_page(ui));
+        } else if self.showing_gallery() {
+            egui::Panel::bottom("actions")
+                .show_separator_line(false)
+                .frame(frame.inner_margin(egui::Margin { top: 4, ..margin }))
+                .show(ui, |ui| self.credit_row(ui));
+            egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+                self.header(ui);
+                ui.add_space(10.0);
+                self.gallery_ui(ui);
+            });
         } else {
             egui::Panel::bottom("actions")
                 .show_separator_line(false)
@@ -499,6 +564,7 @@ impl window::App for App {
             self.settings.window = place;
         }
         self.hidden_in_tray();
+        self.gallery.close();
         // hdrshot may now run until Windows shuts down.
         storage::save(SETTINGS_KEY, &self.settings);
     }

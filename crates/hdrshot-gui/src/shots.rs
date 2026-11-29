@@ -1,16 +1,24 @@
 //! The app's side of HDR screenshots: the shortcut, the tray menu item and
 //! the camera button take them (see `screenshot`), and each one saved is
-//! converted right away like a new file in the watch folder. Ctrl+V
-//! without copied files adds the screenshot just taken instead.
+//! converted right away like a new file in the watch folder. A second
+//! shortcut and a tray menu item take a region instead (see `region`).
+//! Ctrl+V without copied files adds the screenshot just taken instead.
 
 use std::time::Duration;
 
-use screenshot::{Shortcut, Taken, Target};
+use screenshot::{Area, Shortcut, Taken, Target};
 
 use super::*;
 
 /// How recent a screenshot Ctrl+V adds when no files were copied.
 const RECENT_CAPTURE: Duration = Duration::from_secs(5 * 60);
+
+/// What to say when a screenshot was taken while Windows had HDR off.
+const HDR_OFF: &str = "HDR is off on this screen, so the screenshot is SDR. Turn on HDR in \
+                       Windows display settings for an HDR screenshot.";
+
+/// How long the toast saying a screenshot was saved stays up.
+const SAVED_TOAST_SECONDS: f64 = 2.5;
 
 /// How long a toast explaining what Ctrl+V did stays up.
 const PASTE_TOAST_SECONDS: f64 = 7.0;
@@ -24,9 +32,16 @@ pub(crate) struct Shots {
     registered: Option<Shortcut>,
     /// Why the shortcut couldn't be registered.
     pub(crate) error: Option<String>,
-    /// Where the shortcut saves, shared with its thread.
+    /// The same for the region shortcut, registered for the region and
+    /// screenshot shortcuts last tried.
     #[cfg_attr(not(windows), allow(dead_code))]
-    folder: std::sync::Arc<std::sync::Mutex<PathBuf>>,
+    region_hotkey: Option<screenshot::Hotkey>,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    region_registered: Option<(Shortcut, Shortcut)>,
+    pub(crate) region_error: Option<String>,
+    /// Where and how the shortcut saves, shared with its thread.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    options: std::sync::Arc<std::sync::Mutex<screenshot::Options>>,
     pub(crate) taken: (Sender<Taken>, Receiver<Taken>),
     /// Whether the window was minimized for a screenshot and comes back
     /// once it's taken.
@@ -39,7 +54,10 @@ impl Default for Shots {
             hotkey: None,
             registered: None,
             error: None,
-            folder: Default::default(),
+            region_hotkey: None,
+            region_registered: None,
+            region_error: None,
+            options: Default::default(),
             taken: channel(),
             restore: false,
         }
@@ -55,6 +73,22 @@ impl App {
             .or_else(screenshot::default_folder)
     }
 
+    /// Whether `path` is a screenshot hdrshot took, which is converted with
+    /// the screenshot output.
+    pub(crate) fn is_screenshot(&self, path: &Path) -> bool {
+        is_screenshot_in(path, self.screenshot_dir().as_deref())
+    }
+
+    /// Where and how screenshots are saved, from the settings; `None`
+    /// without a folder.
+    pub(crate) fn screenshot_options(&self) -> Option<screenshot::Options> {
+        Some(screenshot::Options {
+            folder: self.screenshot_dir()?,
+            area: self.settings.screenshot_area,
+            game_folders: self.settings.screenshot_game_folders,
+        })
+    }
+
     /// Registers the shortcut to match the settings and converts the
     /// screenshots taken.
     pub(crate) fn sync_screenshots(&mut self, ctx: &egui::Context) {
@@ -63,10 +97,20 @@ impl App {
         }
         #[cfg(windows)]
         {
-            if let (Ok(mut folder), Some(dir)) = (self.shots.folder.lock(), self.screenshot_dir())
-                && *folder != dir
+            if let (Ok(mut options), Some(wanted)) =
+                (self.shots.options.lock(), self.screenshot_options())
+                && *options != wanted
             {
-                *folder = dir;
+                *options = wanted;
+            }
+            let region = (
+                self.settings.region_shortcut(),
+                self.settings.screenshot_shortcut,
+            );
+            let region_changed = self.shots.region_registered != Some(region);
+            // First, as it may hold the keys the other shortcut now takes.
+            if region_changed {
+                self.shots.region_hotkey = None;
             }
             let wanted = self.settings.screenshot_shortcut;
             if self.shots.registered != Some(wanted) {
@@ -76,7 +120,7 @@ impl App {
                 if wanted != Shortcut::Off {
                     match screenshot::Hotkey::register(
                         wanted,
-                        self.shots.folder.clone(),
+                        self.shots.options.clone(),
                         self.shots.taken.0.clone(),
                         ctx.clone(),
                     ) {
@@ -85,38 +129,140 @@ impl App {
                     }
                 }
             }
+            if region_changed {
+                self.register_region(region, ctx);
+            }
         }
+        sound::set_shutter(self.settings.shutter_sound);
         let taken: Vec<_> = self.shots.taken.1.try_iter().collect();
         for outcome in taken {
-            if std::mem::take(&mut self.shots.restore) {
+            // The window comes back after the camera button's screenshot.
+            let restored = std::mem::take(&mut self.shots.restore);
+            if restored {
                 self.show_window(ctx);
             }
+            if outcome.is_ok() {
+                self.rescan_gallery(ctx);
+            }
+            let in_front = restored || (!self.hidden && ctx.input(|i| i.focused));
             match outcome {
-                // A watch folder that holds it reports it already.
-                Ok(path)
-                    if self
+                Ok(shot) => {
+                    let note = saved_note(
+                        &shot,
+                        self.settings.after_screenshot(),
+                        !self.settings.save_folder_missing(),
+                    );
+                    self.screenshot_note(note, in_front, ctx);
+                    // A watch folder that holds it reports it already: the
+                    // watch includes subfolders, such as a game's.
+                    let watched = self
                         .watching
                         .as_ref()
-                        .is_some_and(|w| path.starts_with(&w.dir)) => {}
-                Ok(path) => {
-                    let _ = self.watched.0.send(path);
+                        .is_some_and(|w| shot.path.starts_with(&w.dir));
+                    if !watched {
+                        let _ = self.watched.0.send(shot.path);
+                    }
                 }
-                Err(e) => self.screenshot_failed(e, ctx),
+                Err(e) => {
+                    let note = Note {
+                        title: "Screenshot not taken".to_owned(),
+                        toast: e.clone(),
+                        text: e,
+                        warning: true,
+                    };
+                    self.screenshot_note(note, in_front, ctx);
+                }
             }
         }
     }
 
-    fn screenshot_failed(&mut self, error: String, ctx: &egui::Context) {
-        let background = self.hidden || !ctx.input(|i| i.focused);
+    /// Registers the region shortcut, unless it is off or the same as the
+    /// screenshot shortcut, which then keeps the keys.
+    #[cfg(windows)]
+    fn register_region(&mut self, wanted: (Shortcut, Shortcut), ctx: &egui::Context) {
+        self.shots.region_registered = Some(wanted);
+        self.shots.region_error = None;
+        let (region, main) = wanted;
+        if region == Shortcut::Off {
+            return;
+        }
+        if region == main {
+            self.shots.region_error =
+                Some("Same as the screenshot shortcut. Choose another one.".to_owned());
+            return;
+        }
+        match screenshot::Hotkey::register_region(
+            region,
+            self.shots.options.clone(),
+            self.shots.taken.0.clone(),
+            ctx.clone(),
+        ) {
+            Ok(hotkey) => self.shots.region_hotkey = Some(hotkey),
+            Err(e) => self.shots.region_error = Some(e),
+        }
+    }
+
+    /// Lets the user drag a box on the screen with the pointer, once the
+    /// tray menu has closed, and saves that part.
+    pub(crate) fn region_from_tray(&mut self, ctx: &egui::Context) {
+        let Some(options) = self.screenshot_options() else {
+            self.show_toast("Choose a folder for screenshots in Settings".into(), ctx);
+            return;
+        };
+        region::take_later(
+            Duration::from_millis(300),
+            options,
+            self.shots.taken.0.clone(),
+            ctx.clone(),
+        );
+    }
+
+    /// Tells the user about a screenshot: with a toast when the window is
+    /// in front, else with a notification from the tray icon. Without
+    /// one, the toast waits in the window and its taskbar button flashes.
+    fn screenshot_note(&mut self, note: Note, in_front: bool, ctx: &egui::Context) {
         match &self.tray {
-            Some(tray) if background => tray.notify("Screenshot not taken", &error),
-            _ => self.show_toast(error, ctx),
+            Some(tray) if !in_front => tray.notify(&note.title, &note.text),
+            _ => {
+                let seconds = if note.warning {
+                    PASTE_TOAST_SECONDS
+                } else {
+                    SAVED_TOAST_SECONDS
+                };
+                self.show_toast_for(note.toast, seconds, note.warning, ctx);
+                if !in_front && !self.hidden {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                        egui::UserAttentionType::Informational,
+                    ));
+                }
+            }
+        }
+    }
+
+    /// After a screenshot batch in the background, says with a
+    /// notification when its copy is too large for Discord, which the
+    /// window offers to make smaller.
+    pub(crate) fn shot_copied_note(&self, copied: &Copied, ctx: &egui::Context) {
+        let background = self.hidden || !ctx.input(|i| i.focused);
+        if let Some(tray) = &self.tray
+            && self.batch.screenshots
+            && background
+            && copied.too_big.is_some()
+        {
+            tray.notify(
+                "Screenshot copied, too large for Discord",
+                &format!("{}. Open hdrshot to copy a smaller one.", copied.message),
+            );
         }
     }
 
     /// Takes a screenshot of the screen with the pointer, once the tray
     /// menu has closed.
     pub(crate) fn screenshot_from_tray(&mut self, ctx: &egui::Context) {
+        // It would capture the region overlay, dimmed.
+        if region::showing() {
+            return;
+        }
         let _ = self.take_screenshot(Duration::from_millis(300), Target::Pointer, ctx);
     }
 
@@ -132,16 +278,22 @@ impl App {
 
     /// Starts taking a screenshot; `false` if there's no folder for it.
     fn take_screenshot(&mut self, delay: Duration, target: Target, ctx: &egui::Context) -> bool {
-        let Some(dir) = self.screenshot_dir() else {
+        let Some(options) = self.screenshot_options() else {
             self.show_toast("Choose a folder for screenshots in Settings".into(), ctx);
             return false;
         };
-        screenshot::take_later(delay, target, dir, self.shots.taken.0.clone(), ctx.clone());
+        screenshot::take_later(
+            delay,
+            target,
+            options,
+            self.shots.taken.0.clone(),
+            ctx.clone(),
+        );
         true
     }
 
     /// The shortcut's name for messages, if one is on.
-    fn shortcut_name(&self) -> Option<&'static str> {
+    pub(crate) fn shortcut_name(&self) -> Option<&'static str> {
         let shortcut = self.settings.screenshot_shortcut;
         (screenshot::SUPPORTED && shortcut != Shortcut::Off && self.shots.error.is_none())
             .then(|| shortcut.label())
@@ -222,20 +374,17 @@ impl App {
     }
 
     fn long_toast(&mut self, text: String, ctx: &egui::Context) {
-        self.toast = Some(Toast {
-            text,
-            until: ctx.input(|i| i.time) + PASTE_TOAST_SECONDS,
-        });
+        self.show_toast_for(text, PASTE_TOAST_SECONDS, false, ctx);
     }
 
     /// The shortcut and the folder, on the Settings page.
     pub(crate) fn screenshot_ui(&mut self, ui: &mut egui::Ui) {
         ui.label(
             RichText::new(
-                "Press the shortcut in a game to save an HDR screenshot of the screen it's \
-                 on, as a JPEG XR file like Game Bar's. hdrshot then converts it with the \
-                 settings above. It works while hdrshot is open, or running in the tray \
-                 (see Background).",
+                "Press the shortcut in a game to save an HDR screenshot of its window, or of \
+                 the whole screen, as a JPEG XR file like Game Bar's. hdrshot then converts \
+                 it with the output below. It works while hdrshot is open, or running in \
+                 the tray (see Background).",
             )
             .weak(),
         );
@@ -259,6 +408,48 @@ impl App {
                     ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
                 }
             });
+            ui.end_row();
+
+            theme::row_label(ui, "Region shortcut");
+            ui.vertical(|ui| {
+                let current = self.settings.region_shortcut();
+                egui::ComboBox::from_id_salt("region shortcut")
+                    .selected_text(current.label())
+                    .show_ui(ui, |ui| {
+                        for shortcut in Shortcut::ALL {
+                            ui.selectable_value(
+                                &mut self.settings.region_shortcut,
+                                Some(shortcut),
+                                shortcut.label(),
+                            );
+                        }
+                    })
+                    .response
+                    .on_hover_text(
+                        "Freezes the screen with the mouse pointer: drag a box to save that \
+                         part, or click a window to save it. Escape cancels.",
+                    );
+                if let Some(error) = &self.shots.region_error {
+                    ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
+                }
+            });
+            ui.end_row();
+
+            theme::row_label(ui, "Capture");
+            let current = self.settings.screenshot_area;
+            egui::ComboBox::from_id_salt("screenshot area")
+                .selected_text(current.label())
+                .show_ui(ui, |ui| {
+                    for area in Area::ALL {
+                        ui.selectable_value(&mut self.settings.screenshot_area, area, area.label());
+                    }
+                })
+                .response
+                .on_hover_text(
+                    "Game window takes only the window in front, without the taskbar or \
+                     other windows. A game in full screen fills the screen either way. The \
+                     tray menu always takes the whole screen.",
+                );
             ui.end_row();
 
             theme::row_label(ui, "Save in");
@@ -290,6 +481,233 @@ impl App {
                 }
             });
             ui.end_row();
+
+            ui.label("");
+            ui.checkbox(
+                &mut self.settings.screenshot_game_folders,
+                "Save in a folder per game",
+            )
+            .on_hover_text("Put each game's screenshots in a folder named after the game");
+            ui.end_row();
+
+            self.screenshot_output_rows(ui);
         });
+    }
+
+    /// What screenshots become and what happens next: rows of the
+    /// screenshot grid.
+    fn screenshot_output_rows(&mut self, ui: &mut egui::Ui) {
+        let s = &mut self.settings;
+        theme::row_label(ui, "Output");
+        let label = |mode: Option<Mode>| match mode {
+            None => "Same as converting",
+            Some(Mode::Both) => "HDR + SDR",
+            Some(Mode::Hdr) => "HDR only",
+            Some(Mode::Sdr) => "SDR only",
+        };
+        let before = s.screenshot_mode;
+        egui::ComboBox::from_id_salt("screenshot output")
+            .selected_text(label(before))
+            .show_ui(ui, |ui| {
+                for mode in [None, Some(Mode::Both), Some(Mode::Hdr), Some(Mode::Sdr)] {
+                    ui.selectable_value(&mut s.screenshot_mode, mode, label(mode));
+                }
+            })
+            .response
+            .on_hover_text(format!(
+                "What screenshots are converted to. Same as converting: {}, as under \
+                 Output above.",
+                s.output_summary()
+            ));
+        if before.is_none() && s.screenshot_mode.is_some() {
+            // Start from the formats chosen for converting.
+            s.screenshot_hdr_format = s.hdr_format;
+            s.screenshot_sdr_format = s.sdr_format;
+        }
+        ui.end_row();
+
+        if let Some(mode) = s.screenshot_mode {
+            theme::row_label(ui, "HDR format");
+            ui.add_enabled_ui(mode != Mode::Sdr, |ui| {
+                hdr_format_choice(ui, &mut s.screenshot_hdr_format);
+            });
+            ui.end_row();
+
+            theme::row_label(ui, "SDR format");
+            ui.add_enabled_ui(mode != Mode::Hdr, |ui| {
+                sdr_format_choice(ui, &mut s.screenshot_sdr_format);
+            });
+            ui.end_row();
+        }
+
+        theme::row_label(ui, "Afterwards");
+        let mut after = s.after_screenshot();
+        egui::ComboBox::from_id_salt("after screenshot")
+            .selected_text(after.label())
+            .show_ui(ui, |ui| {
+                for choice in AfterShot::ALL {
+                    ui.selectable_value(&mut after, choice, choice.label());
+                }
+            })
+            .response
+            .on_hover_text(
+                "Once converted: copy it, ready to paste into Discord, show it in \
+                 Explorer, or neither",
+            );
+        s.after_screenshot = Some(after);
+        ui.end_row();
+
+        ui.label("");
+        ui.checkbox(&mut s.shutter_sound, "Shutter sound")
+            .on_hover_text("Play a soft click when a screenshot is taken");
+        ui.end_row();
+    }
+}
+
+/// What to tell the user about a screenshot.
+struct Note {
+    /// The notification's title and text.
+    title: String,
+    text: String,
+    /// The toast's text.
+    toast: String,
+    /// Whether it says something went wrong, so it stays up longer and
+    /// later toasts don't hide it.
+    warning: bool,
+}
+
+/// What to say about `shot` once saved; `after` is what happens once it
+/// is converted, and `convert` whether it can be converted right away.
+fn saved_note(shot: &screenshot::Shot, after: AfterShot, convert: bool) -> Note {
+    let desktop = shot.game == "Desktop";
+    let title = match shot.area {
+        Area::Region if desktop => "Saved a region of the screen".to_owned(),
+        Area::Region => format!("Saved a region of {}", shot.game),
+        Area::Screen if desktop => "Saved a screenshot of the whole screen".to_owned(),
+        _ if desktop => "Saved a screenshot of the desktop".to_owned(),
+        _ => format!("Saved a screenshot of {}", shot.game),
+    };
+    let next = match after {
+        // It waits in the list, as converting needs that folder.
+        _ if !convert => "Choose a folder to save converted images in, then click Convert.",
+        AfterShot::Copy => "Converting it and copying it for Discord.",
+        AfterShot::Reveal => "Converting it, then showing it in its folder.",
+        AfterShot::Nothing => "Converting it now.",
+    };
+    if shot.hdr {
+        Note {
+            text: next.to_owned(),
+            toast: title.clone(),
+            title,
+            warning: false,
+        }
+    } else {
+        Note {
+            text: HDR_OFF.to_owned(),
+            toast: format!("{title}. {HDR_OFF}"),
+            title,
+            warning: true,
+        }
+    }
+}
+
+/// Whether `path` is a JPEG XR file in `dir`, hdrshot's screenshot folder,
+/// or in a folder in it.
+fn is_screenshot_in(path: &Path, dir: Option<&Path>) -> bool {
+    dir.is_some_and(|dir| path.starts_with(dir))
+        && path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("jxr"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shot(game: &str, hdr: bool) -> screenshot::Shot {
+        screenshot::Shot {
+            path: PathBuf::from("shots").join(game).join("shot.jxr"),
+            game: game.to_owned(),
+            hdr,
+            area: Area::Window,
+        }
+    }
+
+    #[test]
+    fn saved_note_names_the_game() {
+        let note = saved_note(&shot("Cyberpunk 2077", true), AfterShot::Copy, true);
+        assert_eq!(note.title, "Saved a screenshot of Cyberpunk 2077");
+        assert_eq!(note.toast, note.title);
+        assert_eq!(note.text, "Converting it and copying it for Discord.");
+        assert!(!note.warning);
+        let desktop = saved_note(&shot("Desktop", true), AfterShot::Nothing, true);
+        assert_eq!(desktop.title, "Saved a screenshot of the desktop");
+        assert_eq!(desktop.text, "Converting it now.");
+    }
+
+    #[test]
+    fn saved_note_says_how_much_was_saved() {
+        let note = |game: &str, area: Area| {
+            let shot = screenshot::Shot {
+                area,
+                ..shot(game, true)
+            };
+            saved_note(&shot, AfterShot::Copy, true).title
+        };
+        assert_eq!(
+            note("Elden Ring", Area::Region),
+            "Saved a region of Elden Ring"
+        );
+        assert_eq!(
+            note("Desktop", Area::Region),
+            "Saved a region of the screen"
+        );
+        assert_eq!(
+            note("Desktop", Area::Screen),
+            "Saved a screenshot of the whole screen"
+        );
+        // A game in full screen fills it anyway.
+        assert_eq!(
+            note("Elden Ring", Area::Screen),
+            "Saved a screenshot of Elden Ring"
+        );
+    }
+
+    #[test]
+    fn saved_note_says_when_it_cant_be_converted_yet() {
+        let note = saved_note(&shot("Elden Ring", true), AfterShot::Copy, false);
+        assert_eq!(
+            note.text,
+            "Choose a folder to save converted images in, then click Convert."
+        );
+    }
+
+    #[test]
+    fn saved_note_says_when_hdr_is_off() {
+        let note = saved_note(&shot("Elden Ring", false), AfterShot::Copy, true);
+        assert_eq!(note.title, "Saved a screenshot of Elden Ring");
+        assert_eq!(note.text, HDR_OFF);
+        assert!(
+            note.toast
+                .starts_with("Saved a screenshot of Elden Ring. HDR is off")
+        );
+        assert!(note.warning);
+    }
+
+    #[test]
+    fn screenshots_are_jxr_files_in_the_folder() {
+        let dir = Path::new("Pictures").join("hdrshot");
+        let game = dir.join("Some Game").join("Some Game 2026-11-28.jxr");
+        assert!(is_screenshot_in(&game, Some(&dir)));
+        assert!(is_screenshot_in(&dir.join("shot.JXR"), Some(&dir)));
+        assert!(!is_screenshot_in(&dir.join("shot.png"), Some(&dir)));
+        assert!(!is_screenshot_in(
+            Path::new("Captures/shot.jxr"),
+            Some(&dir)
+        ));
+        assert!(!is_screenshot_in(&game, None));
+        // Only the folder itself, not one whose name starts the same.
+        let other = Path::new("Pictures").join("hdrshot-old").join("shot.jxr");
+        assert!(!is_screenshot_in(&other, Some(&dir)));
     }
 }

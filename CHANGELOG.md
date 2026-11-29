@@ -1,5 +1,47 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Window capture: the screenshot shortcut now saves the game's window by
+  default. **Capture** under **Screenshots** in Settings switches it back to
+  the whole screen. **Take an HDR screenshot** in the tray icon's menu still
+  takes the whole screen the mouse pointer is on.
+- Screenshots are saved in a folder per game under `Pictures\hdrshot`
+  (**Save in a folder per game**, on by default).
+- Screenshots have their own output choice in Settings: an HDR and an SDR
+  format, or **Same as converting**. Screenshots can always become, for
+  example, HDR AVIF and SDR JPEG, whatever the batch settings are. This
+  holds for every JPEG XR file in the screenshot folder, also when
+  converted again.
+- **Afterwards**, what happens after a screenshot: **Copy for Discord** (the default, or **Nothing**
+  when **Copy the last converted image** was turned off), **Open the
+  folder** or **Nothing**. A notification confirms each capture, as a
+  Windows notification when the window isn't in front, with an optional
+  shutter sound (off by default).
+- When HDR is off on the screen being captured, the app says the
+  screenshot is SDR.
+- Region capture: a second shortcut, **Ctrl+Alt+PrtScn** by default, or
+  **Take a region screenshot** in the tray icon's menu, freezes the screen;
+  drag a box to save just that part in HDR, click a window to save it, or
+  press Escape to cancel. If you had picked Ctrl+Alt+PrtScn for screenshots
+  in 2.4.0, the region shortcut starts as Ctrl+Shift+PrtScn instead.
+- A **Screenshots** gallery next to the file list shows the screenshots
+  hdrshot took, by date and with a filter by game. Click one for a large
+  preview; copy it for Discord, open it, show it in its folder, move it to
+  the Recycle Bin or convert it.
+- On first start, a card in the empty window explains the screenshot
+  shortcut and offers to keep hdrshot in the tray and start it with
+  Windows, so the shortcut is always ready. It comes before the tip about
+  watching the Game Bar folder.
+
+### Changed
+
+- The README, the desktop app guide and the browser version's page now
+  lead with taking HDR screenshots, with a short comparison to other
+  screenshot tools.
+
 ## [2.4.0] - 2026-11-28
 
 ### Added

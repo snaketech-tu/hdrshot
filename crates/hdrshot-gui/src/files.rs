@@ -23,6 +23,9 @@ impl App {
             .map(|&i| (i, self.files.remove(i)))
             .collect();
         removed.reverse();
+        // Screenshots set aside to follow the batch stay out too.
+        self.deferred
+            .retain(|p| !removed.iter().any(|(_, entry)| &entry.path == p));
         self.selection.after_removal(&rows);
         self.removed = Some(Removed {
             rows: removed,
@@ -184,6 +187,10 @@ impl App {
         }
         if command(egui::Key::O) {
             self.choose_files();
+        }
+        // The rest act on the file list.
+        if self.showing_gallery() {
+            return;
         }
         if command(egui::Key::A) {
             self.selection.all(self.files.len());
@@ -685,7 +692,7 @@ pub(crate) fn thumb_ui(ui: &mut egui::Ui, thumb: &Thumb, shown: Option<&Shown>) 
 
 /// The part of an image with aspect ratio `image` that fills a box with
 /// aspect ratio `fill`, centered, in texture coordinates.
-fn cover_uv(image: f32, fill: f32) -> egui::Rect {
+pub(crate) fn cover_uv(image: f32, fill: f32) -> egui::Rect {
     if image > fill {
         let crop = (1.0 - fill / image) / 2.0;
         egui::Rect::from_min_max(egui::pos2(crop, 0.0), egui::pos2(1.0 - crop, 1.0))

@@ -26,6 +26,7 @@ impl App {
                 TrayEvent::Open => self.show_window(ctx),
                 TrayEvent::TogglePause => self.watch_paused = !self.watch_paused,
                 TrayEvent::Screenshot => self.screenshot_from_tray(ctx),
+                TrayEvent::RegionScreenshot => self.region_from_tray(ctx),
                 TrayEvent::Quit => self.quit = true,
             }
         }
@@ -116,6 +117,21 @@ impl App {
         tray.notify(&title, &self.batch.details().replace(" · ", "\n"));
     }
 
+    /// Registers or removes the start at sign-in to match the setting.
+    /// When that fails, the setting goes back and a toast says why.
+    /// Returns whether it worked.
+    pub(crate) fn apply_start_with_windows(&mut self, ctx: &egui::Context) -> bool {
+        let on = self.settings.start_with_windows;
+        match startup::set(on) {
+            Ok(()) => true,
+            Err(e) => {
+                self.settings.start_with_windows = !on;
+                self.show_toast(e, ctx);
+                false
+            }
+        }
+    }
+
     /// The tray, the start at sign-in and the notifications: rows of a
     /// two-column grid, on the Settings page.
     pub(crate) fn background_rows(&mut self, ui: &mut egui::Ui) {
@@ -162,11 +178,7 @@ impl App {
                 )
                 .on_disabled_hover_text("Turn on Keep running in the tray first");
             if response.changed() {
-                let on = s.start_with_windows;
-                if let Err(e) = startup::set(on) {
-                    s.start_with_windows = !on;
-                    self.show_toast(e, &ctx);
-                }
+                self.apply_start_with_windows(&ctx);
             }
             ui.end_row();
         }

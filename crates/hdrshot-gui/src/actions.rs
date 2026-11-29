@@ -13,6 +13,11 @@ impl App {
         ui.add_enabled_ui(!self.running(), |ui| self.summary_chips(ui));
         ui.add_space(8.0);
         self.convert_row(ui);
+        self.credit_row(ui);
+    }
+
+    /// The credit line at the bottom of the window, with the update button.
+    pub(crate) fn credit_row(&mut self, ui: &mut egui::Ui) {
         // Room for the update button, which is taller than the credit line
         // it sits on.
         ui.add_space(10.0);
@@ -99,6 +104,8 @@ impl App {
                     .clicked()
                 {
                     job.cancel();
+                    // Nor the screenshots set aside to follow it.
+                    self.deferred.clear();
                 }
             });
             return;

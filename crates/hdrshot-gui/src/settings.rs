@@ -203,30 +203,7 @@ impl App {
 
         theme::row_label(ui, "HDR format");
         ui.add_enabled_ui(self.settings.mode != Mode::Sdr, |ui| {
-            theme::segmented(
-                ui,
-                &mut self.settings.hdr_format,
-                &[
-                    (
-                        Format::Png,
-                        "PNG",
-                        "16-bit lossless PNG, shown in HDR by Windows Photos, Chrome \
-                         and Edge. The largest files.",
-                    ),
-                    (
-                        Format::Avif,
-                        "AVIF",
-                        "10-bit AVIF, about a twentieth of the PNG's size, shown in HDR \
-                         by Chrome, Edge and Firefox. Takes a few seconds per image.",
-                    ),
-                    (
-                        Format::UltraHdr,
-                        "Ultra HDR JPEG",
-                        "A JPEG that every app shows in SDR and that Chrome, Edge \
-                         and Android show in HDR.",
-                    ),
-                ],
-            );
+            hdr_format_choice(ui, &mut self.settings.hdr_format);
         });
         ui.end_row();
 
@@ -253,23 +230,7 @@ impl App {
 
         theme::row_label(ui, "SDR format");
         ui.add_enabled_ui(self.settings.mode != Mode::Hdr, |ui| {
-            theme::segmented(
-                ui,
-                &mut self.settings.sdr_format,
-                &[
-                    (
-                        SdrKind::Png,
-                        "PNG",
-                        "8-bit lossless PNG, the exact tone-mapped picture",
-                    ),
-                    (
-                        SdrKind::Jpeg,
-                        "JPEG",
-                        "JPEG at quality 90, a fraction of the PNG's size, for chats \
-                         and forums that don't show HDR. Transparency is lost.",
-                    ),
-                ],
-            );
+            sdr_format_choice(ui, &mut self.settings.sdr_format);
         });
         ui.end_row();
     }
@@ -418,10 +379,14 @@ impl App {
             &mut self.settings.copy_to_clipboard,
             "Copy the last converted image",
         )
-        .on_hover_text(
+        .on_hover_text(if screenshot::SUPPORTED {
             "After converting, copy the last image to the clipboard as a file \
-             (the HDR one if made), ready to paste into Discord, a browser or a folder",
-        );
+                 (the HDR one if made), ready to paste into Discord, a browser or a \
+                 folder. Screenshots follow Afterwards under Screenshots instead."
+        } else {
+            "After converting, copy the last image to the clipboard as a file \
+                 (the HDR one if made), ready to paste into Discord, a browser or a folder"
+        });
         ui.end_row();
 
         theme::row_label(ui, "Originals");
@@ -509,6 +474,55 @@ impl App {
     }
 }
 
+/// The HDR format choice of the output rows.
+pub(crate) fn hdr_format_choice(ui: &mut egui::Ui, format: &mut Format) {
+    theme::segmented(
+        ui,
+        format,
+        &[
+            (
+                Format::Png,
+                "PNG",
+                "16-bit lossless PNG, shown in HDR by Windows Photos, Chrome \
+                 and Edge. The largest files.",
+            ),
+            (
+                Format::Avif,
+                "AVIF",
+                "10-bit AVIF, about a twentieth of the PNG's size, shown in HDR \
+                 by Chrome, Edge and Firefox. Takes a few seconds per image.",
+            ),
+            (
+                Format::UltraHdr,
+                "Ultra HDR JPEG",
+                "A JPEG that every app shows in SDR and that Chrome, Edge \
+                 and Android show in HDR.",
+            ),
+        ],
+    );
+}
+
+/// The SDR format choice of the output rows.
+pub(crate) fn sdr_format_choice(ui: &mut egui::Ui, kind: &mut SdrKind) {
+    theme::segmented(
+        ui,
+        kind,
+        &[
+            (
+                SdrKind::Png,
+                "PNG",
+                "8-bit lossless PNG, the exact tone-mapped picture",
+            ),
+            (
+                SdrKind::Jpeg,
+                "JPEG",
+                "JPEG at quality 90, a fraction of the PNG's size, for chats \
+                 and forums that don't show HDR. Transparency is lost.",
+            ),
+        ],
+    );
+}
+
 const RESOLUTION_HINT: &str = "Scale images taller than this down to this height, keeping the \
      aspect ratio, so ultrawide images stay ultrawide. Smaller images are never scaled up. \
      The size in brackets is what the listed files come out at.";
@@ -594,6 +608,23 @@ pub(crate) fn size_summary(max_height: Option<u32>) -> String {
     max_height.map_or_else(|| "Source size".to_owned(), |h| format!("Up to {h}p"))
 }
 
+/// Reads a saved shortcut for an optional one.
+fn some_shortcut<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<screenshot::Shortcut>, D::Error> {
+    screenshot::Shortcut::deserialize(deserializer).map(Some)
+}
+
+/// Saves an optional shortcut as a plain one; only called with one.
+fn plain_shortcut<S: serde::Serializer>(
+    shortcut: &Option<screenshot::Shortcut>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    shortcut
+        .unwrap_or(screenshot::Shortcut::CtrlAltPrintScreen)
+        .serialize(serializer)
+}
+
 /// What the user picked last time. Tuning options are deliberately not
 /// remembered: every session starts out matching the original screenshots.
 #[derive(Serialize, Deserialize)]
@@ -640,25 +671,115 @@ pub(crate) struct Settings {
     pub(crate) tray_note_shown: bool,
     /// The shortcut that takes an HDR screenshot (Windows).
     pub(crate) screenshot_shortcut: screenshot::Shortcut,
+    /// The shortcut that takes a region screenshot (Windows); see
+    /// [`Settings::region_shortcut`]. `None` in settings from before it
+    /// existed. Saved as a plain shortcut.
+    #[serde(
+        deserialize_with = "some_shortcut",
+        serialize_with = "plain_shortcut",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) region_shortcut: Option<screenshot::Shortcut>,
     /// Where screenshots are saved; `None` is `hdrshot` in Pictures.
     pub(crate) screenshot_dir: Option<PathBuf>,
+    /// Whether screenshots show the window in front or the whole screen.
+    pub(crate) screenshot_area: screenshot::Area,
+    /// Save screenshots in a subfolder per game.
+    pub(crate) screenshot_game_folders: bool,
+    /// The view shown last: the file list or the Screenshots view.
+    pub(crate) view: View,
+    /// What screenshots are converted to; `None` is the same as other
+    /// images. The formats apply only with a mode.
+    pub(crate) screenshot_mode: Option<Mode>,
+    pub(crate) screenshot_hdr_format: Format,
+    pub(crate) screenshot_sdr_format: SdrKind,
+    /// What happens once a screenshot is converted; see
+    /// [`Settings::after_screenshot`]. `None` in settings from before the
+    /// choice existed.
+    pub(crate) after_screenshot: Option<AfterShot>,
+    /// Play a click when a screenshot is taken.
+    pub(crate) shutter_sound: bool,
 }
 
 impl Settings {
     /// Whether the names need `_hdr`/`_sdr` to tell the two PNGs apart.
     pub(crate) fn suffix_needed(&self) -> bool {
-        self.mode == Mode::Both && !self.subfolders
+        self.suffix_needed_for(self.mode)
+    }
+
+    fn suffix_needed_for(&self, mode: Mode) -> bool {
+        mode == Mode::Both && !self.subfolders
     }
 
     pub(crate) fn naming(&self) -> Naming {
+        self.naming_for(self.mode)
+    }
+
+    /// The naming for images converted with `mode`.
+    fn naming_for(&self, mode: Mode) -> Naming {
         Naming {
-            pattern: if self.type_suffix || self.suffix_needed() {
+            pattern: if self.type_suffix || self.suffix_needed_for(mode) {
                 Naming::DEFAULT_PATTERN.into()
             } else {
                 "{name}".into()
             },
             subfolders: self.subfolders,
         }
+    }
+
+    /// `options`, the ones for converting, changed for screenshots hdrshot
+    /// took: their own mode and formats, if chosen. Where and how files
+    /// are saved, the tuning and the size stay the same.
+    pub(crate) fn screenshot_options(&self, mut options: ConvertOptions) -> ConvertOptions {
+        let Some(mode) = self.screenshot_mode else {
+            return options;
+        };
+        options.mode = mode.into();
+        options.hdr.format = self.screenshot_hdr_format.into();
+        options.sdr_format = self.screenshot_sdr_format.into();
+        options.naming = self.naming_for(mode);
+        options
+    }
+
+    /// Whether converted images go to a folder that isn't chosen yet, so
+    /// nothing can be converted.
+    pub(crate) fn save_folder_missing(&self) -> bool {
+        self.save_to_folder && self.output_dir.is_none()
+    }
+
+    /// What happens once a screenshot is converted. Until chosen, it
+    /// follows **Copy the last converted image**, which screenshots used
+    /// in 2.4.0, so turning that off then still leaves the clipboard alone.
+    pub(crate) fn after_screenshot(&self) -> AfterShot {
+        self.after_screenshot.unwrap_or(if self.copy_to_clipboard {
+            AfterShot::Copy
+        } else {
+            AfterShot::Nothing
+        })
+    }
+
+    /// The region shortcut. Until chosen, Ctrl+Alt+PrtScn, or the first
+    /// other choice when the screenshot shortcut has that, as 2.4.0 let
+    /// it, so that both work.
+    pub(crate) fn region_shortcut(&self) -> screenshot::Shortcut {
+        use screenshot::Shortcut;
+        self.region_shortcut.unwrap_or_else(|| {
+            let main = self.screenshot_shortcut;
+            if main != Shortcut::CtrlAltPrintScreen {
+                return Shortcut::CtrlAltPrintScreen;
+            }
+            Shortcut::ALL
+                .into_iter()
+                .find(|&s| s != main && s != Shortcut::Off)
+                .unwrap_or(Shortcut::Off)
+        })
+    }
+
+    /// Fixes the choices that follow others until made, once loaded, so
+    /// they stay as they are when those others change later.
+    pub(crate) fn settle(&mut self) {
+        self.after_screenshot = Some(self.after_screenshot());
+        self.region_shortcut = Some(self.region_shortcut());
     }
 
     /// What the output chip says, e.g. "HDR PNG + SDR JPEG".
@@ -754,7 +875,38 @@ impl Default for Settings {
             notify: true,
             tray_note_shown: false,
             screenshot_shortcut: screenshot::Shortcut::CtrlShiftPrintScreen,
+            region_shortcut: None,
             screenshot_dir: None,
+            screenshot_area: screenshot::Area::Window,
+            screenshot_game_folders: true,
+            view: View::Files,
+            screenshot_mode: None,
+            screenshot_hdr_format: Format::Png,
+            screenshot_sdr_format: SdrKind::Png,
+            after_screenshot: None,
+            shutter_sound: false,
+        }
+    }
+}
+
+/// What happens once a screenshot is converted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum AfterShot {
+    /// Copy it to the clipboard as Copy for Discord does.
+    Copy,
+    /// Show it in its folder.
+    Reveal,
+    Nothing,
+}
+
+impl AfterShot {
+    pub(crate) const ALL: [Self; 3] = [Self::Copy, Self::Reveal, Self::Nothing];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Copy => "Copy for Discord",
+            Self::Reveal => "Open the folder",
+            Self::Nothing => "Nothing",
         }
     }
 }
@@ -783,7 +935,7 @@ impl ThemeChoice {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Mode {
     Hdr,
     Sdr,
@@ -979,6 +1131,115 @@ mod tests {
         s.save_to_folder = true;
         s.output_dir = Some(std::env::temp_dir().join("out"));
         assert_eq!(names(&s), ["hdr/Screenshot 1.avif"]);
+    }
+
+    #[test]
+    fn screenshots_get_their_own_output() {
+        let mut s = Settings {
+            mode: Mode::Hdr,
+            hdr_format: Format::Png,
+            type_suffix: false,
+            keep_date: false,
+            save_to_folder: true,
+            output_dir: Some(PathBuf::from("out")),
+            ..Default::default()
+        };
+        let batch = ConvertOptions {
+            mode: s.mode.into(),
+            output_dir: s.output_dir.clone(),
+            naming: s.naming(),
+            keep_date: s.keep_date,
+            max_height: Some(1440),
+            ..Default::default()
+        };
+        // Same as converting.
+        let same = s.screenshot_options(batch.clone());
+        assert_eq!(same.mode, OutputMode::Hdr);
+        assert_eq!(same.naming, batch.naming);
+        assert_eq!(same.hdr.format, HdrFormat::Png);
+
+        s.screenshot_mode = Some(Mode::Both);
+        s.screenshot_hdr_format = Format::Avif;
+        s.screenshot_sdr_format = SdrKind::Jpeg;
+        let own = s.screenshot_options(batch.clone());
+        assert_eq!(own.mode, OutputMode::Both);
+        assert_eq!(own.hdr.format, HdrFormat::Avif);
+        assert!(matches!(own.sdr_format, SdrFormat::Jpeg { .. }));
+        // Both in one folder need the suffixes, whatever the batch's names.
+        assert_eq!(own.naming.pattern, Naming::DEFAULT_PATTERN);
+        // Where and how they are saved stays.
+        assert_eq!(own.output_dir, batch.output_dir);
+        assert_eq!(own.max_height, Some(1440));
+        assert!(!own.keep_date);
+        let input = Path::new("shots").join("Game 2026-11-28 20-15-00.jxr");
+        assert_eq!(
+            name_preview(&input, &own),
+            [
+                "Game 2026-11-28 20-15-00_hdr.avif",
+                "Game 2026-11-28 20-15-00_sdr.jpg"
+            ]
+        );
+
+        s.screenshot_mode = Some(Mode::Sdr);
+        let sdr = s.screenshot_options(batch);
+        assert_eq!(sdr.mode, OutputMode::Sdr);
+        assert_eq!(name_preview(&input, &sdr), ["Game 2026-11-28 20-15-00.jpg"]);
+    }
+
+    #[test]
+    fn after_screenshot_follows_the_clipboard_setting_from_2_4_0() {
+        let copying: Settings = serde_json::from_str(r#"{"copy_to_clipboard": true}"#).unwrap();
+        assert_eq!(copying.after_screenshot(), AfterShot::Copy);
+        let mut off: Settings = serde_json::from_str(r#"{"copy_to_clipboard": false}"#).unwrap();
+        assert_eq!(off.after_screenshot(), AfterShot::Nothing);
+        // Once settled, turning copying back on doesn't change it.
+        off.settle();
+        off.copy_to_clipboard = true;
+        assert_eq!(off.after_screenshot(), AfterShot::Nothing);
+        // A choice made is kept, whatever copying is.
+        let chosen: Settings =
+            serde_json::from_str(r#"{"copy_to_clipboard": false, "after_screenshot": "Reveal"}"#)
+                .unwrap();
+        assert_eq!(chosen.after_screenshot(), AfterShot::Reveal);
+        assert_eq!(Settings::default().after_screenshot(), AfterShot::Copy);
+    }
+
+    #[test]
+    fn region_shortcut_moves_off_the_screenshot_shortcut_from_2_4_0() {
+        use screenshot::Shortcut;
+        // 2.4.0 with Ctrl+Alt+PrtScn for screenshots: the region shortcut
+        // takes the first other choice.
+        let mut s: Settings =
+            serde_json::from_str(r#"{"screenshot_shortcut": "CtrlAltPrintScreen"}"#).unwrap();
+        assert_eq!(s.region_shortcut(), Shortcut::CtrlShiftPrintScreen);
+        s.settle();
+        assert_eq!(s.region_shortcut, Some(Shortcut::CtrlShiftPrintScreen));
+        // Otherwise the default.
+        let mut s: Settings =
+            serde_json::from_str(r#"{"screenshot_shortcut": "ShiftPrintScreen"}"#).unwrap();
+        s.settle();
+        assert_eq!(s.region_shortcut(), Shortcut::CtrlAltPrintScreen);
+        assert_eq!(
+            Settings::default().region_shortcut(),
+            Shortcut::CtrlAltPrintScreen
+        );
+        // A choice saved is kept, even the same one, which then says to
+        // choose another.
+        let mut s: Settings = serde_json::from_str(
+            r#"{"screenshot_shortcut": "CtrlAltPrintScreen", "region_shortcut": "CtrlAltPrintScreen"}"#,
+        )
+        .unwrap();
+        s.settle();
+        assert_eq!(s.region_shortcut(), Shortcut::CtrlAltPrintScreen);
+        // Saved as a plain shortcut, as before, and read back the same.
+        s.region_shortcut = Some(Shortcut::ShiftPrintScreen);
+        let saved = ron::to_string(&s).unwrap();
+        assert!(
+            saved.contains("region_shortcut:ShiftPrintScreen"),
+            "{saved}"
+        );
+        let back: Settings = ron::from_str(&saved).unwrap();
+        assert_eq!(back.region_shortcut, Some(Shortcut::ShiftPrintScreen));
     }
 
     #[test]

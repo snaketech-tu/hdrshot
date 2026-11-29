@@ -33,6 +33,17 @@ impl App {
         }
     }
 
+    /// The options for a batch: the screenshots hdrshot took get their own
+    /// output, if one is chosen.
+    pub(crate) fn batch_options(&self, existing: Existing, screenshots: bool) -> ConvertOptions {
+        let options = self.convert_options(existing);
+        if screenshots {
+            self.settings.screenshot_options(options)
+        } else {
+            options
+        }
+    }
+
     /// Rows not converted yet: waiting, or failed last time.
     pub(crate) fn pending(&self) -> Vec<usize> {
         (0..self.files.len())
@@ -44,7 +55,7 @@ impl App {
         !self.files.is_empty()
             && !self.running()
             && self.asking.is_none()
-            && (!self.settings.save_to_folder || self.settings.output_dir.is_some())
+            && !self.settings.save_folder_missing()
     }
 
     /// Converts every listed file.
@@ -56,8 +67,28 @@ impl App {
     /// If some of their PNGs already exist, asks first what to do. A file
     /// that would make the same output file as an earlier one in the batch
     /// fails instead of replacing that one's result.
-    pub(crate) fn start_some(&mut self, indices: Vec<usize>, ctx: &egui::Context) {
-        let options = self.convert_options(Existing::Skip);
+    ///
+    /// Screenshots hdrshot took have their own output and step after
+    /// converting, so among other files they wait and are converted as a
+    /// batch of their own once the others are done. That holds whenever
+    /// they are converted, also again or from the list's menu.
+    pub(crate) fn start_some(&mut self, mut indices: Vec<usize>, ctx: &egui::Context) {
+        let (shots, others): (Vec<usize>, Vec<usize>) = indices
+            .iter()
+            .partition(|&&i| self.is_screenshot(&self.files[i].path));
+        let screenshots = others.is_empty();
+        if !screenshots && !shots.is_empty() {
+            // Their rows keep their status until their batch starts, so a
+            // Stop or Cancel before then leaves them as they were.
+            for i in shots {
+                let path = self.files[i].path.clone();
+                if !self.deferred.contains(&path) {
+                    self.deferred.push(path);
+                }
+            }
+            indices = others;
+        }
+        let options = self.batch_options(Existing::Skip, screenshots);
         let paths: Vec<PathBuf> = indices
             .iter()
             .map(|&i| self.files[i].path.clone())
@@ -87,22 +118,27 @@ impl App {
         let existing = existing_outputs(kept.iter().map(|&i| &self.files[i].path), &options);
         if existing.is_empty() {
             // Nothing to overwrite, so the choice doesn't matter.
-            self.run(kept, conflicts, Existing::Skip, ctx);
+            self.run(kept, conflicts, Existing::Skip, screenshots, ctx);
         } else {
             self.asking = Some(Asking {
                 indices: kept,
                 conflicts,
                 existing,
+                screenshots,
             });
         }
     }
 
     /// Converts the rows `indices` and marks the rows `conflicts` failed.
+    /// With `screenshots`, they are screenshots hdrshot took: they get the
+    /// screenshot output, and After a screenshot replaces the clipboard
+    /// copy.
     pub(crate) fn run(
         &mut self,
         indices: Vec<usize>,
         conflicts: Vec<(usize, String)>,
         existing: Existing,
+        screenshots: bool,
         ctx: &egui::Context,
     ) {
         for (i, reason) in conflicts {
@@ -125,21 +161,31 @@ impl App {
             total: files.len(),
             place,
             started: ctx.input(|i| i.time),
+            screenshots,
             ..Default::default()
         };
         self.banner = false;
         self.notice = None;
         // Undo would put rows back between the batch's rows.
         self.removed = None;
-        let clipboard = self
-            .settings
-            .copy_to_clipboard
-            .then(|| self.clipboard.clone());
+        // Screenshots set aside from a batch that copied leave its copy
+        // on the clipboard.
+        let keep_clipboard = std::mem::take(&mut self.keep_clipboard);
+        let copy = if screenshots {
+            self.settings.after_screenshot() == AfterShot::Copy && !keep_clipboard
+        } else {
+            self.settings.copy_to_clipboard
+        };
+        self.batch.copies = copy;
+        let clipboard = copy.then(|| self.clipboard.clone());
+        // The gallery, Ctrl+V and Convert again need the JPEG XR files of
+        // hdrshot's own screenshots, so those are never moved away.
+        let trash = self.settings.trash_originals && !screenshots;
         self.job = Some(Job::start(
             files,
-            self.convert_options(existing),
+            self.batch_options(existing, screenshots),
             clipboard,
-            self.settings.trash_originals,
+            trash,
             ctx.clone(),
         ));
     }
@@ -162,6 +208,8 @@ impl App {
                                 self.batch.skipped += 1;
                             } else {
                                 self.last_converted = Some(entry.path.clone());
+                                self.batch.last_output =
+                                    outputs.hdr.clone().or_else(|| outputs.sdr.clone());
                             }
                             Status::Done(outputs)
                         }
@@ -183,26 +231,64 @@ impl App {
                 Event::Done(copied) => {
                     done = true;
                     if let Some(copied) = copied {
+                        self.shot_copied_note(&copied, ctx);
                         self.copied_ui(copied, ctx);
                     }
                 }
             }
         }
         if done {
+            self.batch.stopped = job.is_cancelled();
+            // A screenshot's capture was announced already, and its
+            // folder is wanted only once it has gone well.
+            let quiet = self.batch.screenshots && self.batch.outcome() != Outcome::Problem;
+            if self.batch.screenshots
+                && !self.batch.stopped
+                && self.settings.after_screenshot() == AfterShot::Reveal
+                && let Some(output) = &self.batch.last_output
+            {
+                show_in_folder(output);
+            }
             // Flash the taskbar button (bounce the Dock icon on macOS) if
             // the user switched to something else meanwhile.
-            if !self.hidden && !ctx.input(|i| i.focused) {
+            if !quiet && !self.hidden && !ctx.input(|i| i.focused) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
                     egui::UserAttentionType::Informational,
                 ));
             }
-            self.batch.stopped = job.is_cancelled();
             self.banner = true;
-            self.notify_batch(ctx);
+            if !quiet {
+                self.notify_batch(ctx);
+            }
+            self.start_deferred(ctx);
         } else {
             // For the time left and the progress between files.
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
             self.job = Some(job);
+        }
+    }
+
+    /// Once a batch has ended, converts the screenshots set aside from it
+    /// as a batch of their own: those still listed and not converting, and none
+    /// if it was stopped.
+    fn start_deferred(&mut self, ctx: &egui::Context) {
+        let deferred = std::mem::take(&mut self.deferred);
+        if self.batch.stopped || deferred.is_empty() {
+            return;
+        }
+        let indices: Vec<usize> = deferred
+            .iter()
+            .filter_map(|p| self.files.iter().position(|e| &e.path == p))
+            .filter(|&i| !matches!(self.files[i].status, Status::Converting))
+            .collect();
+        if indices.is_empty() || !self.can_convert() {
+            return;
+        }
+        self.keep_clipboard = self.batch.copies;
+        self.start_some(indices, ctx);
+        if self.asking.is_none() {
+            // Taken by the batch, or none started.
+            self.keep_clipboard = false;
         }
     }
 
@@ -263,9 +349,18 @@ impl App {
         if let Some(existing) = choice
             && let Some(asking) = self.asking.take()
         {
-            self.run(asking.indices, asking.conflicts, existing, ctx);
+            self.run(
+                asking.indices,
+                asking.conflicts,
+                existing,
+                asking.screenshots,
+                ctx,
+            );
         } else if cancel || modal.should_close() {
             self.asking = None;
+            // Nor the screenshots that were to follow it.
+            self.deferred.clear();
+            self.keep_clipboard = false;
         }
     }
 }
@@ -298,6 +393,12 @@ pub(crate) struct Batch {
     /// `egui` times the batch started and its last file finished.
     pub(crate) started: f64,
     pub(crate) last_finished: f64,
+    /// Whether the batch is of screenshots hdrshot took.
+    pub(crate) screenshots: bool,
+    /// The last file written, the HDR one if made.
+    pub(crate) last_output: Option<PathBuf>,
+    /// Whether the batch puts its last image on the clipboard.
+    pub(crate) copies: bool,
 }
 
 /// How a batch went, for the banner's icon.
@@ -459,6 +560,8 @@ pub(crate) struct Asking {
     pub(crate) conflicts: Vec<(usize, String)>,
     /// The output files that already exist.
     pub(crate) existing: Vec<PathBuf>,
+    /// Whether they are screenshots hdrshot took.
+    pub(crate) screenshots: bool,
 }
 
 /// The planned output files of `inputs` that already exist.
