@@ -96,9 +96,15 @@ new file in the watch folder.
   the `cICP` and `mDCV` chunks, like the Discord copy, for uploading the
   saved files to Discord yourself. Windows Photos and most HDR viewers then
   show them in SDR only, so it is off by default.
-- **SDR format** **JPEG** saves the SDR image as a JPEG at quality 90,
-  a fraction of the PNG's size, for chats and forums that don't show HDR.
-  JPEG has no transparency, so transparent areas are shown over black.
+- **SDR format** **JPEG** saves the SDR image as a JPEG, a fraction of
+  the PNG's size, for chats and forums that don't show HDR. JPEG has no
+  transparency, so transparent areas are shown over black.
+- **Quality**, under **Output** in Settings: **AVIF quality** (90 by
+  default; higher is closer to the original and larger), **AVIF speed** (8
+  by default; 0 is slowest with the smallest file), **Smaller AVIF color
+  (4:2:0)** (off by default; smaller files, softer colored text and edges)
+  and **JPEG quality** (90 by default). They apply to screenshots too and
+  are remembered.
 - **Originals: Replace the original** moves each original to the Recycle
   Bin (the Trash on macOS and Linux) once all of its files are saved, so
   only the converted files are left in the folder and the original can
@@ -188,7 +194,11 @@ new file in the watch folder.
   each PNG the date of its screenshot so folders sorted by date stay in
   capture order. **Save HDR and SDR images in subfolders** writes them
   to `hdr` and `sdr` subfolders, and with that on, **End file names in _hdr
-  and _sdr** can be turned off. Below these, it shows the exact names an
+  and _sdr** can be turned off. **Custom file names** names files by a
+  pattern instead, as the command line's `--name`: `{name}` is the
+  original's name and `{type}` is `hdr` or `sdr`. The pattern needs
+  `{name}`, and `{type}` when both images go to one folder; until it works,
+  the usual names are used and the page says why. Below these, it shows the exact names an
   image gets with the current settings, using the first listed file.
   **Theme** picks light or dark, or follows the system (the default).
   Under **Fine-tuning** it holds the tuning

@@ -5,6 +5,7 @@ use std::process::ExitCode;
 use std::sync::Mutex;
 
 use clap::{CommandFactory, Parser};
+use hdrshot_core::capture;
 use hdrshot_core::{
     AvifOptions, ConvertOptions, Existing, HdrFormat, HdrOptions, InputOptions, Naming, OutputMode,
     Outputs, SdrFormat, SdrOptions,
@@ -21,7 +22,7 @@ struct Args {
     /// PowerShell. Folders are searched for .jxr, .exr, .hdr, .jxl and .heic
     /// files and for JPEGs and AVIFs with a gain map (phone HDR photos); give
     /// HDR PNGs and other AVIFs by name.
-    #[arg(required_unless_present = "watch")]
+    #[arg(required_unless_present_any = ["watch", "capture", "shortcuts"])]
     inputs: Vec<PathBuf>,
 
     /// Watch this folder and its subfolders, such as the Game Bar captures
@@ -133,6 +134,11 @@ struct Args {
     #[arg(long)]
     overwrite: bool,
 
+    /// Keep output files that already exist and save the new ones next to
+    /// them with a number, e.g. shot_hdr (2).png.
+    #[arg(long, conflicts_with = "overwrite")]
+    keep_both: bool,
+
     /// Give the output files the current time instead of the input's
     /// modified time.
     #[arg(long)]
@@ -157,7 +163,80 @@ struct Args {
     /// at 1440p or lower so it fits. The saved PNGs stay as they are.
     #[arg(long)]
     copy_small: bool,
+
+    /// Show the last image made in its folder, in Explorer, Finder or the
+    /// file manager. With --watch or --shortcuts, after each image.
+    #[arg(long)]
+    reveal: bool,
+
+    /// Take an HDR screenshot now (Windows), save it as a JPEG XR file like
+    /// Game Bar's in the screenshot folder, and convert it with the options
+    /// given. --area says what it shows.
+    #[arg(long, help_heading = SCREENSHOTS)]
+    capture: bool,
+
+    /// What --capture and the screenshot shortcut take: window (only the
+    /// window in front, such as the game), screen (the whole screen it is
+    /// on) or region (the screen freezes: drag a box, or click a window;
+    /// Escape cancels).
+    #[arg(long, value_enum, default_value_t = CaptureArea::Window, help_heading = SCREENSHOTS)]
+    area: CaptureArea,
+
+    /// Wait this many seconds before --capture, e.g. to switch to the game.
+    #[arg(long, value_name = "SECONDS", default_value_t = 0.0, value_parser = seconds,
+          help_heading = SCREENSHOTS)]
+    delay: f64,
+
+    /// Keep running and take an HDR screenshot whenever a shortcut is
+    /// pressed, also in games, until Ctrl+C (Windows). Each is converted as
+    /// it is saved.
+    #[arg(long, help_heading = SCREENSHOTS)]
+    shortcuts: bool,
+
+    /// The shortcut that takes a screenshot with --shortcuts.
+    #[arg(long, value_enum, value_name = "KEYS", default_value_t = ShortcutKeys::CtrlShiftPrtscn,
+          help_heading = SCREENSHOTS)]
+    screenshot_shortcut: ShortcutKeys,
+
+    /// The shortcut that takes a region screenshot with --shortcuts.
+    #[arg(long, value_enum, value_name = "KEYS", default_value_t = ShortcutKeys::CtrlAltPrtscn,
+          help_heading = SCREENSHOTS)]
+    region_shortcut: ShortcutKeys,
+
+    /// The folder screenshots are saved in (defaults to hdrshot in
+    /// Pictures). JPEG XR files in it, also when given as inputs or seen by
+    /// --watch, get the screenshot output and are never moved to the
+    /// Recycle Bin.
+    #[arg(long, value_name = "FOLDER", help_heading = SCREENSHOTS)]
+    screenshot_dir: Option<PathBuf>,
+
+    /// Save screenshots in the screenshot folder itself, not in a subfolder
+    /// named after each game.
+    #[arg(long, help_heading = SCREENSHOTS)]
+    no_game_folders: bool,
+
+    /// What screenshots are converted to: both, hdr or sdr. By default the
+    /// same as other images.
+    #[arg(long, value_enum, value_name = "OUTPUT", help_heading = SCREENSHOTS)]
+    screenshot_output: Option<OutputKind>,
+
+    /// File format of screenshots' HDR output, like --format. By default
+    /// the same as other images.
+    #[arg(long, value_enum, value_name = "FORMAT", help_heading = SCREENSHOTS)]
+    screenshot_format: Option<Format>,
+
+    /// File format of screenshots' SDR output, like --sdr-format. By
+    /// default the same as other images.
+    #[arg(long, value_enum, value_name = "FORMAT", help_heading = SCREENSHOTS)]
+    screenshot_sdr_format: Option<SdrFileFormat>,
+
+    /// Play a soft click when a screenshot is taken.
+    #[arg(long, help_heading = SCREENSHOTS)]
+    shutter_sound: bool,
 }
+
+/// The help section of the screenshot options.
+const SCREENSHOTS: &str = "Screenshots (Windows)";
 
 // Internal commands, kept out of `Args` so they don't show up in the help,
 // completions or man page. Each is the first argument, followed by one
@@ -184,6 +263,41 @@ enum SdrFileFormat {
     Jpeg,
 }
 
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+enum CaptureArea {
+    Window,
+    Screen,
+    Region,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug)]
+enum OutputKind {
+    Both,
+    Hdr,
+    Sdr,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+enum ShortcutKeys {
+    CtrlShiftPrtscn,
+    CtrlPrtscn,
+    ShiftPrtscn,
+    CtrlAltPrtscn,
+    Off,
+}
+
+impl From<ShortcutKeys> for capture::Shortcut {
+    fn from(keys: ShortcutKeys) -> Self {
+        match keys {
+            ShortcutKeys::CtrlShiftPrtscn => Self::CtrlShiftPrintScreen,
+            ShortcutKeys::CtrlPrtscn => Self::CtrlPrintScreen,
+            ShortcutKeys::ShiftPrtscn => Self::ShiftPrintScreen,
+            ShortcutKeys::CtrlAltPrtscn => Self::CtrlAltPrintScreen,
+            ShortcutKeys::Off => Self::Off,
+        }
+    }
+}
+
 #[derive(clap::ValueEnum, Clone, Copy, Debug)]
 enum Generate {
     Bash,
@@ -199,6 +313,14 @@ fn nits(value: &str) -> Result<f32, String> {
     match value.parse::<f32>() {
         Ok(nits) if nits.is_finite() && nits > 0.0 => Ok(nits),
         _ => Err("expected a number of nits above 0".into()),
+    }
+}
+
+/// A delay's value: a number of seconds, 0 or more.
+fn seconds(value: &str) -> Result<f64, String> {
+    match value.parse::<f64>() {
+        Ok(s) if s.is_finite() && (0.0..=3600.0).contains(&s) => Ok(s),
+        _ => Err("expected a number of seconds from 0 to 3600".into()),
     }
 }
 
@@ -251,57 +373,21 @@ fn main() -> ExitCode {
         }
     }
     let args = Args::parse_from(raw);
-    let mode = match (args.hdr, args.sdr) {
-        (true, false) => OutputMode::Hdr,
-        (false, true) => OutputMode::Sdr,
-        _ => OutputMode::Both,
-    };
-    let options = ConvertOptions {
-        mode,
-        input: InputOptions {
-            white_nits: args.input_white,
-        },
-        output_dir: args.output.clone(),
-        naming: Naming {
-            pattern: args.name.clone(),
-            subfolders: args.subfolders,
-        },
-        hdr: HdrOptions {
-            format: match args.format {
-                Format::Png => HdrFormat::Png,
-                Format::Avif => HdrFormat::Avif,
-                Format::UltraHdr => HdrFormat::UltraHdr,
-            },
-            avif: AvifOptions {
-                quality: args.avif_quality,
-                speed: args.avif_speed,
-                full_color: !args.avif_420,
-            },
-            peak_nits: args.hdr_peak,
-            for_discord: args.for_discord,
-        },
-        sdr: SdrOptions {
-            white_nits: args.sdr_white,
-            peak_nits: args.sdr_peak,
-        },
-        sdr_format: match args.sdr_format {
-            SdrFileFormat::Png => SdrFormat::Png,
-            SdrFileFormat::Jpeg => SdrFormat::Jpeg {
-                quality: args.jpeg_quality,
-            },
-        },
-        max_height: args.max_height,
-        existing: if args.overwrite {
-            Existing::Replace
-        } else {
-            Existing::Skip
-        },
-        keep_date: !args.no_keep_date,
-    };
-    if let Err(e) = options.naming.check(mode) {
+    let options = convert_options(&args);
+    if let Err(e) = options.naming.check(options.mode) {
         eprintln!("--name: {e}");
         return ExitCode::from(2);
     }
+    let shots = Shots::new(&args, &options);
+    if let Err(e) = shots.convert.naming.check(shots.convert.mode) {
+        eprintln!("--name: {e} (with --screenshot-output)");
+        return ExitCode::from(2);
+    }
+    if let Err(e) = shots.check(&args) {
+        eprintln!("{e}");
+        return ExitCode::from(2);
+    }
+    capture::sound::set_shutter(args.shutter_sound);
 
     let mut missing = false;
     let mut files = Vec::new();
@@ -356,7 +442,8 @@ fn main() -> ExitCode {
                         files[*earlier].display(),
                         output.display()
                     )),
-                    None => hdrshot_core::convert_file(input, &options).map_err(|e| e.to_string()),
+                    None => hdrshot_core::convert_file(input, shots.options_for(input, &options))
+                        .map_err(|e| e.to_string()),
                 };
                 let outputs = result.as_ref().ok().cloned();
                 report.file(input, result);
@@ -372,11 +459,16 @@ fn main() -> ExitCode {
             .zip(&results)
             .rev()
             .find_map(|(input, outputs)| {
-                Some((input, clipboard::pick(input, outputs.as_ref()?, &options)?))
+                let options = shots.options_for(input, &options);
+                Some((
+                    input,
+                    options,
+                    clipboard::pick(input, outputs.as_ref()?, options)?,
+                ))
             });
         let message = match last {
-            Some((input, (png, hdr))) => {
-                clipboard::copy(input, &png, hdr, &options, args.copy_small)
+            Some((input, options, (png, hdr))) => {
+                clipboard::copy(input, &png, hdr, options, args.copy_small)
             }
             None => Err("nothing to copy".into()),
         };
@@ -389,11 +481,17 @@ fn main() -> ExitCode {
             }
         }
     }
+    if args.reveal
+        && let Some(output) = results.iter().rev().flatten().find_map(last_output)
+    {
+        show_in_folder(&output);
+    }
     // After the copy, which may still read the last input.
     let mut trash_failed = false;
     if args.trash_originals {
         for (input, outputs) in files.iter().zip(&results) {
             if outputs.as_ref().is_some_and(Outputs::complete)
+                && !shots.contains(input)
                 && let Err(e) = trash::delete(input)
             {
                 eprintln!(
@@ -404,62 +502,421 @@ fn main() -> ExitCode {
             }
         }
     }
-    if let Some(dir) = &args.watch {
-        return watch(&args, &options, dir);
+    let run = Run {
+        args: &args,
+        options: &options,
+        shots: &shots,
+    };
+    let mut capture_failed = false;
+    if args.capture {
+        std::thread::sleep(std::time::Duration::from_secs_f64(args.delay));
+        let taken = match args.area {
+            CaptureArea::Region => capture::region::take(&shots.capture(capture::Area::Region))
+                .unwrap_or_else(|| Err("cancelled".to_owned())),
+            area => capture::take(
+                capture::Target::Foreground,
+                &shots.capture(if area == CaptureArea::Screen {
+                    capture::Area::Screen
+                } else {
+                    capture::Area::Window
+                }),
+            ),
+        };
+        match taken {
+            Ok(shot) => {
+                run.saved(&shot);
+                capture_failed = !run.handle(&shot.path);
+            }
+            Err(e) => {
+                eprintln!("--capture: {e}");
+                capture_failed = true;
+            }
+        }
     }
-    if failed > 0 || missing || copy_failed || trash_failed {
+    if args.watch.is_some() || args.shortcuts {
+        return run.keep_running();
+    }
+    if failed > 0 || missing || copy_failed || trash_failed || capture_failed {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
     }
 }
 
-/// `--watch`: converts each new image saved in `dir`, one at a time, until
-/// Ctrl+C, copying and moving originals to the Recycle Bin as asked.
-fn watch(args: &Args, options: &ConvertOptions, dir: &Path) -> ExitCode {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let watching = hdrshot_core::watch::watch_folder(dir, move |path| {
-        let _ = tx.send(path);
-    });
-    let _watching = match watching {
-        Ok(watching) => watching,
-        Err(e) => {
-            eprintln!("--watch: {}: {e}", dir.display());
-            return ExitCode::FAILURE;
-        }
+/// The conversion options the arguments ask for.
+fn convert_options(args: &Args) -> ConvertOptions {
+    let mode = match (args.hdr, args.sdr) {
+        (true, false) => OutputMode::Hdr,
+        (false, true) => OutputMode::Sdr,
+        _ => OutputMode::Both,
     };
-    let chatty = !args.quiet && !args.json;
-    if chatty {
-        eprintln!(
-            "Watching {} for new images. Press Ctrl+C to stop.",
-            dir.display()
-        );
+    ConvertOptions {
+        mode,
+        input: InputOptions {
+            white_nits: args.input_white,
+        },
+        output_dir: args.output.clone(),
+        naming: Naming {
+            pattern: args.name.clone(),
+            subfolders: args.subfolders,
+        },
+        hdr: HdrOptions {
+            format: args.format.into(),
+            avif: AvifOptions {
+                quality: args.avif_quality,
+                speed: args.avif_speed,
+                full_color: !args.avif_420,
+            },
+            peak_nits: args.hdr_peak,
+            for_discord: args.for_discord,
+        },
+        sdr: SdrOptions {
+            white_nits: args.sdr_white,
+            peak_nits: args.sdr_peak,
+        },
+        sdr_format: sdr_format(args.sdr_format, args.jpeg_quality),
+        max_height: args.max_height,
+        existing: if args.overwrite {
+            Existing::Replace
+        } else if args.keep_both {
+            Existing::KeepBoth
+        } else {
+            Existing::Skip
+        },
+        keep_date: !args.no_keep_date,
     }
-    for input in rx {
-        let result = hdrshot_core::convert_file(&input, options).map_err(|e| e.to_string());
-        let outputs = result.as_ref().ok().cloned();
-        Report::new(args, 1).file(&input, result);
-        let Some(outputs) = outputs else { continue };
-        if (args.copy || args.copy_small)
-            && let Some((png, hdr)) = clipboard::pick(&input, &outputs, options)
-        {
-            match clipboard::copy(&input, &png, hdr, options, args.copy_small) {
-                Ok(message) if chatty => eprintln!("{message}"),
-                Ok(_) => {}
-                Err(e) => eprintln!("--copy: {e}"),
+}
+
+impl From<Format> for HdrFormat {
+    fn from(format: Format) -> Self {
+        match format {
+            Format::Png => Self::Png,
+            Format::Avif => Self::Avif,
+            Format::UltraHdr => Self::UltraHdr,
+        }
+    }
+}
+
+fn sdr_format(format: SdrFileFormat, quality: u8) -> SdrFormat {
+    match format {
+        SdrFileFormat::Png => SdrFormat::Png,
+        SdrFileFormat::Jpeg => SdrFormat::Jpeg { quality },
+    }
+}
+
+/// The image `outputs` show best: the HDR one if made.
+fn last_output(outputs: &Outputs) -> Option<PathBuf> {
+    outputs.hdr.clone().or_else(|| outputs.sdr.clone())
+}
+
+/// What to say when a screenshot was taken while Windows had HDR off.
+const HDR_OFF: &str = "HDR is off on this screen, so the screenshot is SDR. Turn on HDR in \
+                       Windows display settings for an HDR screenshot.";
+
+/// Where screenshots go and what they are converted to.
+struct Shots {
+    /// The screenshot folder; `None` off Windows.
+    dir: Option<PathBuf>,
+    game_folders: bool,
+    /// The options for converting screenshots: those for other images,
+    /// with the screenshot output, if one is given.
+    convert: ConvertOptions,
+}
+
+impl Shots {
+    fn new(args: &Args, options: &ConvertOptions) -> Self {
+        let mut convert = options.clone();
+        if let Some(output) = args.screenshot_output {
+            convert.mode = match output {
+                OutputKind::Both => OutputMode::Both,
+                OutputKind::Hdr => OutputMode::Hdr,
+                OutputKind::Sdr => OutputMode::Sdr,
+            };
+        }
+        if let Some(format) = args.screenshot_format {
+            convert.hdr.format = format.into();
+        }
+        if let Some(format) = args.screenshot_sdr_format {
+            convert.sdr_format = sdr_format(format, args.jpeg_quality);
+        }
+        Self {
+            dir: args.screenshot_dir.clone().or_else(capture::default_folder),
+            game_folders: !args.no_game_folders,
+            convert,
+        }
+    }
+
+    /// Why the screenshot options can't work, if they can't.
+    fn check(&self, args: &Args) -> Result<(), String> {
+        if !(args.capture || args.shortcuts) {
+            return Ok(());
+        }
+        let option = if args.capture {
+            "--capture"
+        } else {
+            "--shortcuts"
+        };
+        if !capture::SUPPORTED {
+            return Err(format!("{option}: {}", capture::NOT_SUPPORTED));
+        }
+        if self.dir.is_none() {
+            return Err(format!(
+                "{option}: no Pictures folder found; choose one with --screenshot-dir"
+            ));
+        }
+        if args.shortcuts {
+            if args.area == CaptureArea::Region {
+                return Err(
+                    "--area region: the screenshot shortcut takes a window or the \
+                            screen; --region-shortcut takes a region"
+                        .to_owned(),
+                );
+            }
+            let (main, region) = (args.screenshot_shortcut, args.region_shortcut);
+            if main == ShortcutKeys::Off && region == ShortcutKeys::Off {
+                return Err("--shortcuts: both shortcuts are off".to_owned());
+            }
+            if main == region {
+                return Err(
+                    "--region-shortcut: same as --screenshot-shortcut; choose another".to_owned(),
+                );
             }
         }
-        if args.trash_originals
+        Ok(())
+    }
+
+    /// Whether `path` is a screenshot hdrshot took, which gets the
+    /// screenshot output and is never moved to the Recycle Bin.
+    fn contains(&self, path: &Path) -> bool {
+        capture::is_screenshot_in(path, self.dir.as_deref())
+    }
+
+    /// The options to convert `input` with.
+    fn options_for<'a>(&'a self, input: &Path, options: &'a ConvertOptions) -> &'a ConvertOptions {
+        if self.contains(input) {
+            &self.convert
+        } else {
+            options
+        }
+    }
+
+    /// Where and how a screenshot of `area` is saved.
+    fn capture(&self, area: capture::Area) -> capture::Options {
+        capture::Options {
+            folder: self.dir.clone().unwrap_or_default(),
+            area,
+            game_folders: self.game_folders,
+        }
+    }
+}
+
+/// What a run converts with, for images that come one at a time:
+/// screenshots and new images in the watch folder.
+struct Run<'a> {
+    args: &'a Args,
+    options: &'a ConvertOptions,
+    shots: &'a Shots,
+}
+
+/// Something that came while running: a new image in the watch folder or
+/// a screenshot a shortcut took.
+enum Event {
+    File(PathBuf),
+    Shot(capture::Taken),
+}
+
+impl Run<'_> {
+    fn chatty(&self) -> bool {
+        !self.args.quiet && !self.args.json
+    }
+
+    /// Says that `shot` was saved, and warns when it is SDR.
+    fn saved(&self, shot: &capture::Shot) {
+        if self.args.json {
+            println!(
+                "{{\"screenshot\":{},\"game\":{},\"hdr\":{}}}",
+                json(&shot.path.display().to_string()),
+                json(&shot.game),
+                shot.hdr
+            );
+        } else if !self.args.quiet {
+            println!("Saved screenshot {}", shot.path.display());
+            if !shot.hdr {
+                eprintln!("{HDR_OFF}");
+            }
+        }
+    }
+
+    /// Converts `input`, then copies, shows and moves it to the Recycle Bin
+    /// as asked. Returns whether all went well.
+    fn handle(&self, input: &Path) -> bool {
+        let options = self.shots.options_for(input, self.options);
+        let result = hdrshot_core::convert_file(input, options).map_err(|e| e.to_string());
+        let outputs = result.as_ref().ok().cloned();
+        Report::new(self.args, 1).file(input, result);
+        let Some(outputs) = outputs else { return false };
+        let mut ok = true;
+        if (self.args.copy || self.args.copy_small)
+            && let Some((png, hdr)) = clipboard::pick(input, &outputs, options)
+        {
+            match clipboard::copy(input, &png, hdr, options, self.args.copy_small) {
+                Ok(message) if self.chatty() => eprintln!("{message}"),
+                Ok(_) => {}
+                Err(e) => {
+                    eprintln!("--copy: {e}");
+                    ok = false;
+                }
+            }
+        }
+        if self.args.reveal
+            && let Some(output) = last_output(&outputs)
+        {
+            show_in_folder(&output);
+        }
+        if self.args.trash_originals
             && outputs.complete()
-            && let Err(e) = trash::delete(&input)
+            && !self.shots.contains(input)
+            && let Err(e) = trash::delete(input)
         {
             eprintln!(
                 "{}: could not move to the Recycle Bin: {e}",
                 input.display()
             );
+            ok = false;
         }
+        ok
     }
-    ExitCode::SUCCESS
+
+    /// `--watch` and `--shortcuts`: converts each new image saved in the
+    /// watch folder and each screenshot taken, one at a time, until Ctrl+C.
+    fn keep_running(&self) -> ExitCode {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _watching = match &self.args.watch {
+            Some(dir) => {
+                let tx = tx.clone();
+                match hdrshot_core::watch::watch_folder(dir, move |path| {
+                    let _ = tx.send(Event::File(path));
+                }) {
+                    Ok(watching) => Some(watching),
+                    Err(e) => {
+                        eprintln!("--watch: {}: {e}", dir.display());
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            None => None,
+        };
+        let mut hotkeys = Vec::new();
+        if self.args.shortcuts {
+            let area = if self.args.area == CaptureArea::Screen {
+                capture::Area::Screen
+            } else {
+                capture::Area::Window
+            };
+            let keys = [
+                (
+                    "--screenshot-shortcut",
+                    self.args.screenshot_shortcut,
+                    capture::HotkeyKind::Screenshot,
+                    self.shots.capture(area),
+                ),
+                (
+                    "--region-shortcut",
+                    self.args.region_shortcut,
+                    capture::HotkeyKind::Region,
+                    self.shots.capture(capture::Area::Region),
+                ),
+            ];
+            for (option, keys, kind, options) in keys {
+                if keys == ShortcutKeys::Off {
+                    continue;
+                }
+                let tx = tx.clone();
+                let press = move || {
+                    let taken = match kind {
+                        capture::HotkeyKind::Screenshot => {
+                            // It would capture the region overlay, dimmed.
+                            if capture::region::showing() {
+                                return;
+                            }
+                            Some(capture::take(capture::Target::Foreground, &options))
+                        }
+                        // Nothing when the user cancelled.
+                        capture::HotkeyKind::Region => capture::region::take(&options),
+                    };
+                    if let Some(taken) = taken {
+                        let _ = tx.send(Event::Shot(taken));
+                    }
+                };
+                match capture::Hotkey::register(keys.into(), kind, press) {
+                    Ok(hotkey) => hotkeys.push(hotkey),
+                    Err(e) => {
+                        eprintln!("{option}: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+        }
+        drop(tx);
+        if self.chatty() {
+            if let Some(dir) = &self.args.watch {
+                eprintln!("Watching {} for new images.", dir.display());
+            }
+            if self.args.shortcuts {
+                let label = |keys: ShortcutKeys| capture::Shortcut::from(keys).label();
+                let (main, region) = (self.args.screenshot_shortcut, self.args.region_shortcut);
+                let mut presses = Vec::new();
+                if main != ShortcutKeys::Off {
+                    presses.push(format!("{} for a screenshot", label(main)));
+                }
+                if region != ShortcutKeys::Off {
+                    presses.push(format!("{} for a region", label(region)));
+                }
+                eprintln!("Press {}.", presses.join(", "));
+            }
+            eprintln!("Press Ctrl+C to stop.");
+        }
+        let watched = self.args.watch.as_deref();
+        for event in rx {
+            match event {
+                Event::File(input) => {
+                    self.handle(&input);
+                }
+                Event::Shot(Ok(shot)) => {
+                    self.saved(&shot);
+                    // The watch folder reports it too, as it includes
+                    // subfolders, such as a game's.
+                    if !watched.is_some_and(|dir| shot.path.starts_with(dir)) {
+                        self.handle(&shot.path);
+                    }
+                }
+                Event::Shot(Err(e)) => eprintln!("Screenshot not taken: {e}"),
+            }
+        }
+        ExitCode::SUCCESS
+    }
+}
+
+/// Shows `file` selected in its folder, in Explorer, Finder or the file
+/// manager.
+fn show_in_folder(file: &Path) {
+    use std::process::Command;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Explorer reads its own command line, so the path is quoted by hand.
+        let _ = Command::new("explorer")
+            .raw_arg(format!("/select,\"{}\"", file.display()))
+            .spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = Command::new("open").arg("-R").arg(file).spawn();
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    if let Some(dir) = file.parent() {
+        let _ = Command::new("xdg-open").arg(dir).spawn();
+    }
 }
 
 fn report_error(args: &Args, input: &Path, error: &str) {
@@ -744,6 +1201,27 @@ mod tests {
             assert!(text.contains(expect), "{what:?}");
             assert!(!text.contains("hold-clipboard"), "{what:?}");
         }
+    }
+
+    /// Every option is in the table of app and command-line features, so a
+    /// new one comes with its app counterpart, or a reason for none.
+    #[test]
+    fn every_option_is_in_the_parity_table() {
+        let table = include_str!("../../../docs/feature-parity.md");
+        let mut missing = Vec::new();
+        for arg in Args::command().get_arguments() {
+            if let Some(long) = arg.get_long()
+                && !table.contains(&format!("`--{long}`"))
+            {
+                missing.push(format!("--{long}"));
+            }
+        }
+        assert!(table.contains(&format!("`{GENERATE}`")), "{GENERATE}");
+        assert!(
+            missing.is_empty(),
+            "add {missing:?} to docs/feature-parity.md, with the desktop app's \
+             counterpart (the rule is in CONTRIBUTING.md)"
+        );
     }
 
     #[test]

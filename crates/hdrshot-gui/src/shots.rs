@@ -613,12 +613,7 @@ fn saved_note(shot: &screenshot::Shot, after: AfterShot, convert: bool) -> Note 
 
 /// Whether `path` is a JPEG XR file in `dir`, hdrshot's screenshot folder,
 /// or in a folder in it.
-fn is_screenshot_in(path: &Path, dir: Option<&Path>) -> bool {
-    dir.is_some_and(|dir| path.starts_with(dir))
-        && path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("jxr"))
-}
+use hdrshot_core::capture::is_screenshot_in;
 
 #[cfg(test)]
 mod tests {

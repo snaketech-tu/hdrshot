@@ -1,7 +1,9 @@
 # hdrshot command line
 
 The `hdrshot` command-line tool converts the same images as the desktop
-app, with the same defaults. Download it from the
+app, with the same defaults, and on Windows takes the same HDR screenshots.
+Every app setting has an option here; [feature-parity.md](feature-parity.md)
+pairs them up. Download it from the
 [latest release](https://github.com/snaketech-tu/hdrshot/releases/latest)
 (`hdrshot-cli.exe` on Windows), or install it with Scoop or Cargo as
 described in the [README](../README.md#download).
@@ -11,6 +13,8 @@ described in the [README](../README.md#download).
 ```
 hdrshot [OPTIONS] <INPUTS>...
 hdrshot [OPTIONS] --watch <FOLDER> [INPUTS]...
+hdrshot [OPTIONS] --capture
+hdrshot [OPTIONS] --shortcuts
 ```
 
 Inputs are image files or folders. Wildcards such as `*.jxr` work in cmd
@@ -35,6 +39,9 @@ hdrshot --name "{name}-{type}" shot.jxr  # writes shot-hdr.png and shot-sdr.png
 hdrshot --hdr --copy-small shot.jxr      # convert, then copy for Discord
 hdrshot --watch Captures/ --copy         # convert each new screenshot, copy it
 hdrshot --json Captures/ > results.jsonl # one JSON line per input, for scripts
+hdrshot --capture --delay 3 --copy       # HDR screenshot of the window in front in 3 s
+hdrshot --capture --area region          # drag a box on the frozen screen
+hdrshot --shortcuts --copy               # Ctrl+Shift+PrtScn in a game, until Ctrl+C
 ```
 
 ## Behavior
@@ -58,7 +65,7 @@ values are in nits and must be above 0.
 
 | Option | Effect |
 | --- | --- |
-| `<INPUTS>...` | Image files or folders to convert. Required unless `--watch` is given |
+| `<INPUTS>...` | Image files or folders to convert. Required unless `--watch`, `--capture` or `--shortcuts` is given |
 | `-r, --recursive` | Also convert images in subfolders of the given folders |
 | `--input-white <NITS>` | Brightness of 1.0 in OpenEXR, Radiance and float JPEG XL files (default: the file's own value, or 80), and of SDR white in phone photos (default: 203) |
 
@@ -73,6 +80,7 @@ values are in nits and must be above 0.
 | `--subfolders` | Put the images in `hdr` and `sdr` subfolders of the output folder |
 | `--max-height <PIXELS>` | Scale images taller than this down to this height, keeping the aspect ratio and averaging in linear light (default: keep the source resolution) |
 | `--overwrite` | Replace files that already exist; by default they are skipped |
+| `--keep-both` | Keep files that already exist and save the new ones next to them with a number, e.g. `shot_hdr (2).png` |
 | `--no-keep-date` | Give the files the current time instead of the input's modified date |
 
 ## HDR image
@@ -101,6 +109,7 @@ values are in nits and must be above 0.
 | --- | --- |
 | `--copy` | Copy the last file's PNG (the HDR one if made) to the clipboard, to paste into Discord or a folder. The copy leaves out the `cICP` chunk; AVIF and Ultra HDR results are copied as an HDR PNG made for Discord. See [Sharing on Discord](../README.md#sharing-on-discord) |
 | `--copy-small` | Like `--copy`, but if the PNG is over Discord's 10 MB limit, copy it at 1440p or lower so it fits. The saved files stay as they are |
+| `--reveal` | Show the last image made in its folder, in Explorer, Finder or the file manager. With `--watch` or `--shortcuts`, after each image |
 
 ## Watch folder and originals
 
@@ -108,6 +117,40 @@ values are in nits and must be above 0.
 | --- | --- |
 | `--watch <FOLDER>` | Watch this folder and its subfolders, such as the Game Bar captures folder or the NVIDIA app's (`Videos\NVIDIA`), and convert each new image saved there until Ctrl+C. Images already in it are left alone; any inputs given are converted first. With `--copy`, each new result is copied |
 | `--trash-originals` | Move each input to the Recycle Bin (Trash on macOS and Linux) once all of its outputs are written. Inputs that failed, or whose outputs already existed, are kept |
+
+## HDR screenshots (Windows)
+
+Screenshots are taken as in the desktop app (see
+[HDR screenshots](desktop-app.md#hdr-screenshots-windows)): straight from
+Windows in 16-bit float, saved as a lossless JPEG XR file like Game Bar's,
+then converted with the options given. They are saved in `Pictures\hdrshot`,
+in a folder per game. Every JPEG XR file in that folder counts as a
+screenshot: it gets the screenshot output, if one is given, and
+`--trash-originals` never moves it. When HDR is off on the screen, the
+screenshot is SDR and hdrshot says so.
+
+| Option | Effect |
+| --- | --- |
+| `--capture` | Take an HDR screenshot now and convert it. Run from a terminal, the window in front is the terminal, so give `--delay` or `--area screen` |
+| `--area <window\|screen\|region>` | What `--capture` and the screenshot shortcut take (default `window`): the window in front, the whole screen it is on, or a region: the screen with the mouse pointer freezes, drag a box or click a window, Escape cancels |
+| `--delay <SECONDS>` | Wait this long before `--capture` (default 0) |
+| `--shortcuts` | Keep running and take a screenshot whenever a shortcut is pressed, also in games, until Ctrl+C. Each is converted, copied and shown as asked |
+| `--screenshot-shortcut <KEYS>` | The screenshot shortcut with `--shortcuts`: `ctrl-shift-prtscn` (default), `ctrl-prtscn`, `shift-prtscn`, `ctrl-alt-prtscn` or `off` |
+| `--region-shortcut <KEYS>` | The region shortcut with `--shortcuts`, from the same choices (default `ctrl-alt-prtscn`); it can't be the same as the screenshot shortcut |
+| `--screenshot-dir <FOLDER>` | Save screenshots in this folder (default `Pictures\hdrshot`) |
+| `--no-game-folders` | Save screenshots in the folder itself, not in a subfolder per game |
+| `--screenshot-output <both\|hdr\|sdr>` | What screenshots become (default: as for other images) |
+| `--screenshot-format <png\|avif\|ultrahdr>` | HDR format of screenshots (default: `--format`) |
+| `--screenshot-sdr-format <png\|jpeg>` | SDR format of screenshots (default: `--sdr-format`) |
+| `--shutter-sound` | Play a soft click when a screenshot is taken |
+
+`--watch` and `--shortcuts` can run together; a screenshot saved inside the
+watch folder is converted once. With `--json`, each screenshot also prints a
+line before its conversion:
+
+```json
+{"screenshot":"C:\\Users\\you\\Pictures\\hdrshot\\Game\\Game 2026-11-29 20-15-02.jxr","game":"Game","hdr":true}
+```
 
 ## Messages and scripting
 
@@ -137,8 +180,8 @@ An input that failed or was not found has an `error` instead:
 | Code | Meaning |
 | --- | --- |
 | 0 | All files converted (or skipped because they already existed) |
-| 1 | At least one file failed or was not found, or the copy or the move to the Recycle Bin failed |
-| 2 | Invalid arguments, such as an unknown option, a value out of range or an unusable `--name` pattern |
+| 1 | At least one file failed or was not found, the copy or the move to the Recycle Bin failed, or `--capture` took no screenshot (also when a region was cancelled) |
+| 2 | Invalid arguments, such as an unknown option, a value out of range, an unusable `--name` pattern or screenshot options off Windows |
 | 130 | Stopped with Ctrl+C |
 
 ## Shell completions and man page

@@ -19,14 +19,14 @@ impl App {
             hdr: HdrOptions {
                 format: self.settings.hdr_format.into(),
                 peak_nits: t.limit_hdr_peak.then_some(t.hdr_peak),
+                avif: self.settings.avif(),
                 for_discord: self.settings.discord_png,
-                ..Default::default()
             },
             sdr: SdrOptions {
                 white_nits: t.sdr_white,
                 peak_nits: t.fixed_sdr_peak.then_some(t.sdr_peak),
             },
-            sdr_format: self.settings.sdr_format.into(),
+            sdr_format: self.settings.sdr_file_format(self.settings.sdr_format),
             max_height: self.max_height,
             existing,
             keep_date: self.settings.keep_date,

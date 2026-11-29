@@ -1,0 +1,1374 @@
+//! HDR screenshots on Windows, for the app and the command line. A
+//! screenshot saves what a screen shows as a JPEG XR file, like Game Bar
+//! does, which hdrshot then converts. By default only the window in front
+//! is kept, and each game's screenshots go in a folder named after it. A
+//! region screenshot takes a part of the screen the user picks (see
+//! [`region`]). [`Hotkey`] takes them with a keyboard shortcut that works
+//! in games.
+//!
+//! The picture comes from DXGI desktop duplication in 16-bit float
+//! (scRGB), the format Windows composes an HDR desktop in, so nothing is
+//! lost: it is the same data as in a Game Bar screenshot. The mouse pointer
+//! isn't part of it.
+
+use std::path::PathBuf;
+
+pub mod region;
+pub mod sound;
+
+/// Whether this platform can take HDR screenshots.
+pub const SUPPORTED: bool = cfg!(windows);
+
+/// The keyboard shortcut that takes a screenshot, from any app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum Shortcut {
+    Off,
+    CtrlShiftPrintScreen,
+    CtrlPrintScreen,
+    ShiftPrintScreen,
+    CtrlAltPrintScreen,
+}
+
+impl Shortcut {
+    /// The choices, in the order the Settings page offers them, for both
+    /// shortcuts. Ctrl+Alt+PrtScn, the region shortcut's default, stays a
+    /// choice for the screenshot shortcut, which 2.4.0 offered it for; the
+    /// region shortcut then says to choose another.
+    pub const ALL: [Self; 5] = [
+        Self::CtrlShiftPrintScreen,
+        Self::CtrlPrintScreen,
+        Self::ShiftPrintScreen,
+        Self::CtrlAltPrintScreen,
+        Self::Off,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::CtrlShiftPrintScreen => "Ctrl+Shift+PrtScn",
+            Self::CtrlPrintScreen => "Ctrl+PrtScn",
+            Self::ShiftPrintScreen => "Shift+PrtScn",
+            Self::CtrlAltPrintScreen => "Ctrl+Alt+PrtScn",
+        }
+    }
+}
+
+/// Which screen to capture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// The one showing the window in front, e.g. the game.
+    Foreground,
+    /// The one with the mouse pointer, as after choosing the tray menu.
+    /// Always the whole screen: the window in front is then whatever was
+    /// behind the menu, not one the user picked.
+    Pointer,
+}
+
+/// How much of the screen a screenshot shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum Area {
+    /// Only the window in front, e.g. the game, like Game Bar. A game in
+    /// full screen fills the screen anyway.
+    #[default]
+    Window,
+    /// The whole screen the window in front is on.
+    Screen,
+    /// A part of the screen the user dragged a box around (see `region`).
+    /// Not a setting: only region screenshots are this.
+    Region,
+}
+
+impl Area {
+    /// The choices, in the order the Settings page offers them.
+    pub const ALL: [Self; 2] = [Self::Window, Self::Screen];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Window => "Game window",
+            Self::Screen => "Whole screen",
+            Self::Region => "Region",
+        }
+    }
+}
+
+/// Where and how screenshots are saved, from the settings. The shortcut's
+/// thread shares them with the app.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Options {
+    pub folder: PathBuf,
+    pub area: Area,
+    /// Save each game's screenshots in a subfolder named after it.
+    pub game_folders: bool,
+}
+
+/// Refuses to take a screenshot without a folder for it, as the
+/// shortcut's thread has before the app has passed it one, rather than
+/// saving it wherever hdrshot was started.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn check_folder(options: &Options) -> Result<(), String> {
+    if options.folder.as_os_str().is_empty() {
+        Err("Choose a folder for screenshots in Settings".to_owned())
+    } else {
+        Ok(())
+    }
+}
+
+/// A screenshot saved.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shot {
+    pub path: PathBuf,
+    /// The game's name, or "Desktop", as in the file name.
+    pub game: String,
+    /// Whether the screen showed HDR. When Windows has HDR off, the
+    /// screenshot only holds SDR. `true` when Windows doesn't say.
+    pub hdr: bool,
+    /// How much of the screen it shows: [`Area::Screen`] whenever the
+    /// whole screen was kept, as for a game in full screen or with no app
+    /// window in front, whatever the setting.
+    pub area: Area,
+}
+
+/// The screenshot saved, or why not.
+pub type Taken = Result<Shot, String>;
+
+/// Where screenshots go unless the user picked a folder: `hdrshot` in the
+/// Pictures folder.
+pub fn default_folder() -> Option<PathBuf> {
+    #[cfg(windows)]
+    return imp::pictures().map(|p| p.join("hdrshot"));
+    #[cfg(not(windows))]
+    None
+}
+
+/// A keyboard shortcut, registered with the system while this exists.
+/// Each press calls a function on the shortcut's own thread.
+pub struct Hotkey {
+    #[cfg(windows)]
+    thread: imp::HotkeyThread,
+}
+
+/// Which of the two shortcuts a [`Hotkey`] is, as each needs its own id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HotkeyKind {
+    Screenshot,
+    Region,
+}
+
+impl Hotkey {
+    /// Registers `shortcut` and calls `press` on each press; fails when
+    /// another app has it already, or off Windows. Windows lets the thread
+    /// that gets a hotkey bring its windows to the front, as the region
+    /// overlay needs, so `press` should take the screenshot itself.
+    #[cfg_attr(not(windows), allow(unused_variables))]
+    pub fn register(
+        shortcut: Shortcut,
+        kind: HotkeyKind,
+        press: impl FnMut() + Send + 'static,
+    ) -> Result<Self, String> {
+        #[cfg(windows)]
+        {
+            let id = match kind {
+                HotkeyKind::Screenshot => imp::HOTKEY_ID,
+                HotkeyKind::Region => imp::REGION_HOTKEY_ID,
+            };
+            imp::HotkeyThread::start_with(shortcut, id, press).map(|thread| Self { thread })
+        }
+        #[cfg(not(windows))]
+        Err(NOT_SUPPORTED.to_owned())
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Hotkey {
+    fn drop(&mut self) {
+        self.thread.stop();
+    }
+}
+
+/// Whether `path` is a screenshot hdrshot took: a JPEG XR file in `dir`,
+/// the screenshot folder, or a game's folder in it.
+pub fn is_screenshot_in(path: &std::path::Path, dir: Option<&std::path::Path>) -> bool {
+    dir.is_some_and(|dir| path.starts_with(dir))
+        && path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("jxr"))
+}
+
+/// Why screenshots can't be taken here.
+pub const NOT_SUPPORTED: &str = "Screenshots need Windows";
+
+/// Takes a screenshot of `target` as `options` say and saves it as JPEG
+/// XR. Callers skip it while [`region::showing`], as it would capture the
+/// region overlay, dimmed.
+pub fn take(target: Target, options: &Options) -> Taken {
+    #[cfg(windows)]
+    return imp::take(target, options);
+    #[cfg(not(windows))]
+    {
+        let _ = (target, options);
+        Err(NOT_SUPPORTED.to_owned())
+    }
+}
+
+/// A rectangle on the desktop in physical pixels, as Windows gives the
+/// places of screens and windows. `right` and `bottom` are just outside.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Rect {
+    pub fn width(self) -> i32 {
+        (self.right - self.left).max(0)
+    }
+
+    pub fn height(self) -> i32 {
+        (self.bottom - self.top).max(0)
+    }
+
+    /// The part inside both, if any.
+    pub fn intersect(self, other: Self) -> Option<Self> {
+        let part = Self {
+            left: self.left.max(other.left),
+            top: self.top.max(other.top),
+            right: self.right.min(other.right),
+            bottom: self.bottom.min(other.bottom),
+        };
+        (part.width() > 0 && part.height() > 0).then_some(part)
+    }
+}
+
+/// A screen's picture, or part of one: half floats, red, green, blue and
+/// alpha, turned the way the screen shows them.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Clone, Debug, PartialEq)]
+pub struct Frame {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<[u16; 4]>,
+    /// Where the top left pixel is on the desktop, so that windows and
+    /// regions can be cut out by their desktop coordinates.
+    pub left: i32,
+    pub top: i32,
+    /// Whether the screen showed HDR (see [`Shot::hdr`]).
+    pub hdr: bool,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Frame {
+    /// Where the picture is on the desktop.
+    pub fn bounds(&self) -> Rect {
+        Rect {
+            left: self.left,
+            top: self.top,
+            right: self.left + self.width as i32,
+            bottom: self.top + self.height as i32,
+        }
+    }
+
+    /// The part of the picture inside `rect`, in desktop coordinates, or
+    /// `None` when nothing of it is.
+    pub fn crop(&self, rect: Rect) -> Option<Self> {
+        let part = rect.intersect(self.bounds())?;
+        let x = (part.left - self.left) as usize;
+        let y = (part.top - self.top) as usize;
+        let (width, height) = (part.width() as usize, part.height() as usize);
+        let pixels = (y..y + height)
+            .flat_map(|row| {
+                let start = row * self.width + x;
+                self.pixels[start..start + width].iter().copied()
+            })
+            .collect();
+        Some(Self {
+            width,
+            height,
+            pixels,
+            left: part.left,
+            top: part.top,
+            hdr: self.hdr,
+        })
+    }
+}
+
+/// Windows smaller than this either way, such as a tool tip that has the
+/// focus, are taken with the whole screen instead.
+const MIN_WINDOW: i32 = 64;
+
+/// How far a window may fall short of the screen's edges and still count
+/// as filling it, as games in full screen can by a few pixels.
+const FULL_SCREEN_SLACK: i32 = 8;
+
+/// The part of `screen` to keep for a screenshot of the window at
+/// `window`, or `None` to keep the whole screen: when the window is tiny,
+/// off the screen, or (nearly) fills it anyway.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn window_area(window: Rect, screen: Rect) -> Option<Rect> {
+    let part = window.intersect(screen)?;
+    let tiny = part.width() < MIN_WINDOW || part.height() < MIN_WINDOW;
+    let fills = part.width() >= screen.width() - FULL_SCREEN_SLACK
+        && part.height() >= screen.height() - FULL_SCREEN_SLACK;
+    (!tiny && !fills).then_some(part)
+}
+
+/// Whether a window of class `class` is part of the Windows shell, such as
+/// the desktop, the taskbar or the Start menu, rather than an app's.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn is_shell_class(class: &str) -> bool {
+    matches!(
+        class,
+        "Progman"
+            | "WorkerW"
+            | "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "Windows.UI.Core.CoreWindow"
+            | "XamlExplorerHostIslandWindow"
+            | "MultitaskingViewFrame"
+            | "TaskListThumbnailWnd"
+            | "NotifyIconOverflowWindow"
+            | "TopLevelWindowForOverflowXamlIsland"
+    )
+}
+
+/// The name a screenshot is filed under: the game's own name from its
+/// program file (`description`, else `product`), unless that is missing or
+/// says nothing, such as a game engine's name; else the window's `title`;
+/// else "Desktop", as for a screenshot of the desktop. Made fit for file
+/// names.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn game_name(description: &str, product: &str, title: &str) -> String {
+    [description, product]
+        .into_iter()
+        .map(|name| clean_name(name, MAX_NAME))
+        .find(|name| !is_generic(name))
+        .or_else(|| Some(clean_name(title, MAX_NAME)).filter(|t| !t.is_empty()))
+        .unwrap_or_else(|| "Desktop".to_owned())
+}
+
+/// Whether a program's name says nothing about which game it is.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_generic(name: &str) -> bool {
+    const GENERIC: [&str; 18] = [
+        "",
+        "game",
+        "application",
+        "app",
+        "launcher",
+        "client",
+        "main",
+        "player",
+        "unity",
+        "unity player",
+        "unrealgame",
+        "ue4game",
+        "unreal engine",
+        "bootstrappackagedgame",
+        "java(tm) platform se binary",
+        "openjdk platform binary",
+        "microsoft windows operating system",
+        // The frame around Windows Store apps.
+        "application frame host",
+    ];
+    let name = name.to_lowercase();
+    GENERIC.contains(&name.as_str()) || name.ends_with(".exe") || name.contains("-shipping")
+}
+
+/// The longest name a game gets in file and folder names, in characters.
+const MAX_NAME: usize = 60;
+
+/// `text` made fit for a Windows file or folder name: without the
+/// characters Windows doesn't allow or trademark signs, on one line, at
+/// most `max` characters, and not ending in a dot or a space, which
+/// Windows doesn't allow either. May be empty.
+fn clean_name(text: &str, max: usize) -> String {
+    let name = text
+        .chars()
+        .filter(|c| !matches!(c, '\u{ae}' | '\u{2122}' | '\u{a9}'))
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => ' ',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let name: String = name.chars().take(max).collect();
+    name.trim_end_matches(['.', ' ']).to_owned()
+}
+
+/// The folder a screenshot of `game` goes in: a subfolder named after the
+/// game, when the options say so.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn shot_folder(options: &Options, game: &str) -> PathBuf {
+    if !options.game_folders {
+        return options.folder.clone();
+    }
+    let mut name = clean_name(game, MAX_NAME);
+    if name.is_empty() {
+        name = "Desktop".to_owned();
+    }
+    // Names Windows keeps for devices, even with an extension.
+    let stem = name.split('.').next().unwrap_or_default().to_uppercase();
+    let numbered = stem.len() == 4
+        && (stem.starts_with("COM") || stem.starts_with("LPT"))
+        && stem.ends_with(|c: char| c.is_ascii_digit());
+    if numbered || matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        name.push('_');
+    }
+    options.folder.join(name)
+}
+
+/// A file name for a screenshot of `game` (a game's name, usually) taken
+/// at `time` (year, month, day, hour, minute, second), like Game Bar's:
+/// "Game 2026-11-28 13-45-02".
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn file_stem(game: &str, time: [u16; 6]) -> String {
+    let name = clean_name(game, MAX_NAME);
+    let name = if name.is_empty() { "Screenshot" } else { &name };
+    let [y, mo, d, h, mi, s] = time;
+    format!("{name} {y:04}-{mo:02}-{d:02} {h:02}-{mi:02}-{s:02}")
+}
+
+/// How the desktop image is turned relative to the screen, as DXGI
+/// reports for a monitor in portrait or upside down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum Rotation {
+    None,
+    /// The screen shows the image turned 90 degrees clockwise.
+    Cw90,
+    Cw180,
+    Cw270,
+}
+
+/// Turns `pixels`, `width` by `height`, the way the screen shows them.
+/// Returns the new width and height.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn rotate<T: Copy>(
+    pixels: &mut Vec<T>,
+    width: usize,
+    height: usize,
+    rotation: Rotation,
+) -> (usize, usize) {
+    let (w, h) = match rotation {
+        Rotation::None => return (width, height),
+        Rotation::Cw180 => (width, height),
+        Rotation::Cw90 | Rotation::Cw270 => (height, width),
+    };
+    // Where the pixel shown at `x`, `y` is in `pixels`.
+    let source = |x: usize, y: usize| {
+        let (sx, sy) = match rotation {
+            Rotation::Cw90 => (y, height - 1 - x),
+            Rotation::Cw180 => (width - 1 - x, height - 1 - y),
+            _ => (width - 1 - y, x),
+        };
+        sy * width + sx
+    };
+    let turned = (0..h)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .map(|(x, y)| pixels[source(x, y)])
+        .collect();
+    *pixels = turned;
+    (w, h)
+}
+
+/// The Windows side: capturing, cutting out and saving. Region capture
+/// builds on `capture`, `Frame::crop` and `save` too.
+#[cfg(windows)]
+pub mod imp {
+    use std::path::{Path, PathBuf};
+    use std::sync::mpsc::sync_channel;
+    use std::thread::JoinHandle;
+
+    use windows::Win32::Foundation::{
+        CloseHandle, E_ACCESSDENIED, GENERIC_WRITE, HMODULE, HWND, LPARAM, POINT, RECT, WPARAM,
+    };
+    use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
+    use windows::Win32::Graphics::Direct3D11::{
+        D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAP_READ,
+        D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
+        D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
+    };
+    use windows::Win32::Graphics::Dwm::{
+        DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
+    };
+    use windows::Win32::Graphics::Dxgi::Common::{
+        DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, DXGI_FORMAT_R16G16B16A16_FLOAT,
+        DXGI_MODE_ROTATION_ROTATE90, DXGI_MODE_ROTATION_ROTATE180, DXGI_MODE_ROTATION_ROTATE270,
+    };
+    use windows::Win32::Graphics::Dxgi::{
+        CreateDXGIFactory1, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_NOT_CURRENTLY_AVAILABLE,
+        DXGI_ERROR_SESSION_DISCONNECTED, DXGI_ERROR_UNSUPPORTED, DXGI_ERROR_WAIT_TIMEOUT,
+        DXGI_OUTDUPL_FRAME_INFO, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput, IDXGIOutput5,
+        IDXGIOutput6, IDXGIOutputDuplication, IDXGIResource,
+    };
+    use windows::Win32::Graphics::Gdi::{
+        HMONITOR, MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint, MonitorFromWindow,
+    };
+    use windows::Win32::Graphics::Imaging::{
+        CLSID_WICImagingFactory, GUID_ContainerFormatWmp, GUID_WICPixelFormat64bppRGBAHalf,
+        IWICBitmapFrameEncode, IWICImagingFactory, WICBitmapEncoderNoCache,
+    };
+    use windows::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+    };
+    use windows::Win32::System::Com::StructuredStorage::{IPropertyBag2, PROPBAG2};
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+    };
+    use windows::Win32::System::SystemInformation::GetLocalTime;
+    use windows::Win32::System::Threading::{
+        GetCurrentProcessId, GetCurrentThreadId, OpenProcess, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey,
+        UnregisterHotKey, VK_SNAPSHOT,
+    };
+    use windows::Win32::UI::Shell::{FOLDERID_Pictures, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GA_ROOT, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetMessageW,
+        GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, MSG, PM_NOREMOVE,
+        PeekMessageW, PostThreadMessageW, WM_HOTKEY, WM_QUIT, WM_USER,
+    };
+    use windows::core::{GUID, HSTRING, Interface, PCWSTR, PWSTR, w};
+
+    use super::{
+        Area, Frame, Options, Rect, Rotation, Shortcut, Shot, Taken, Target, check_folder,
+        file_stem, game_name, is_shell_class, rotate, shot_folder, window_area,
+    };
+
+    /// The hotkeys' ids, one for each shortcut, as each has a thread.
+    pub const HOTKEY_ID: i32 = 1;
+    pub const REGION_HOTKEY_ID: i32 = 2;
+
+    /// A thread that owns the registered hotkey and waits for presses.
+    pub struct HotkeyThread {
+        id: u32,
+        handle: Option<JoinHandle<()>>,
+    }
+
+    impl HotkeyThread {
+        /// Calls `press` on the thread on each press. Windows lets the
+        /// thread that gets a hotkey bring its windows to the front, as the
+        /// region overlay needs.
+        pub fn start_with(
+            shortcut: Shortcut,
+            hotkey_id: i32,
+            mut press: impl FnMut() + Send + 'static,
+        ) -> Result<Self, String> {
+            let modifiers = match shortcut {
+                Shortcut::Off => return Err("No shortcut".to_owned()),
+                Shortcut::CtrlShiftPrintScreen => MOD_CONTROL | MOD_SHIFT,
+                Shortcut::CtrlPrintScreen => MOD_CONTROL,
+                Shortcut::ShiftPrintScreen => MOD_SHIFT,
+                Shortcut::CtrlAltPrintScreen => MOD_CONTROL | MOD_ALT,
+            };
+            let (ready, registered) = sync_channel(1);
+            let handle = std::thread::spawn(move || {
+                // SAFETY: plain Win32 calls on this thread's own queue and
+                // hotkey.
+                unsafe {
+                    // Makes the thread's message queue, so a quit message
+                    // can't arrive before there is one.
+                    let mut msg = MSG::default();
+                    let _ = PeekMessageW(&mut msg, None, WM_USER, WM_USER, PM_NOREMOVE);
+                    let modifiers = HOT_KEY_MODIFIERS(modifiers.0 | MOD_NOREPEAT.0);
+                    let result =
+                        RegisterHotKey(None, hotkey_id, modifiers, u32::from(VK_SNAPSHOT.0));
+                    let ok = result.is_ok();
+                    let _ = ready.send(result.map(|()| GetCurrentThreadId()));
+                    if !ok {
+                        return;
+                    }
+                    while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                        if msg.message == WM_HOTKEY {
+                            press();
+                        }
+                    }
+                    let _ = UnregisterHotKey(None, hotkey_id);
+                }
+            });
+            match registered.recv() {
+                Ok(Ok(id)) => Ok(Self {
+                    id,
+                    handle: Some(handle),
+                }),
+                _ => {
+                    let _ = handle.join();
+                    Err(format!(
+                        "{} is taken by another app. Choose another shortcut.",
+                        shortcut.label()
+                    ))
+                }
+            }
+        }
+
+        pub fn stop(&mut self) {
+            // SAFETY: posts to the thread started above, which then ends.
+            unsafe {
+                let _ = PostThreadMessageW(self.id, WM_QUIT, WPARAM(0), LPARAM(0));
+            }
+            if let Some(handle) = self.handle.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+
+    /// Makes this thread see windows and screens in physical pixels, as
+    /// desktop duplication gives them, also in a process that isn't DPI
+    /// aware, such as the command line's.
+    pub fn dpi_aware() {
+        use windows::Win32::UI::HiDpi::{
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+        };
+        // SAFETY: changes only this thread's DPI awareness.
+        unsafe {
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        }
+    }
+
+    /// The user's Pictures folder, wherever it was moved, e.g. to OneDrive.
+    pub fn pictures() -> Option<PathBuf> {
+        // SAFETY: the returned string is copied, then freed as documented.
+        unsafe {
+            let path = SHGetKnownFolderPath(&FOLDERID_Pictures, KF_FLAG_DEFAULT, None).ok()?;
+            let text = path.to_string().ok();
+            CoTaskMemFree(Some(path.0 as *const _));
+            text.map(PathBuf::from)
+        }
+    }
+
+    /// Takes a screenshot of `target` as the options say and saves it as
+    /// JPEG XR.
+    pub fn take(target: Target, options: &Options) -> Taken {
+        check_folder(options)?;
+        dpi_aware();
+        // SAFETY: initializes COM for this thread, as WIC needs; the window
+        // calls only read.
+        let (monitor, window) = unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            match target {
+                Target::Foreground => {
+                    let front = GetForegroundWindow();
+                    (
+                        MonitorFromWindow(front, MONITOR_DEFAULTTOPRIMARY),
+                        app_window(front),
+                    )
+                }
+                Target::Pointer => {
+                    let mut point = POINT::default();
+                    let _ = GetCursorPos(&mut point);
+                    (MonitorFromPoint(point, MONITOR_DEFAULTTOPRIMARY), None)
+                }
+            }
+        };
+        let screen = capture(monitor)?;
+        let cut = window
+            .filter(|_| options.area == Area::Window)
+            .and_then(window_rect)
+            .and_then(|rect| window_area(rect, screen.bounds()))
+            .and_then(|rect| screen.crop(rect));
+        let (frame, area) = match cut {
+            Some(frame) => (frame, Area::Window),
+            None => (screen, Area::Screen),
+        };
+        let game = game_of(window);
+        let path = save(&frame, &shot_folder(options, &game), &game)?;
+        Ok(Shot {
+            path,
+            game,
+            hdr: frame.hdr,
+            area,
+        })
+    }
+
+    /// Saves `frame` into `folder`, which is made if need be, as a JPEG XR
+    /// file named after `game` and the time. Returns the file's path.
+    /// The shutter sounds once the folder is there, before the file is
+    /// encoded, so it comes right away but not for a capture that can't
+    /// be kept.
+    pub fn save(frame: &Frame, folder: &Path, game: &str) -> Result<PathBuf, String> {
+        std::fs::create_dir_all(folder)
+            .map_err(|e| format!("Can't make {}: {e}", folder.display()))?;
+        crate::capture::sound::shutter();
+        // SAFETY: fills a plain struct.
+        let now = unsafe { GetLocalTime() };
+        let stem = file_stem(
+            game,
+            [
+                now.wYear,
+                now.wMonth,
+                now.wDay,
+                now.wHour,
+                now.wMinute,
+                now.wSecond,
+            ],
+        );
+        let mut path = folder.join(format!("{stem}.jxr"));
+        let mut n = 2;
+        while path.exists() {
+            path = folder.join(format!("{stem} ({n}).jxr"));
+            n += 1;
+        }
+        // Written under another name first, so a watch folder or the app
+        // never sees half a file.
+        let partial = path.with_extension("jxr.partial");
+        // SAFETY: COM was initialized on this thread by `take` or the
+        // caller; a second call is harmless.
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let written = save_jxr(frame, &partial);
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&partial);
+            return Err(format!("Couldn't save the screenshot: {}", e.message()));
+        }
+        std::fs::rename(&partial, &path).map_err(|e| {
+            let _ = std::fs::remove_file(&partial);
+            format!("Couldn't save the screenshot: {e}")
+        })?;
+        Ok(path)
+    }
+
+    /// `window`'s top-level window, if it is an app's window a screenshot
+    /// can show: not the desktop, the taskbar or another part of the
+    /// shell, not hdrshot's own, and not minimized or hidden.
+    pub fn app_window(window: HWND) -> Option<HWND> {
+        if window.is_invalid() {
+            return None;
+        }
+        // SAFETY: Win32 calls that only read about the window; the buffers'
+        // lengths are passed with them.
+        unsafe {
+            let root = GetAncestor(window, GA_ROOT);
+            let window = if root.is_invalid() { window } else { root };
+            if !IsWindowVisible(window).as_bool() || IsIconic(window).as_bool() {
+                return None;
+            }
+            // E.g. on another virtual desktop, or a suspended store app.
+            let mut cloaked = 0u32;
+            let is_cloaked = DwmGetWindowAttribute(
+                window,
+                DWMWA_CLOAKED,
+                (&raw mut cloaked).cast(),
+                size_of::<u32>() as u32,
+            )
+            .is_ok()
+                && cloaked != 0;
+            let mut process = 0;
+            GetWindowThreadProcessId(window, Some(&mut process));
+            let mut class = [0u16; 256];
+            let len = GetClassNameW(window, &mut class);
+            let class = String::from_utf16_lossy(&class[..len.max(0) as usize]);
+            let own = process == GetCurrentProcessId();
+            (!is_cloaked && !own && !is_shell_class(&class)).then_some(window)
+        }
+    }
+
+    /// Where `window` shows on the desktop, in physical pixels, without the
+    /// invisible borders Windows adds for resizing.
+    pub fn window_rect(window: HWND) -> Option<Rect> {
+        let mut rect = RECT::default();
+        // SAFETY: the struct's size is passed with it. hdrshot is aware of
+        // each screen's scale (winit sets it up), and the frame bounds are
+        // in physical pixels regardless, as the screens' places are.
+        unsafe {
+            DwmGetWindowAttribute(
+                window,
+                DWMWA_EXTENDED_FRAME_BOUNDS,
+                (&raw mut rect).cast(),
+                size_of::<RECT>() as u32,
+            )
+            .ok()?;
+        }
+        Some(Rect {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.bottom,
+        })
+    }
+
+    /// The name to file a screenshot of `window` under (see `game_name`);
+    /// "Desktop" without one.
+    pub fn game_of(window: Option<HWND>) -> String {
+        let Some(window) = window else {
+            return game_name("", "", "");
+        };
+        let (description, product) = program_names(window).unwrap_or_default();
+        game_name(&description, &product, &window_title(window))
+    }
+
+    fn window_title(window: HWND) -> String {
+        let mut text = [0u16; 256];
+        // SAFETY: the buffer's length is passed with it.
+        let len = unsafe { GetWindowTextW(window, &mut text) };
+        let title = String::from_utf16_lossy(&text[..len.max(0) as usize]);
+        // The desktop itself.
+        if title == "Program Manager" {
+            String::new()
+        } else {
+            title
+        }
+    }
+
+    /// The description and product name in the version information of the
+    /// program that shows `window`, e.g. the game's name. `None` when it
+    /// can't be read, as for a game that runs as administrator.
+    fn program_names(window: HWND) -> Option<(String, String)> {
+        // SAFETY: the process handle is closed after use; the version data
+        // outlives the pointers into it, which VerQueryValueW returns with
+        // their lengths.
+        unsafe {
+            let mut process = 0;
+            GetWindowThreadProcessId(window, Some(&mut process));
+            if process == 0 {
+                return None;
+            }
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process).ok()?;
+            let mut path = [0u16; 1024];
+            let mut len = path.len() as u32;
+            let named = QueryFullProcessImageNameW(
+                handle,
+                PROCESS_NAME_WIN32,
+                PWSTR(path.as_mut_ptr()),
+                &mut len,
+            );
+            let _ = CloseHandle(handle);
+            named.ok()?;
+            let file = PCWSTR(path.as_ptr());
+            let size = GetFileVersionInfoSizeW(file, None);
+            if size == 0 {
+                return None;
+            }
+            // In u32s, so the values inside are aligned for reading.
+            let mut data = vec![0u32; (size as usize).div_ceil(4)];
+            GetFileVersionInfoW(file, None, size, data.as_mut_ptr().cast()).ok()?;
+            let block = data.as_ptr().cast::<std::ffi::c_void>();
+            let mut languages = Vec::new();
+            let mut value = std::ptr::null_mut();
+            let mut len = 0u32;
+            if VerQueryValueW(
+                block,
+                w!("\\VarFileInfo\\Translation"),
+                &mut value,
+                &mut len,
+            )
+            .as_bool()
+                && !value.is_null()
+            {
+                let pairs = std::slice::from_raw_parts(value as *const [u16; 2], len as usize / 4);
+                languages.extend(pairs.iter().map(|[l, c]| format!("{l:04x}{c:04x}")));
+            }
+            // US English, as most programs have, in Unicode and Windows'
+            // Western code page.
+            languages.extend(["040904b0".to_owned(), "040904e4".to_owned()]);
+            let text = |key: &str| {
+                languages.iter().find_map(|language| {
+                    let name = HSTRING::from(format!("\\StringFileInfo\\{language}\\{key}"));
+                    let mut value = std::ptr::null_mut();
+                    let mut len = 0u32;
+                    if !VerQueryValueW(block, &name, &mut value, &mut len).as_bool()
+                        || value.is_null()
+                        || len == 0
+                    {
+                        return None;
+                    }
+                    let chars = std::slice::from_raw_parts(value as *const u16, len as usize);
+                    let end = chars.iter().position(|&c| c == 0).unwrap_or(chars.len());
+                    Some(String::from_utf16_lossy(&chars[..end]))
+                })
+            };
+            Some((
+                text("FileDescription").unwrap_or_default(),
+                text("ProductName").unwrap_or_default(),
+            ))
+        }
+    }
+
+    /// Says what went wrong in words.
+    fn describe(e: &windows::core::Error) -> String {
+        let code = e.code();
+        if code == E_ACCESSDENIED {
+            "Windows doesn't allow screenshots right now, e.g. while a UAC prompt or \
+             the lock screen shows"
+                .to_owned()
+        } else if code == DXGI_ERROR_UNSUPPORTED {
+            "Windows can't capture this screen with this graphics driver".to_owned()
+        } else if code == DXGI_ERROR_NOT_CURRENTLY_AVAILABLE {
+            "Too many apps are capturing the screen right now".to_owned()
+        } else if code == DXGI_ERROR_SESSION_DISCONNECTED || code == DXGI_ERROR_ACCESS_LOST {
+            "The screen changed while taking the screenshot. Try again.".to_owned()
+        } else {
+            format!("Couldn't capture the screen: {}", e.message())
+        }
+    }
+
+    /// One in half float.
+    const HALF_ONE: u16 = 0x3c00;
+
+    /// How long to wait for the screen to show a new frame. A game shows
+    /// one every few milliseconds; a still desktop may show none.
+    const FRAME_WAIT_MS: u32 = 250;
+
+    /// The picture `monitor` shows, the whole screen, turned the way it
+    /// shows it and placed where the screen is on the desktop.
+    pub fn capture(monitor: HMONITOR) -> Result<Frame, String> {
+        capture_screen(monitor).map_err(|e| describe(&e))
+    }
+
+    fn capture_screen(monitor: HMONITOR) -> windows::core::Result<Frame> {
+        // SAFETY: COM calls on objects made here; the mapped memory is
+        // read within its row pitch and unmapped before it's released.
+        unsafe {
+            let (adapter, output) = find_output(monitor)?;
+            // Where the screen is on the desktop, as shown, so turned
+            // like the picture once `rotate` has turned it.
+            let place = output.GetDesc()?.DesktopCoordinates;
+            // HDR shows in the PQ (ST 2084) color space. When Windows can't
+            // say, as before Windows 10 version 1803, no warning is better
+            // than a wrong one.
+            let hdr = output
+                .cast::<IDXGIOutput6>()
+                .and_then(|o| o.GetDesc1())
+                .map_or(true, |d| {
+                    d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
+                });
+            let output: IDXGIOutput5 = output.cast().map_err(|_| {
+                windows::core::Error::new(
+                    DXGI_ERROR_UNSUPPORTED,
+                    "HDR screenshots need Windows 10 version 1703 or later",
+                )
+            })?;
+            let mut device: Option<ID3D11Device> = None;
+            let mut context: Option<ID3D11DeviceContext> = None;
+            D3D11CreateDevice(
+                &adapter,
+                D3D_DRIVER_TYPE_UNKNOWN,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut context),
+            )?;
+            let device = device.expect("D3D11CreateDevice made a device");
+            let context = context.expect("D3D11CreateDevice made a context");
+            // Float even when HDR is off: Windows converts the desktop.
+            let duplication =
+                output.DuplicateOutput1(&device, 0, &[DXGI_FORMAT_R16G16B16A16_FLOAT])?;
+            let rotation = match duplication.GetDesc().Rotation {
+                DXGI_MODE_ROTATION_ROTATE90 => Rotation::Cw90,
+                DXGI_MODE_ROTATION_ROTATE180 => Rotation::Cw180,
+                DXGI_MODE_ROTATION_ROTATE270 => Rotation::Cw270,
+                _ => Rotation::None,
+            };
+            let staging = newest_frame(&duplication, &device, &context)?;
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            staging.GetDesc(&mut desc);
+            if desc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT {
+                return Err(windows::core::Error::new(
+                    DXGI_ERROR_UNSUPPORTED,
+                    "Windows gave the screen in a format other than 16-bit float",
+                ));
+            }
+            let (width, height) = (desc.Width as usize, desc.Height as usize);
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+            let mut pixels = Vec::with_capacity(width * height);
+            for y in 0..height {
+                let row = (mapped.pData as *const u8).add(y * mapped.RowPitch as usize);
+                let row = std::slice::from_raw_parts(row as *const [u16; 4], width);
+                // The alpha channel means nothing on a screen.
+                pixels.extend(row.iter().map(|&[r, g, b, _]| [r, g, b, HALF_ONE]));
+            }
+            context.Unmap(&staging, 0);
+            let (width, height) = rotate(&mut pixels, width, height, rotation);
+            Ok(Frame {
+                width,
+                height,
+                pixels,
+                left: place.left,
+                top: place.top,
+                hdr,
+            })
+        }
+    }
+
+    /// The graphics adapter and output that show `monitor`.
+    unsafe fn find_output(
+        monitor: HMONITOR,
+    ) -> windows::core::Result<(IDXGIAdapter1, IDXGIOutput)> {
+        // SAFETY: plain DXGI enumeration.
+        unsafe {
+            let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
+            let mut first = None;
+            let mut a = 0;
+            while let Ok(adapter) = factory.EnumAdapters1(a) {
+                let mut o = 0;
+                while let Ok(output) = adapter.EnumOutputs(o) {
+                    if output.GetDesc()?.Monitor == monitor {
+                        return Ok((adapter, output));
+                    }
+                    if first.is_none() {
+                        first = Some((adapter.clone(), output));
+                    }
+                    o += 1;
+                }
+                a += 1;
+            }
+            first
+                .ok_or_else(|| windows::core::Error::new(DXGI_ERROR_UNSUPPORTED, "No screen found"))
+        }
+    }
+
+    /// Copies the screen's picture into a texture the CPU can read. The
+    /// first frame may be from before the latest one shown, so this waits
+    /// briefly for one the screen actually presented.
+    unsafe fn newest_frame(
+        duplication: &IDXGIOutputDuplication,
+        device: &ID3D11Device,
+        context: &ID3D11DeviceContext,
+    ) -> windows::core::Result<ID3D11Texture2D> {
+        // SAFETY: each acquired frame is released before the next.
+        unsafe {
+            let mut staging: Option<ID3D11Texture2D> = None;
+            for _ in 0..4 {
+                let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+                let mut resource: Option<IDXGIResource> = None;
+                match duplication.AcquireNextFrame(FRAME_WAIT_MS, &mut info, &mut resource) {
+                    Ok(()) => {}
+                    Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
+                        if staging.is_some() {
+                            break;
+                        }
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                }
+                let presented = info.LastPresentTime != 0;
+                if let Some(resource) = resource
+                    && (presented || staging.is_none())
+                {
+                    let texture: ID3D11Texture2D = resource.cast()?;
+                    if staging.is_none() {
+                        let mut desc = D3D11_TEXTURE2D_DESC::default();
+                        texture.GetDesc(&mut desc);
+                        desc.Usage = D3D11_USAGE_STAGING;
+                        desc.BindFlags = 0;
+                        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+                        desc.MiscFlags = 0;
+                        desc.MipLevels = 1;
+                        desc.ArraySize = 1;
+                        device.CreateTexture2D(&desc, None, Some(&mut staging))?;
+                    }
+                    context.CopyResource(staging.as_ref().expect("made above"), &texture);
+                }
+                duplication.ReleaseFrame()?;
+                if presented && staging.is_some() {
+                    break;
+                }
+            }
+            staging.ok_or_else(|| {
+                windows::core::Error::new(
+                    DXGI_ERROR_WAIT_TIMEOUT,
+                    "The screen didn't show a picture in time",
+                )
+            })
+        }
+    }
+
+    /// Saves `frame` as a lossless JPEG XR file with Windows' own encoder,
+    /// the format Game Bar saves HDR screenshots in.
+    fn save_jxr(frame: &Frame, path: &Path) -> windows::core::Result<()> {
+        // SAFETY: COM calls on objects made here; the pixels outlive them.
+        unsafe {
+            let factory: IWICImagingFactory =
+                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let stream = factory.CreateStream()?;
+            let name = HSTRING::from(path.as_os_str());
+            stream.InitializeFromFilename(PCWSTR(name.as_ptr()), GENERIC_WRITE.0)?;
+            let encoder = factory.CreateEncoder(&GUID_ContainerFormatWmp, std::ptr::null())?;
+            encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
+            let mut encode: Option<IWICBitmapFrameEncode> = None;
+            let mut options: Option<IPropertyBag2> = None;
+            encoder.CreateNewFrame(&mut encode, &mut options)?;
+            let encode = encode.expect("CreateNewFrame made a frame");
+            if let Some(options) = &options {
+                // 1.0 is lossless.
+                let name = PROPBAG2 {
+                    pstrName: windows::core::PWSTR(w!("ImageQuality").as_ptr() as *mut u16),
+                    ..Default::default()
+                };
+                options.Write(1, &name, &VARIANT::from(1.0f32))?;
+            }
+            encode.Initialize(options.as_ref())?;
+            encode.SetSize(frame.width as u32, frame.height as u32)?;
+            let wanted: GUID = GUID_WICPixelFormat64bppRGBAHalf;
+            let mut format = wanted;
+            encode.SetPixelFormat(&mut format)?;
+            if format != wanted {
+                return Err(windows::core::Error::new(
+                    DXGI_ERROR_UNSUPPORTED,
+                    "Windows' JPEG XR encoder doesn't take 16-bit float pixels",
+                ));
+            }
+            let bytes = std::slice::from_raw_parts(
+                frame.pixels.as_ptr() as *const u8,
+                frame.pixels.len() * 8,
+            );
+            let stride = frame.width as u32 * 8;
+            // In bands, as WIC limits the size of one call.
+            let band = (16 * 1024 * 1024 / stride as usize).max(1);
+            for rows in bytes.chunks(band * stride as usize) {
+                encode.WritePixels(rows.len() as u32 / stride, stride, rows)?;
+            }
+            encode.Commit()?;
+            encoder.Commit()?;
+            Ok(())
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Windows' encoder writes a file that hdrshot reads back as the
+        /// same HDR picture.
+        #[test]
+        fn jxr_round_trip() {
+            // SAFETY: initializes COM for this test thread.
+            let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            let half = |v: f32| {
+                // Exact for these values: 0.5, 1, 4.
+                match v {
+                    0.5 => 0x3800,
+                    1.0 => 0x3c00,
+                    _ => 0x4400,
+                }
+            };
+            let (width, height) = (16, 8);
+            let pixels = (0..width * height)
+                .map(|i| {
+                    let v = [0.5, 1.0, 4.0][i % 3];
+                    [half(v), half(1.0), half(0.5), HALF_ONE]
+                })
+                .collect();
+            let frame = Frame {
+                width,
+                height,
+                pixels,
+                left: 0,
+                top: 0,
+                hdr: true,
+            };
+            let path =
+                std::env::temp_dir().join(format!("hdrshot-shot-{}.jxr", std::process::id()));
+            save_jxr(&frame, &path).unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            let image = crate::decode::decode(&bytes).unwrap();
+            let _ = std::fs::remove_file(&path);
+            assert_eq!((image.width, image.height), (16, 8));
+            for (i, p) in image.pixels.iter().enumerate() {
+                let v = [0.5, 1.0, 4.0][i % 3];
+                assert!((p[0] - v).abs() < 1e-3, "{p:?} at {i}");
+                assert!((p[1] - 1.0).abs() < 1e-3 && (p[2] - 0.5).abs() < 1e-3);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn names_like_game_bar() {
+        let time = [2026, 11, 28, 9, 5, 2];
+        assert_eq!(
+            file_stem("Some Game", time),
+            "Some Game 2026-11-28 09-05-02"
+        );
+        assert_eq!(
+            file_stem("  A: B / C?  ", time),
+            "A B C 2026-11-28 09-05-02"
+        );
+        assert_eq!(file_stem("", time), "Screenshot 2026-11-28 09-05-02");
+        assert_eq!(file_stem("...", time), "Screenshot 2026-11-28 09-05-02");
+        let long = "x".repeat(100);
+        assert_eq!(file_stem(&long, time).len(), 60 + 20);
+    }
+
+    #[test]
+    fn rotations() {
+        // 3 by 2:
+        // a b c
+        // d e f
+        let image = vec!['a', 'b', 'c', 'd', 'e', 'f'];
+        let turned = |rotation| {
+            let mut pixels = image.clone();
+            let size = rotate(&mut pixels, 3, 2, rotation);
+            (size, pixels.into_iter().collect::<String>())
+        };
+        assert_eq!(turned(Rotation::None), ((3, 2), "abcdef".into()));
+        // Turned clockwise: d a / e b / f c.
+        assert_eq!(turned(Rotation::Cw90), ((2, 3), "daebfc".into()));
+        assert_eq!(turned(Rotation::Cw180), ((3, 2), "fedcba".into()));
+        // Counterclockwise: c f / b e / a d.
+        assert_eq!(turned(Rotation::Cw270), ((2, 3), "cfbead".into()));
+    }
+
+    fn rect(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
+        Rect {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    /// A 4 by 3 frame on a screen to the left of the main one, each pixel
+    /// holding its own position.
+    fn frame() -> Frame {
+        Frame {
+            width: 4,
+            height: 3,
+            pixels: (0..3)
+                .flat_map(|y| (0..4).map(move |x| [x, y, 0, 0x3c00]))
+                .collect(),
+            left: -4,
+            top: 10,
+            hdr: false,
+        }
+    }
+
+    #[test]
+    fn crops_in_desktop_coordinates() {
+        let frame = frame();
+        assert_eq!(frame.bounds(), rect(-4, 10, 0, 13));
+        let part = frame.crop(rect(-3, 11, -1, 13)).unwrap();
+        assert_eq!((part.width, part.height), (2, 2));
+        assert_eq!((part.left, part.top, part.hdr), (-3, 11, false));
+        let positions: Vec<_> = part.pixels.iter().map(|p| (p[0], p[1])).collect();
+        assert_eq!(positions, [(1, 1), (2, 1), (1, 2), (2, 2)]);
+        // Partly off the frame: cut to it.
+        let part = frame.crop(rect(-2, 0, 50, 11)).unwrap();
+        assert_eq!(
+            (part.width, part.height, part.left, part.top),
+            (2, 1, -2, 10)
+        );
+        assert_eq!(part.pixels[0][..2], [2, 0]);
+        // All of it.
+        assert_eq!(frame.crop(rect(-100, -100, 100, 100)), Some(frame.clone()));
+        // Off it, or empty.
+        assert_eq!(frame.crop(rect(0, 10, 5, 13)), None);
+        assert_eq!(frame.crop(rect(-3, 11, -3, 12)), None);
+    }
+
+    #[test]
+    fn window_or_whole_screen() {
+        let screen = rect(1920, 0, 3840, 1080);
+        // A window on the screen, partly off it.
+        assert_eq!(
+            window_area(rect(1800, 100, 2600, 700), screen),
+            Some(rect(1920, 100, 2600, 700))
+        );
+        // Maximized, above the taskbar: the window.
+        assert_eq!(
+            window_area(rect(1920, 0, 3840, 1032), screen),
+            Some(rect(1920, 0, 3840, 1032))
+        );
+        // Full screen, give or take a few pixels: the whole screen.
+        assert_eq!(window_area(screen, screen), None);
+        assert_eq!(window_area(rect(1912, -8, 3848, 1088), screen), None);
+        assert_eq!(window_area(rect(1922, 2, 3838, 1078), screen), None);
+        // Tiny, or on another screen.
+        assert_eq!(window_area(rect(2000, 100, 2050, 600), screen), None);
+        assert_eq!(window_area(rect(0, 0, 800, 600), screen), None);
+    }
+
+    #[test]
+    fn shell_windows() {
+        assert!(is_shell_class("Progman"));
+        assert!(is_shell_class("WorkerW"));
+        assert!(is_shell_class("Shell_TrayWnd"));
+        assert!(!is_shell_class("UnrealWindow"));
+        assert!(!is_shell_class("CabinetWClass"));
+    }
+
+    #[test]
+    fn names_games() {
+        assert_eq!(
+            game_name("Cyberpunk 2077", "Cyberpunk", "x"),
+            "Cyberpunk 2077"
+        );
+        assert_eq!(game_name("ELDEN RING\u{2122}", "", "x"), "ELDEN RING");
+        // Engine names say nothing: the product or the title instead.
+        assert_eq!(
+            game_name("Unity Player", "Hollow Knight", "x"),
+            "Hollow Knight"
+        );
+        assert_eq!(game_name("", "UnrealGame", "Some Game  "), "Some Game");
+        assert_eq!(
+            game_name("Game-Win64-Shipping", "", "Some: Game"),
+            "Some Game"
+        );
+        assert_eq!(game_name("game.exe", "", "Title"), "Title");
+        assert_eq!(game_name("  ", "", ""), "Desktop");
+        assert_eq!(game_name("", "", "???"), "Desktop");
+    }
+
+    #[test]
+    fn no_screenshot_without_a_folder() {
+        let mut options = Options::default();
+        assert_eq!(
+            check_folder(&options),
+            Err("Choose a folder for screenshots in Settings".to_owned())
+        );
+        options.folder = PathBuf::from("shots");
+        assert_eq!(check_folder(&options), Ok(()));
+    }
+
+    #[test]
+    fn folder_per_game() {
+        let mut options = Options {
+            folder: PathBuf::from("shots"),
+            area: Area::Window,
+            game_folders: true,
+        };
+        let folder = |options: &Options, game: &str| shot_folder(options, game);
+        assert_eq!(folder(&options, "Some Game"), Path::new("shots/Some Game"));
+        assert_eq!(folder(&options, "A/B: C."), Path::new("shots/A B C"));
+        assert_eq!(folder(&options, "..."), Path::new("shots/Desktop"));
+        assert_eq!(folder(&options, "con"), Path::new("shots/con_"));
+        assert_eq!(folder(&options, "COM1"), Path::new("shots/COM1_"));
+        assert_eq!(folder(&options, "Company"), Path::new("shots/Company"));
+        assert_eq!(
+            folder(&options, &"y".repeat(100)),
+            Path::new("shots").join("y".repeat(60))
+        );
+        options.game_folders = false;
+        assert_eq!(folder(&options, "Some Game"), Path::new("shots"));
+    }
+
+    #[test]
+    fn names_without_trailing_dots_or_spaces() {
+        let time = [2026, 11, 28, 9, 5, 2];
+        assert_eq!(file_stem("Game\u{ae} .", time), "Game 2026-11-28 09-05-02");
+        let long = format!("{} tail", "x".repeat(59));
+        assert_eq!(
+            file_stem(&long, time),
+            format!("{} 2026-11-28 09-05-02", "x".repeat(59))
+        );
+    }
+}

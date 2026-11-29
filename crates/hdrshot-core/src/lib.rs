@@ -17,6 +17,8 @@ use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
 pub mod avif;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod capture;
 pub mod color;
 pub mod decode;
 pub mod encode;

@@ -51,6 +51,16 @@ the release with notes from
 After each release, the browser version is published to GitHub Pages from
 the same commit.
 
+## Desktop app and command line
+
+Every feature and setting added to the desktop app is also added to the
+command-line tool in the same pull request, and the other way round,
+wherever it makes sense on a command line. Add a row for it to
+[docs/feature-parity.md](docs/feature-parity.md), or a reason in its
+"Only on one side" table. Tests in both crates fail when a command-line
+option or a saved app setting is missing from that file. Code both sides
+share, such as screenshot capture, lives in `hdrshot-core`.
+
 ## Before opening a pull request
 
 ```sh

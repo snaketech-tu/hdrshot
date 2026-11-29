@@ -99,6 +99,7 @@ impl App {
                         settings_grid(ui, "output", |ui| {
                             self.output_rows(ui);
                             self.resolution_row(ui);
+                            self.quality_rows(ui);
                         });
                     });
                     theme::section(ui, "Saving");
@@ -235,6 +236,68 @@ impl App {
         ui.end_row();
     }
 
+    /// The AVIF and JPEG encoder settings: rows of the Settings page's
+    /// output grid, as the command line's `--avif-quality`, `--avif-speed`,
+    /// `--avif-420` and `--jpeg-quality`.
+    fn quality_rows(&mut self, ui: &mut egui::Ui) {
+        let s = &mut self.settings;
+        let avif = s.mode != Mode::Sdr && s.hdr_format == Format::Avif
+            || s.screenshot_mode.is_some_and(|m| m != Mode::Sdr)
+                && s.screenshot_hdr_format == Format::Avif;
+        let jpeg = s.mode != Mode::Hdr && s.sdr_format == SdrKind::Jpeg
+            || s.screenshot_mode.is_some_and(|m| m != Mode::Hdr)
+                && s.screenshot_sdr_format == SdrKind::Jpeg;
+        let defaults = AvifOptions::default();
+
+        theme::row_label(ui, "AVIF quality");
+        ui.add_enabled_ui(avif, |ui| {
+            ui.horizontal(|ui| {
+                ui.add(egui::Slider::new(&mut s.avif_quality, 1..=100))
+                    .on_hover_text("Higher is closer to the original and larger");
+                if s.avif_quality != defaults.quality && ui.small_button("Reset").clicked() {
+                    s.avif_quality = defaults.quality;
+                }
+            });
+        });
+        ui.end_row();
+
+        theme::row_label(ui, "AVIF speed");
+        ui.add_enabled_ui(avif, |ui| {
+            ui.horizontal(|ui| {
+                ui.add(egui::Slider::new(&mut s.avif_speed, 0..=10))
+                    .on_hover_text("0 is the slowest and gives the smallest file, 10 the fastest");
+                if s.avif_speed != defaults.speed && ui.small_button("Reset").clicked() {
+                    s.avif_speed = defaults.speed;
+                }
+            });
+        });
+        ui.end_row();
+
+        ui.label("");
+        ui.add_enabled(
+            avif,
+            egui::Checkbox::new(&mut s.avif_420, "Smaller AVIF color (4:2:0)"),
+        )
+        .on_hover_text(
+            "Store color at half resolution: smaller files, but colored text and thin \
+             colored edges get softer",
+        );
+        ui.end_row();
+
+        theme::row_label(ui, "JPEG quality");
+        ui.add_enabled_ui(jpeg, |ui| {
+            ui.horizontal(|ui| {
+                ui.add(egui::Slider::new(&mut s.jpeg_quality, 1..=100))
+                    .on_hover_text("Quality of SDR JPEGs; higher is sharper and larger");
+                let default = SdrFormat::DEFAULT_JPEG_QUALITY;
+                if s.jpeg_quality != default && ui.small_button("Reset").clicked() {
+                    s.jpeg_quality = default;
+                }
+            });
+        });
+        ui.end_row();
+    }
+
     /// The Resolution row of the Settings page's grid.
     pub(crate) fn resolution_row(&mut self, ui: &mut egui::Ui) {
         theme::row_label(ui, "Resolution");
@@ -331,7 +394,7 @@ impl App {
             .on_hover_text("Put them in folders named hdr and sdr");
         let needed = s.suffix_needed();
         let mut suffix = s.type_suffix || needed;
-        ui.add_enabled_ui(!needed, |ui| {
+        ui.add_enabled_ui(!needed && !s.custom_names, |ui| {
             if ui
                 .checkbox(&mut suffix, "End file names in _hdr and _sdr")
                 .on_hover_text("Off: shot.jxr becomes shot.png")
@@ -344,6 +407,34 @@ impl App {
                 s.type_suffix = suffix;
             }
         });
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut s.custom_names, "Custom file names")
+                .on_hover_text(
+                    "Name files by a pattern: {name} is the original's name, {type} is \
+                     hdr or sdr",
+                );
+            ui.add_enabled(
+                s.custom_names,
+                egui::TextEdit::singleline(&mut s.name_pattern)
+                    .desired_width(180.0)
+                    .hint_text(Naming::DEFAULT_PATTERN),
+            );
+        });
+        let problems: Vec<String> = [Some(s.mode), s.screenshot_mode]
+            .into_iter()
+            .flatten()
+            .filter_map(|mode| s.custom_naming(mode)?.err())
+            .collect();
+        if let Some(problem) = problems.first() {
+            let mut text = problem.clone();
+            if let Some(first) = text.get(..1) {
+                text = first.to_uppercase() + &text[1..];
+            }
+            ui.label(
+                RichText::new(format!("{text}. The usual names are used until then."))
+                    .color(ui.visuals().error_fg_color),
+            );
+        }
         self.name_preview_ui(ui);
     }
 
@@ -516,8 +607,9 @@ pub(crate) fn sdr_format_choice(ui: &mut egui::Ui, kind: &mut SdrKind) {
             (
                 SdrKind::Jpeg,
                 "JPEG",
-                "JPEG at quality 90, a fraction of the PNG's size, for chats \
-                 and forums that don't show HDR. Transparency is lost.",
+                "JPEG, a fraction of the PNG's size, for chats and forums \
+                 that don't show HDR. Transparency is lost. The quality is \
+                 under Output in Settings.",
             ),
         ],
     );
@@ -699,6 +791,18 @@ pub(crate) struct Settings {
     pub(crate) after_screenshot: Option<AfterShot>,
     /// Play a click when a screenshot is taken.
     pub(crate) shutter_sound: bool,
+    /// AVIF quality from 1 to 100, as `--avif-quality`.
+    pub(crate) avif_quality: u8,
+    /// AVIF encoder speed from 0 to 10, as `--avif-speed`.
+    pub(crate) avif_speed: u8,
+    /// Store AVIF color at half resolution (4:2:0), as `--avif-420`.
+    pub(crate) avif_420: bool,
+    /// JPEG quality of SDR JPEGs from 1 to 100, as `--jpeg-quality`.
+    pub(crate) jpeg_quality: u8,
+    /// Name files with `name_pattern` instead of the type suffix choice.
+    pub(crate) custom_names: bool,
+    /// The file name pattern, as `--name`: `{name}` and `{type}`.
+    pub(crate) name_pattern: String,
 }
 
 impl Settings {
@@ -715,8 +819,12 @@ impl Settings {
         self.naming_for(self.mode)
     }
 
-    /// The naming for images converted with `mode`.
+    /// The naming for images converted with `mode`: the custom pattern
+    /// when chosen and it works for `mode`.
     fn naming_for(&self, mode: Mode) -> Naming {
+        if let Some(naming) = self.custom_naming(mode).and_then(Result::ok) {
+            return naming;
+        }
         Naming {
             pattern: if self.type_suffix || self.suffix_needed_for(mode) {
                 Naming::DEFAULT_PATTERN.into()
@@ -724,6 +832,38 @@ impl Settings {
                 "{name}".into()
             },
             subfolders: self.subfolders,
+        }
+    }
+
+    /// The custom naming, when chosen, or why it can't name the files of
+    /// `mode`.
+    pub(crate) fn custom_naming(&self, mode: Mode) -> Option<Result<Naming, String>> {
+        if !self.custom_names {
+            return None;
+        }
+        let naming = Naming {
+            pattern: self.name_pattern.trim().to_owned(),
+            subfolders: self.subfolders,
+        };
+        Some(naming.check(mode.into()).map(|()| naming))
+    }
+
+    /// The AVIF encoder settings.
+    pub(crate) fn avif(&self) -> AvifOptions {
+        AvifOptions {
+            quality: self.avif_quality.clamp(1, 100),
+            speed: self.avif_speed.min(10),
+            full_color: !self.avif_420,
+        }
+    }
+
+    /// `kind` with the chosen JPEG quality.
+    pub(crate) fn sdr_file_format(&self, kind: SdrKind) -> SdrFormat {
+        match kind {
+            SdrKind::Png => SdrFormat::Png,
+            SdrKind::Jpeg => SdrFormat::Jpeg {
+                quality: self.jpeg_quality.clamp(1, 100),
+            },
         }
     }
 
@@ -736,7 +876,7 @@ impl Settings {
         };
         options.mode = mode.into();
         options.hdr.format = self.screenshot_hdr_format.into();
-        options.sdr_format = self.screenshot_sdr_format.into();
+        options.sdr_format = self.sdr_file_format(self.screenshot_sdr_format);
         options.naming = self.naming_for(mode);
         options
     }
@@ -885,6 +1025,12 @@ impl Default for Settings {
             screenshot_sdr_format: SdrKind::Png,
             after_screenshot: None,
             shutter_sound: false,
+            avif_quality: AvifOptions::default().quality,
+            avif_speed: AvifOptions::default().speed,
+            avif_420: false,
+            jpeg_quality: SdrFormat::DEFAULT_JPEG_QUALITY,
+            custom_names: false,
+            name_pattern: Naming::DEFAULT_PATTERN.to_owned(),
         }
     }
 }
@@ -1101,6 +1247,53 @@ mod tests {
         s.recent_dirs.push(base.clone());
         s.output_dir = Some(base.clone());
         assert_eq!(s.save_folders(), [base]);
+    }
+
+    /// Every saved setting is in the table of app and command-line
+    /// features, so a new one comes with its command-line counterpart, or
+    /// a reason for none.
+    #[test]
+    fn every_setting_is_in_the_parity_table() {
+        let table = include_str!("../../../docs/feature-parity.md");
+        let mut settings = Settings::default();
+        settings.settle();
+        let saved = serde_json::to_value(&settings).unwrap();
+        let missing: Vec<&String> = saved
+            .as_object()
+            .unwrap()
+            .keys()
+            .filter(|field| !table.contains(&format!("`{field}`")))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "add {missing:?} to docs/feature-parity.md, with the command line's \
+             counterpart (the rule is in CONTRIBUTING.md)"
+        );
+    }
+
+    #[test]
+    fn custom_names_and_quality() {
+        let mut s = Settings {
+            custom_names: true,
+            name_pattern: "{name}-{type}".into(),
+            ..Settings::default()
+        };
+        assert_eq!(s.naming().pattern, "{name}-{type}");
+        // Unusable for both types in one folder: the usual names.
+        s.name_pattern = "{name}".into();
+        assert!(matches!(s.custom_naming(Mode::Both), Some(Err(_))));
+        assert_eq!(s.naming().pattern, Naming::DEFAULT_PATTERN);
+        s.mode = Mode::Hdr;
+        assert_eq!(s.naming().pattern, "{name}");
+        s.jpeg_quality = 70;
+        assert_eq!(
+            s.sdr_file_format(SdrKind::Jpeg),
+            SdrFormat::Jpeg { quality: 70 }
+        );
+        s.avif_quality = 60;
+        s.avif_420 = true;
+        assert_eq!(s.avif().quality, 60);
+        assert!(!s.avif().full_color);
     }
 
     #[test]
