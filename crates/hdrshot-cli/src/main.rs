@@ -82,6 +82,11 @@ struct Args {
     #[arg(long)]
     for_discord: bool,
 
+    /// Keep all 16 bits of brightness steps in HDR PNGs instead of 10, the
+    /// precision HDR screens show. The files get about twice as large.
+    #[arg(long)]
+    png_16bit: bool,
+
     /// Output directory (defaults to each input's directory).
     #[arg(short, long)]
     output: Option<PathBuf>,
@@ -177,12 +182,13 @@ struct Args {
 
     /// What --capture and the screenshot shortcut take: window (only the
     /// window in front, such as the game), screen (the whole screen it is
-    /// on) or region (the screen freezes: drag a box, or click a window;
-    /// Escape cancels).
+    /// on), all (every screen in one picture) or region (all screens freeze:
+    /// drag a box, or click a window; Escape cancels).
     #[arg(long, value_enum, default_value_t = CaptureArea::Window, help_heading = SCREENSHOTS)]
     area: CaptureArea,
 
-    /// Wait this many seconds before --capture, e.g. to switch to the game.
+    /// Wait this many seconds before --capture, e.g. to switch to the game,
+    /// and with --shortcuts after each press, e.g. to open a menu first.
     #[arg(long, value_name = "SECONDS", default_value_t = 0.0, value_parser = seconds,
           help_heading = SCREENSHOTS)]
     delay: f64,
@@ -203,6 +209,14 @@ struct Args {
           help_heading = SCREENSHOTS)]
     region_shortcut: ShortcutKeys,
 
+    /// The buttons on a game controller that take a screenshot with
+    /// --shortcuts: two or three of A, B, X, Y, LB, RB, LT, RT, View, Menu,
+    /// LS, RS, Up, Down, Left, Right joined with +, or off. The Xbox button
+    /// is kept by Windows for Game Bar.
+    #[arg(long, value_name = "BUTTONS", default_value = "view+rb", value_parser = buttons,
+          help_heading = SCREENSHOTS)]
+    controller_shortcut: capture::controller::Buttons,
+
     /// The folder screenshots are saved in (defaults to hdrshot in
     /// Pictures). JPEG XR files in it, also when given as inputs or seen by
     /// --watch, get the screenshot output and are never moved to the
@@ -214,6 +228,11 @@ struct Args {
     /// named after each game.
     #[arg(long, help_heading = SCREENSHOTS)]
     no_game_folders: bool,
+
+    /// Save screenshots in a subfolder per month, such as 2026-12, inside
+    /// the game's subfolder unless --no-game-folders.
+    #[arg(long, help_heading = SCREENSHOTS)]
+    month_folders: bool,
 
     /// What screenshots are converted to: both, hdr or sdr. By default the
     /// same as other images.
@@ -267,7 +286,19 @@ enum SdrFileFormat {
 enum CaptureArea {
     Window,
     Screen,
+    All,
     Region,
+}
+
+impl CaptureArea {
+    /// The screenshot shortcut's area: all but a region.
+    fn shot(self) -> capture::Area {
+        match self {
+            Self::Screen => capture::Area::Screen,
+            Self::All => capture::Area::All,
+            _ => capture::Area::Window,
+        }
+    }
 }
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug)]
@@ -314,6 +345,11 @@ fn nits(value: &str) -> Result<f32, String> {
         Ok(nits) if nits.is_finite() && nits > 0.0 => Ok(nits),
         _ => Err("expected a number of nits above 0".into()),
     }
+}
+
+/// A controller shortcut's value, such as `view+rb`.
+fn buttons(value: &str) -> Result<capture::controller::Buttons, String> {
+    value.parse()
 }
 
 /// A delay's value: a number of seconds, 0 or more.
@@ -509,18 +545,10 @@ fn main() -> ExitCode {
     };
     let mut capture_failed = false;
     if args.capture {
-        std::thread::sleep(std::time::Duration::from_secs_f64(args.delay));
         let taken = match args.area {
             CaptureArea::Region => capture::region::take(&shots.capture(capture::Area::Region))
                 .unwrap_or_else(|| Err("cancelled".to_owned())),
-            area => capture::take(
-                capture::Target::Foreground,
-                &shots.capture(if area == CaptureArea::Screen {
-                    capture::Area::Screen
-                } else {
-                    capture::Area::Window
-                }),
-            ),
+            area => capture::take(capture::Target::Foreground, &shots.capture(area.shot())),
         };
         match taken {
             Ok(shot) => {
@@ -569,6 +597,7 @@ fn convert_options(args: &Args) -> ConvertOptions {
             },
             peak_nits: args.hdr_peak,
             for_discord: args.for_discord,
+            full_precision: args.png_16bit,
         },
         sdr: SdrOptions {
             white_nits: args.sdr_white,
@@ -618,6 +647,8 @@ struct Shots {
     /// The screenshot folder; `None` off Windows.
     dir: Option<PathBuf>,
     game_folders: bool,
+    month_folders: bool,
+    delay: std::time::Duration,
     /// The options for converting screenshots: those for other images,
     /// with the screenshot output, if one is given.
     convert: ConvertOptions,
@@ -642,6 +673,8 @@ impl Shots {
         Self {
             dir: args.screenshot_dir.clone().or_else(capture::default_folder),
             game_folders: !args.no_game_folders,
+            month_folders: args.month_folders,
+            delay: std::time::Duration::from_secs_f64(args.delay),
             convert,
         }
     }
@@ -673,8 +706,11 @@ impl Shots {
                 );
             }
             let (main, region) = (args.screenshot_shortcut, args.region_shortcut);
-            if main == ShortcutKeys::Off && region == ShortcutKeys::Off {
-                return Err("--shortcuts: both shortcuts are off".to_owned());
+            if main == ShortcutKeys::Off
+                && region == ShortcutKeys::Off
+                && args.controller_shortcut.is_off()
+            {
+                return Err("--shortcuts: all shortcuts are off".to_owned());
             }
             if main == region {
                 return Err(
@@ -706,6 +742,8 @@ impl Shots {
             folder: self.dir.clone().unwrap_or_default(),
             area,
             game_folders: self.game_folders,
+            month_folders: self.month_folders,
+            delay: self.delay,
         }
     }
 }
@@ -807,12 +845,28 @@ impl Run<'_> {
             None => None,
         };
         let mut hotkeys = Vec::new();
+        let mut _controller = None;
         if self.args.shortcuts {
-            let area = if self.args.area == CaptureArea::Screen {
-                capture::Area::Screen
-            } else {
-                capture::Area::Window
-            };
+            let area = self.args.area.shot();
+            let buttons = self.args.controller_shortcut;
+            if !buttons.is_off() {
+                let tx = tx.clone();
+                let options = self.shots.capture(area);
+                let press = move || {
+                    // It would capture the region overlay, dimmed.
+                    if !capture::region::showing() {
+                        let taken = capture::take(capture::Target::Foreground, &options);
+                        let _ = tx.send(Event::Shot(taken));
+                    }
+                };
+                match capture::controller::Listener::start(buttons, press) {
+                    Ok(listener) => _controller = Some(listener),
+                    Err(e) => {
+                        eprintln!("--controller-shortcut: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
             let keys = [
                 (
                     "--screenshot-shortcut",
@@ -871,6 +925,10 @@ impl Run<'_> {
                 }
                 if region != ShortcutKeys::Off {
                     presses.push(format!("{} for a region", label(region)));
+                }
+                let buttons = self.args.controller_shortcut;
+                if !buttons.is_off() {
+                    presses.push(format!("{buttons} on a controller for a screenshot"));
                 }
                 eprintln!("Press {}.", presses.join(", "));
             }

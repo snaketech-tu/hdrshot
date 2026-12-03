@@ -7,6 +7,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+pub(crate) use hdrshot_core::capture::controller::Buttons;
 #[cfg(test)]
 pub(crate) use hdrshot_core::capture::file_stem;
 pub(crate) use hdrshot_core::capture::{
@@ -63,6 +64,74 @@ impl Hotkey {
             }
         })
         .map(|hotkey| Self { _hotkey: hotkey })
+    }
+}
+
+/// Listens for `buttons` on game controllers while this exists. Each
+/// press saves a screenshot like the keyboard shortcut does.
+pub(crate) struct Controller {
+    _listener: hdrshot_core::capture::controller::Listener,
+}
+
+impl Controller {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn start(
+        buttons: Buttons,
+        options: Arc<Mutex<Options>>,
+        taken: std::sync::mpsc::Sender<Taken>,
+        ctx: egui::Context,
+    ) -> Result<Self, String> {
+        hdrshot_core::capture::controller::Listener::start(buttons, move || {
+            // It would capture the overlay, dimmed.
+            if crate::region::showing() {
+                return;
+            }
+            let options = options.lock().map(|o| o.clone()).unwrap_or_default();
+            let outcome = hdrshot_core::capture::take(Target::Foreground, &options);
+            if taken.send(outcome).is_ok() {
+                ctx.request_repaint();
+            }
+        })
+        .map(|listener| Self {
+            _listener: listener,
+        })
+    }
+}
+
+/// Learns a controller shortcut on a thread of its own: the buttons the
+/// user presses together next. Dropping it stops listening.
+pub(crate) struct Recording {
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+    result: std::sync::mpsc::Receiver<Option<Buttons>>,
+}
+
+/// How long recording waits for the buttons.
+const RECORD_FOR: Duration = Duration::from_secs(10);
+
+impl Recording {
+    pub(crate) fn start(ctx: egui::Context) -> Self {
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (tx, result) = std::sync::mpsc::channel();
+        let stop = cancel.clone();
+        std::thread::spawn(move || {
+            let buttons = hdrshot_core::capture::controller::record(RECORD_FOR, &stop);
+            if tx.send(buttons).is_ok() {
+                ctx.request_repaint();
+            }
+        });
+        Self { cancel, result }
+    }
+
+    /// The buttons pressed once done: `Some(None)` when none were in time.
+    pub(crate) fn done(&self) -> Option<Option<Buttons>> {
+        self.result.try_recv().ok()
+    }
+}
+
+impl Drop for Recording {
+    fn drop(&mut self) {
+        self.cancel
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
 

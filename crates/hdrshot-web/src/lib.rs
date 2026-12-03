@@ -101,6 +101,7 @@ impl Settings {
                 },
                 peak_nits: set(self.hdr_peak),
                 for_discord: self.for_discord,
+                full_precision: false,
             },
             sdr: SdrOptions {
                 white_nits: set(self.sdr_white).unwrap_or(SdrOptions::default().white_nits),

@@ -162,16 +162,18 @@ fn parse_stamp(text: &str) -> Option<Stamp> {
 
 /// The game of the screenshot at `relative`, its path inside the
 /// screenshot folder: the folder it is in, if it is in one (one folder per
-/// game), else its name without the time. Also returns that time and the
+/// game, maybe with one per month in it), else its name without the time. Also returns that time and the
 /// number after it.
 pub(crate) fn describe(relative: &Path) -> (String, Option<Stamp>, u32) {
     let stem = relative.file_stem().unwrap_or_default().to_string_lossy();
     let name = parse_stem(&stem);
-    let mut parts = relative.components();
-    let folder = match (parts.next(), parts.next()) {
-        (Some(first), Some(_)) => Some(first.as_os_str().to_string_lossy().into_owned()),
-        _ => None,
-    };
+    // The game's folder, if any: the first one that isn't a month's.
+    let folder = relative
+        .parent()
+        .into_iter()
+        .flat_map(Path::components)
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+        .find(|name| !hdrshot_core::capture::is_month_folder(name));
     let game = match (folder, name.taken) {
         (Some(folder), _) => folder,
         (None, Some(_)) if !name.game.is_empty() => name.game.to_owned(),
@@ -1297,6 +1299,13 @@ mod tests {
         let renamed = Path::new("Elden Ring").join("boss.jxr");
         assert_eq!(describe(&renamed), ("Elden Ring".into(), None, 1));
         assert_eq!(describe(Path::new("boss.jxr")).0, "Other");
+        // A month's folder, in a game's or on its own.
+        let monthly = Path::new("Some Game")
+            .join("2026-11")
+            .join("Some Game 2026-11-28 09-05-02.jxr");
+        assert_eq!(describe(&monthly), ("Some Game".into(), time, 1));
+        let month_only = Path::new("2026-11").join("Some Game 2026-11-28 09-05-02.jxr");
+        assert_eq!(describe(&month_only), ("Some Game".into(), time, 1));
         assert_eq!(
             describe(Path::new("2026-11-28 09-05-02.jxr")).0,
             "Screenshot"

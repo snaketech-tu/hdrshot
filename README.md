@@ -50,11 +50,13 @@ macOS and Linux.
 On Windows 10 and 11, the desktop app takes the screenshots itself, in the
 16-bit float data the screen shows, so nothing is lost before converting.
 
-- **One key.** **Ctrl+Shift+PrtScn** saves the game's window; Settings can
-  switch it to the whole screen. A second shortcut, **Ctrl+Alt+PrtScn**,
-  freezes the screen so you can drag a box around the part you want.
-- **Ready to share.** Each screenshot is saved in a folder per game under
-  `Pictures\hdrshot`, converted to the formats you choose for screenshots
+- **One key, or a controller.** **Ctrl+Shift+PrtScn** saves the game's
+  window; Settings can switch it to the whole screen or all screens. On a
+  controller, hold **View** and press **RB**. A second shortcut,
+  **Ctrl+Alt+PrtScn**, freezes your screens so you can drag a box around
+  the part you want, also across monitors.
+- **Ready to share.** Each screenshot is saved in a folder per game (and,
+  if you like, per month) under `Pictures\hdrshot`, converted to the formats you choose for screenshots
   (for example HDR AVIF and SDR JPEG), and copied for Discord. A
   notification confirms each one.
 - **Gallery.** The **Screenshots** view lists your screenshots by date and

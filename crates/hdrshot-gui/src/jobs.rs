@@ -21,6 +21,7 @@ impl App {
                 peak_nits: t.limit_hdr_peak.then_some(t.hdr_peak),
                 avif: self.settings.avif(),
                 for_discord: self.settings.discord_png,
+                full_precision: self.settings.hdr_png_16bit,
             },
             sdr: SdrOptions {
                 white_nits: t.sdr_white,

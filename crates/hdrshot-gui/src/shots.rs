@@ -39,6 +39,15 @@ pub(crate) struct Shots {
     #[cfg_attr(not(windows), allow(dead_code))]
     region_registered: Option<(Shortcut, Shortcut)>,
     pub(crate) region_error: Option<String>,
+    /// The controller shortcut's listener, for the buttons last started.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    controller: Option<screenshot::Controller>,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    controller_started: Option<screenshot::Buttons>,
+    /// Learning new buttons for it, on the Settings page.
+    recording: Option<screenshot::Recording>,
+    /// What recording last said, such as that no buttons were pressed.
+    record_note: Option<String>,
     /// Where and how the shortcut saves, shared with its thread.
     #[cfg_attr(not(windows), allow(dead_code))]
     options: std::sync::Arc<std::sync::Mutex<screenshot::Options>>,
@@ -57,6 +66,10 @@ impl Default for Shots {
             region_hotkey: None,
             region_registered: None,
             region_error: None,
+            controller: None,
+            controller_started: None,
+            recording: None,
+            record_note: None,
             options: Default::default(),
             taken: channel(),
             restore: false,
@@ -86,6 +99,8 @@ impl App {
             folder: self.screenshot_dir()?,
             area: self.settings.screenshot_area,
             game_folders: self.settings.screenshot_game_folders,
+            month_folders: self.settings.screenshot_month_folders,
+            delay: Duration::from_secs(self.settings.screenshot_delay.into()),
         })
     }
 
@@ -131,6 +146,41 @@ impl App {
             }
             if region_changed {
                 self.register_region(region, ctx);
+            }
+            // Not while learning new buttons, which would take one.
+            let buttons = if self.shots.recording.is_some() {
+                screenshot::Buttons::OFF
+            } else {
+                self.settings.controller_shortcut
+            };
+            if self.shots.controller_started != Some(buttons) {
+                self.shots.controller = None;
+                self.shots.controller_started = Some(buttons);
+                if !buttons.is_off() {
+                    self.shots.controller = screenshot::Controller::start(
+                        buttons,
+                        self.shots.options.clone(),
+                        self.shots.taken.0.clone(),
+                        ctx.clone(),
+                    )
+                    .ok();
+                }
+            }
+        }
+        if let Some(done) = self.shots.recording.as_ref().and_then(|r| r.done()) {
+            self.shots.recording = None;
+            match done {
+                Some(buttons) => {
+                    self.settings.controller_shortcut = buttons;
+                    self.shots.record_note = None;
+                }
+                None => {
+                    self.shots.record_note = Some(format!(
+                        "No buttons pressed. Hold {} to {} buttons together, then let go.",
+                        screenshot::Buttons::MIN,
+                        screenshot::Buttons::MAX
+                    ));
+                }
             }
         }
         sound::set_shutter(self.settings.shutter_sound);
@@ -435,6 +485,10 @@ impl App {
             });
             ui.end_row();
 
+            theme::row_label(ui, "Controller");
+            self.controller_row(ui);
+            ui.end_row();
+
             theme::row_label(ui, "Capture");
             let current = self.settings.screenshot_area;
             egui::ComboBox::from_id_salt("screenshot area")
@@ -447,8 +501,29 @@ impl App {
                 .response
                 .on_hover_text(
                     "Game window takes only the window in front, without the taskbar or \
-                     other windows. A game in full screen fills the screen either way. The \
-                     tray menu always takes the whole screen.",
+                     other windows. A game in full screen fills the screen either way. \
+                     All screens takes every screen in one picture. The tray menu takes \
+                     the whole screen it is on, or all screens.",
+                );
+            ui.end_row();
+
+            theme::row_label(ui, "Wait");
+            let delay = self.settings.screenshot_delay;
+            let delay_label = |s: u8| match s {
+                0 => "No wait".to_owned(),
+                s => format!("{s} seconds"),
+            };
+            egui::ComboBox::from_id_salt("screenshot delay")
+                .selected_text(delay_label(delay))
+                .show_ui(ui, |ui| {
+                    for s in DELAYS {
+                        ui.selectable_value(&mut self.settings.screenshot_delay, s, delay_label(s));
+                    }
+                })
+                .response
+                .on_hover_text(
+                    "Wait this long after a shortcut, the camera button or the tray menu \
+                     before taking the screenshot, e.g. to open a menu in the game first",
                 );
             ui.end_row();
 
@@ -488,6 +563,17 @@ impl App {
                 "Save in a folder per game",
             )
             .on_hover_text("Put each game's screenshots in a folder named after the game");
+            ui.end_row();
+
+            ui.label("");
+            ui.checkbox(
+                &mut self.settings.screenshot_month_folders,
+                "Save in a folder per month",
+            )
+            .on_hover_text(
+                "Put screenshots in a folder per month, such as 2026-12, inside the game's \
+                 folder when there is one",
+            );
             ui.end_row();
 
             self.screenshot_output_rows(ui);
@@ -564,6 +650,60 @@ impl App {
     }
 }
 
+/// The waits offered before a screenshot, in seconds.
+const DELAYS: [u8; 5] = [0, 1, 3, 5, 10];
+
+impl App {
+    /// The controller shortcut, and a button that learns new buttons.
+    fn controller_row(&mut self, ui: &mut egui::Ui) {
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                let buttons = self.settings.controller_shortcut;
+                if self.shots.recording.is_some() {
+                    ui.label(RichText::new("Press the buttons on your controller…").strong());
+                    if ui.button("Cancel").clicked() {
+                        self.shots.recording = None;
+                    }
+                    return;
+                }
+                let label = if buttons.is_off() {
+                    "Off".to_owned()
+                } else {
+                    buttons.to_string().replace('+', " + ")
+                };
+                ui.label(label);
+                if ui
+                    .button("Change")
+                    .on_hover_text(
+                        "Then hold two or three buttons on the controller together and \
+                         let go, such as View and RB",
+                    )
+                    .clicked()
+                {
+                    self.shots.record_note = None;
+                    self.shots.recording = Some(screenshot::Recording::start(ui.ctx().clone()));
+                }
+                if !buttons.is_off() && ui.button("Turn off").clicked() {
+                    self.settings.controller_shortcut = screenshot::Buttons::OFF;
+                }
+                if buttons.is_off() && ui.button("Default").clicked() {
+                    self.settings.controller_shortcut = screenshot::Buttons::DEFAULT;
+                }
+            });
+            if let Some(note) = &self.shots.record_note {
+                ui.label(RichText::new(note).color(ui.visuals().warn_fg_color));
+            }
+            ui.label(
+                RichText::new(
+                    "Xbox controllers and most others for PC. The Xbox button is kept by \
+                     Windows for Game Bar.",
+                )
+                .weak(),
+            );
+        });
+    }
+}
+
 /// What to tell the user about a screenshot.
 struct Note {
     /// The notification's title and text.
@@ -584,6 +724,7 @@ fn saved_note(shot: &screenshot::Shot, after: AfterShot, convert: bool) -> Note 
         Area::Region if desktop => "Saved a region of the screen".to_owned(),
         Area::Region => format!("Saved a region of {}", shot.game),
         Area::Screen if desktop => "Saved a screenshot of the whole screen".to_owned(),
+        Area::All => "Saved a screenshot of all screens".to_owned(),
         _ if desktop => "Saved a screenshot of the desktop".to_owned(),
         _ => format!("Saved a screenshot of {}", shot.game),
     };

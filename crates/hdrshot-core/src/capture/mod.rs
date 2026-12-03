@@ -13,6 +13,7 @@
 
 use std::path::PathBuf;
 
+pub mod controller;
 pub mod region;
 pub mod sound;
 
@@ -75,6 +76,9 @@ pub enum Area {
     Window,
     /// The whole screen the window in front is on.
     Screen,
+    /// Every screen, side by side as they are placed in Windows' display
+    /// settings, in one picture.
+    All,
     /// A part of the screen the user dragged a box around (see `region`).
     /// Not a setting: only region screenshots are this.
     Region,
@@ -82,12 +86,13 @@ pub enum Area {
 
 impl Area {
     /// The choices, in the order the Settings page offers them.
-    pub const ALL: [Self; 2] = [Self::Window, Self::Screen];
+    pub const ALL: [Self; 3] = [Self::Window, Self::Screen, Self::All];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Window => "Game window",
             Self::Screen => "Whole screen",
+            Self::All => "All screens",
             Self::Region => "Region",
         }
     }
@@ -101,6 +106,12 @@ pub struct Options {
     pub area: Area,
     /// Save each game's screenshots in a subfolder named after it.
     pub game_folders: bool,
+    /// Save screenshots in a subfolder per month, such as `2026-12`: in
+    /// the game's folder when there is one.
+    pub month_folders: bool,
+    /// How long to wait before taking a screenshot, e.g. to open a menu
+    /// first. A region screenshot waits before the screen freezes.
+    pub delay: std::time::Duration,
 }
 
 /// Refuses to take a screenshot without a folder for it, as the
@@ -204,6 +215,8 @@ pub const NOT_SUPPORTED: &str = "Screenshots need Windows";
 /// XR. Callers skip it while [`region::showing`], as it would capture the
 /// region overlay, dimmed.
 pub fn take(target: Target, options: &Options) -> Taken {
+    check_folder(options)?;
+    std::thread::sleep(options.delay);
     #[cfg(windows)]
     return imp::take(target, options);
     #[cfg(not(windows))]
@@ -297,6 +310,50 @@ impl Frame {
         })
     }
 }
+
+/// The smallest rectangle that holds all of `rects`; `None` without any.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn union(rects: impl IntoIterator<Item = Rect>) -> Option<Rect> {
+    rects.into_iter().reduce(|a, b| Rect {
+        left: a.left.min(b.left),
+        top: a.top.min(b.top),
+        right: a.right.max(b.right),
+        bottom: a.bottom.max(b.bottom),
+    })
+}
+
+/// The screens' pictures put together where the screens are on the
+/// desktop, in one picture. Where no screen is, as beside a smaller screen,
+/// it is black. HDR when any screen showed HDR. `None` without any.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn stitch(frames: Vec<Frame>) -> Option<Frame> {
+    if frames.len() <= 1 {
+        return frames.into_iter().next();
+    }
+    let bounds = union(frames.iter().map(Frame::bounds))?;
+    let (width, height) = (bounds.width() as usize, bounds.height() as usize);
+    let black = [0, 0, 0, HALF_FLOAT_ONE];
+    let mut pixels = vec![black; width * height];
+    for frame in &frames {
+        let x = (frame.left - bounds.left) as usize;
+        let y = (frame.top - bounds.top) as usize;
+        for (row, line) in frame.pixels.chunks_exact(frame.width).enumerate() {
+            let start = (y + row) * width + x;
+            pixels[start..start + frame.width].copy_from_slice(line);
+        }
+    }
+    Some(Frame {
+        width,
+        height,
+        pixels,
+        left: bounds.left,
+        top: bounds.top,
+        hdr: frames.iter().any(|f| f.hdr),
+    })
+}
+
+/// One in half float.
+const HALF_FLOAT_ONE: u16 = 0x3c00;
 
 /// Windows smaller than this either way, such as a tool tip that has the
 /// focus, are taken with the whole screen instead.
@@ -404,13 +461,39 @@ fn clean_name(text: &str, max: usize) -> String {
     name.trim_end_matches(['.', ' ']).to_owned()
 }
 
-/// The folder a screenshot of `game` goes in: a subfolder named after the
-/// game, when the options say so.
+/// The folder a screenshot of `game` taken in `month` (year, month) goes
+/// in: a subfolder named after the game and in it one for the month, such
+/// as `2026-12`, as far as the options say so.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn shot_folder(options: &Options, game: &str) -> PathBuf {
-    if !options.game_folders {
-        return options.folder.clone();
+pub fn shot_folder(options: &Options, game: &str, (year, month): (u16, u16)) -> PathBuf {
+    let mut folder = options.folder.clone();
+    if options.game_folders {
+        folder.push(game_folder(game));
     }
+    if options.month_folders {
+        folder.push(month_folder(year, month));
+    }
+    folder
+}
+
+/// The name of the folder for a month's screenshots: "2026-12".
+pub fn month_folder(year: u16, month: u16) -> String {
+    format!("{year:04}-{month:02}")
+}
+
+/// Whether `name` is a month's folder name, as [`month_folder`] makes.
+pub fn is_month_folder(name: &str) -> bool {
+    let b = name.as_bytes();
+    b.len() == 7
+        && b[4] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 4 || c.is_ascii_digit())
+        && matches!(name[5..].parse::<u8>(), Ok(1..=12))
+}
+
+/// The name of a game's folder: the game's name made fit for a folder.
+fn game_folder(game: &str) -> String {
     let mut name = clean_name(game, MAX_NAME);
     if name.is_empty() {
         name = "Desktop".to_owned();
@@ -423,7 +506,7 @@ pub fn shot_folder(options: &Options, game: &str) -> PathBuf {
     if numbered || matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
         name.push('_');
     }
-    options.folder.join(name)
+    name
 }
 
 /// A file name for a screenshot of `game` (a game's name, usually) taken
@@ -672,6 +755,17 @@ pub mod imp {
                 }
             }
         };
+        if options.area == Area::All {
+            let frame = capture_all()?;
+            let game = game_of(window);
+            let path = save(&frame, options, &game)?;
+            return Ok(Shot {
+                path,
+                game,
+                hdr: frame.hdr,
+                area: Area::All,
+            });
+        }
         let screen = capture(monitor)?;
         let cut = window
             .filter(|_| options.area == Area::Window)
@@ -683,7 +777,7 @@ pub mod imp {
             None => (screen, Area::Screen),
         };
         let game = game_of(window);
-        let path = save(&frame, &shot_folder(options, &game), &game)?;
+        let path = save(&frame, options, &game)?;
         Ok(Shot {
             path,
             game,
@@ -692,17 +786,19 @@ pub mod imp {
         })
     }
 
-    /// Saves `frame` into `folder`, which is made if need be, as a JPEG XR
-    /// file named after `game` and the time. Returns the file's path.
+    /// Saves `frame` as a JPEG XR file named after `game` and the time, in
+    /// the folder the options give for them (see `shot_folder`), which is
+    /// made if need be. Returns the file's path.
     /// The shutter sounds once the folder is there, before the file is
     /// encoded, so it comes right away but not for a capture that can't
     /// be kept.
-    pub fn save(frame: &Frame, folder: &Path, game: &str) -> Result<PathBuf, String> {
+    pub fn save(frame: &Frame, options: &Options, game: &str) -> Result<PathBuf, String> {
+        // SAFETY: fills a plain struct.
+        let now = unsafe { GetLocalTime() };
+        let folder = &shot_folder(options, game, (now.wYear, now.wMonth));
         std::fs::create_dir_all(folder)
             .map_err(|e| format!("Can't make {}: {e}", folder.display()))?;
         crate::capture::sound::shutter();
-        // SAFETY: fills a plain struct.
-        let now = unsafe { GetLocalTime() };
         let stem = file_stem(
             game,
             [
@@ -923,6 +1019,69 @@ pub mod imp {
     /// shows it and placed where the screen is on the desktop.
     pub fn capture(monitor: HMONITOR) -> Result<Frame, String> {
         capture_screen(monitor).map_err(|e| describe(&e))
+    }
+
+    /// Every screen's picture, each turned the way it shows it and
+    /// placed where the screen is on the desktop. They are captured at the
+    /// same time, so that a game on one screen and a chat on another match.
+    pub fn capture_screens() -> Result<Vec<(Frame, HMONITOR)>, String> {
+        // SAFETY: plain DXGI enumeration.
+        let monitors = unsafe { screens() }.map_err(|e| describe(&e))?;
+        // As numbers, as handles can't go to other threads; they stay valid
+        // as long as the screens are there.
+        let handles: Vec<isize> = monitors.iter().map(|m| m.0 as isize).collect();
+        let frames: Vec<Result<Frame, String>> = std::thread::scope(|scope| {
+            let threads: Vec<_> = handles
+                .iter()
+                .map(|&m| scope.spawn(move || capture(HMONITOR(m as *mut _))))
+                .collect();
+            threads
+                .into_iter()
+                .map(|t| {
+                    t.join()
+                        .unwrap_or_else(|_| Err("Couldn't capture a screen".to_owned()))
+                })
+                .collect()
+        });
+        frames
+            .into_iter()
+            .zip(monitors)
+            .map(|(frame, monitor)| frame.map(|f| (f, monitor)))
+            .collect()
+    }
+
+    /// All screens in one picture (see `stitch`).
+    pub fn capture_all() -> Result<Frame, String> {
+        let frames = capture_screens()?.into_iter().map(|(f, _)| f).collect();
+        super::stitch(frames).ok_or_else(|| "No screen found".to_owned())
+    }
+
+    /// The screens that show part of the desktop.
+    unsafe fn screens() -> windows::core::Result<Vec<HMONITOR>> {
+        // SAFETY: plain DXGI enumeration.
+        unsafe {
+            let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
+            let mut monitors = Vec::new();
+            let mut a = 0;
+            while let Ok(adapter) = factory.EnumAdapters1(a) {
+                let mut o = 0;
+                while let Ok(output) = adapter.EnumOutputs(o) {
+                    let desc = output.GetDesc()?;
+                    if desc.AttachedToDesktop.as_bool() && !monitors.contains(&desc.Monitor) {
+                        monitors.push(desc.Monitor);
+                    }
+                    o += 1;
+                }
+                a += 1;
+            }
+            if monitors.is_empty() {
+                return Err(windows::core::Error::new(
+                    DXGI_ERROR_UNSUPPORTED,
+                    "No screen found",
+                ));
+            }
+            Ok(monitors)
+        }
     }
 
     fn capture_screen(monitor: HMONITOR) -> windows::core::Result<Frame> {
@@ -1345,8 +1504,10 @@ mod tests {
             folder: PathBuf::from("shots"),
             area: Area::Window,
             game_folders: true,
+            month_folders: false,
+            delay: Default::default(),
         };
-        let folder = |options: &Options, game: &str| shot_folder(options, game);
+        let folder = |options: &Options, game: &str| shot_folder(options, game, (2026, 12));
         assert_eq!(folder(&options, "Some Game"), Path::new("shots/Some Game"));
         assert_eq!(folder(&options, "A/B: C."), Path::new("shots/A B C"));
         assert_eq!(folder(&options, "..."), Path::new("shots/Desktop"));
@@ -1359,6 +1520,74 @@ mod tests {
         );
         options.game_folders = false;
         assert_eq!(folder(&options, "Some Game"), Path::new("shots"));
+    }
+
+    #[test]
+    fn screens_are_put_together_where_they_are() {
+        let half = |v: u16| [v, v, v, HALF_FLOAT_ONE];
+        let screen = |left: i32, top: i32, width: usize, height: usize, v: u16, hdr: bool| Frame {
+            width,
+            height,
+            pixels: vec![half(v); width * height],
+            left,
+            top,
+            hdr,
+        };
+        // A 4 by 2 screen and a 2 by 3 one to its left, a row higher.
+        let all = stitch(vec![
+            screen(0, 0, 4, 2, 1, false),
+            screen(-2, -1, 2, 3, 2, true),
+        ])
+        .unwrap();
+        assert_eq!((all.left, all.top, all.width, all.height), (-2, -1, 6, 3));
+        assert!(all.hdr);
+        let at = |x: i32, y: i32| all.pixels[((y + 1) * 6 + x + 2) as usize][0];
+        assert_eq!(at(-2, -1), 2);
+        assert_eq!(at(-1, 1), 2);
+        assert_eq!(at(0, -1), 0);
+        assert_eq!(at(3, -1), 0);
+        assert_eq!(at(0, 0), 1);
+        assert_eq!(at(3, 1), 1);
+        // One screen is just that screen.
+        let one = stitch(vec![screen(5, 5, 2, 2, 3, false)]).unwrap();
+        assert_eq!((one.left, one.width, one.pixels[0][0]), (5, 2, 3));
+        assert!(stitch(Vec::new()).is_none());
+        // A region across both cuts from either.
+        let part = all
+            .crop(Rect {
+                left: -1,
+                top: 0,
+                right: 1,
+                bottom: 1,
+            })
+            .unwrap();
+        assert_eq!(part.pixels.iter().map(|p| p[0]).collect::<Vec<_>>(), [2, 1]);
+    }
+
+    #[test]
+    fn folder_per_month() {
+        let mut options = Options {
+            folder: PathBuf::from("shots"),
+            area: Area::Window,
+            game_folders: true,
+            month_folders: true,
+            delay: Default::default(),
+        };
+        assert_eq!(
+            shot_folder(&options, "Some Game", (2026, 3)),
+            Path::new("shots/Some Game/2026-03")
+        );
+        options.game_folders = false;
+        assert_eq!(
+            shot_folder(&options, "Some Game", (2026, 12)),
+            Path::new("shots/2026-12")
+        );
+        assert!(is_month_folder("2026-12"));
+        assert!(is_month_folder(&month_folder(2027, 1)));
+        assert!(!is_month_folder("2026-13"));
+        assert!(!is_month_folder("2026-00"));
+        assert!(!is_month_folder("Game 2026"));
+        assert!(!is_month_folder("2026_12"));
     }
 
     #[test]
