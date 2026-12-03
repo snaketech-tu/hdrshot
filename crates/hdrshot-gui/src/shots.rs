@@ -100,7 +100,7 @@ impl App {
             area: self.settings.screenshot_area,
             game_folders: self.settings.screenshot_game_folders,
             month_folders: self.settings.screenshot_month_folders,
-            delay: Duration::from_secs(self.settings.screenshot_delay.into()),
+            delay: Duration::from_secs(self.settings.screenshot_delay.min(60).into()),
         })
     }
 
@@ -176,7 +176,8 @@ impl App {
                 }
                 None => {
                     self.shots.record_note = Some(format!(
-                        "No buttons pressed. Hold {} to {} buttons together, then let go.",
+                        "No buttons came in time. Check that the controller is connected, \
+                         then hold {} or {} buttons together and let go.",
                         screenshot::Buttons::MIN,
                         screenshot::Buttons::MAX
                     ));
@@ -522,8 +523,9 @@ impl App {
                 })
                 .response
                 .on_hover_text(
-                    "Wait this long after a shortcut, the camera button or the tray menu \
-                     before taking the screenshot, e.g. to open a menu in the game first",
+                    "Wait this long after a shortcut, the controller, the camera button or \
+                     the tray menu before taking the screenshot, e.g. to open a menu in the \
+                     game first",
                 );
             ui.end_row();
 

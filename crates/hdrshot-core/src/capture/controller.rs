@@ -136,9 +136,12 @@ impl serde::Serialize for Buttons {
 
 #[cfg(feature = "serde")]
 impl<'de> serde::Deserialize<'de> for Buttons {
+    /// Never fails on the text, so that a shortcut saved by another version
+    /// can't lose the other settings saved with it: one it can't read is
+    /// the default.
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let text = String::deserialize(deserializer)?;
-        text.parse().map_err(serde::de::Error::custom)
+        Ok(text.parse().unwrap_or(Self::DEFAULT))
     }
 }
 
@@ -266,15 +269,13 @@ mod imp {
     /// How often a free slot is checked for a new controller. Reading one
     /// with nothing there is slow, so not every time.
     const LOOK_EVERY: Duration = Duration::from_secs(2);
-    /// XInput's code for a slot with no controller.
-    const NOT_CONNECTED: u32 = 1167;
 
     /// What a slot's controller holds; `None` with no controller there.
     fn read(pad: u32) -> Option<Buttons> {
         let mut state = XINPUT_STATE::default();
         // SAFETY: fills the struct passed.
-        let result = unsafe { XInputGetState(pad, &mut state) };
-        if result == NOT_CONNECTED || result != 0 {
+        // Anything but success, usually "not connected".
+        if unsafe { XInputGetState(pad, &mut state) } != 0 {
             return None;
         }
         let g = state.Gamepad;
@@ -285,8 +286,9 @@ mod imp {
         ))
     }
 
-    /// Reads all controllers until `done` says to stop, giving `seen` what
-    /// each holds; slots without a controller are looked at now and then.
+    /// Reads all controllers until `stop` is set or `seen` returns `true`,
+    /// giving `seen` what each holds (nothing for a slot without one).
+    /// Slots without a controller are only looked at now and then.
     fn poll(stop: &AtomicBool, mut seen: impl FnMut(usize, Buttons) -> bool) {
         let mut connected = [true; PADS as usize];
         let mut looked = Instant::now();

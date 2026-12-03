@@ -1463,6 +1463,27 @@ mod tests {
     }
 
     #[test]
+    fn controller_shortcut_is_saved_and_never_breaks_loading() {
+        use crate::screenshot::Buttons;
+        let mut s = Settings::default();
+        assert_eq!(s.controller_shortcut, Buttons::DEFAULT);
+        s.controller_shortcut = "LT+RT+Y".parse().unwrap();
+        s.screenshot_month_folders = true;
+        let saved = ron::to_string(&s).unwrap();
+        assert!(saved.contains("controller_shortcut:\"LT+RT+Y\""), "{saved}");
+        let back: Settings = ron::from_str(&saved).unwrap();
+        assert_eq!(back.controller_shortcut, s.controller_shortcut);
+        assert!(back.screenshot_month_folders);
+        // A shortcut this version can't read keeps the other settings.
+        let odd = saved.replace("\"LT+RT+Y\"", "\"Guide+Share\"");
+        let back: Settings = ron::from_str(&odd).unwrap();
+        assert_eq!(back.controller_shortcut, Buttons::DEFAULT);
+        assert!(back.screenshot_month_folders);
+        let off: Settings = serde_json::from_str(r#"{"controller_shortcut": "Off"}"#).unwrap();
+        assert!(off.controller_shortcut.is_off());
+    }
+
+    #[test]
     fn report_url_fills_in_the_version() {
         let url = report_url();
         assert!(

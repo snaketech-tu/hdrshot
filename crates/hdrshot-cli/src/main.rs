@@ -700,8 +700,8 @@ impl Shots {
         if args.shortcuts {
             if args.area == CaptureArea::Region {
                 return Err(
-                    "--area region: the screenshot shortcut takes a window or the \
-                            screen; --region-shortcut takes a region"
+                    "--area region: the screenshot shortcut takes a window, the screen \
+                     or all screens; --region-shortcut takes a region"
                         .to_owned(),
                 );
             }
@@ -712,7 +712,7 @@ impl Shots {
             {
                 return Err("--shortcuts: all shortcuts are off".to_owned());
             }
-            if main == region {
+            if main == region && main != ShortcutKeys::Off {
                 return Err(
                     "--region-shortcut: same as --screenshot-shortcut; choose another".to_owned(),
                 );

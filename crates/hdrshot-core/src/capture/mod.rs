@@ -216,7 +216,14 @@ pub const NOT_SUPPORTED: &str = "Screenshots need Windows";
 /// region overlay, dimmed.
 pub fn take(target: Target, options: &Options) -> Taken {
     check_folder(options)?;
-    std::thread::sleep(options.delay);
+    if !options.delay.is_zero() {
+        std::thread::sleep(options.delay);
+        // A region screenshot started meanwhile; this one would show its
+        // overlay, dimmed.
+        if region::showing() {
+            return Err("Not taken while a region is being chosen".to_owned());
+        }
+    }
     #[cfg(windows)]
     return imp::take(target, options);
     #[cfg(not(windows))]
@@ -1033,7 +1040,13 @@ pub mod imp {
         let frames: Vec<Result<Frame, String>> = std::thread::scope(|scope| {
             let threads: Vec<_> = handles
                 .iter()
-                .map(|&m| scope.spawn(move || capture(HMONITOR(m as *mut _))))
+                .map(|&m| {
+                    scope.spawn(move || {
+                        // Each thread sees screens in physical pixels too.
+                        dpi_aware();
+                        capture(HMONITOR(m as *mut _))
+                    })
+                })
                 .collect();
             threads
                 .into_iter()

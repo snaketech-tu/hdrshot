@@ -271,7 +271,10 @@ pub mod imp {
     struct Part {
         /// Where it is on the desktop.
         bounds: Rect,
-        /// Its preview as is and dimmed (see `fill_preview`).
+        /// Whether it showed HDR.
+        hdr: bool,
+        /// Its preview as is and dimmed (see `fill_preview`), until copied
+        /// to the overlay.
         bright: Vec<u32>,
         dim: Vec<u32>,
         /// Whether the mouse pointer is on it, so the hint shows there.
@@ -326,6 +329,7 @@ pub mod imp {
                 fill_preview(&frame.pixels, white, &mut bright, &mut dim);
                 Part {
                     bounds: frame.bounds(),
+                    hdr: frame.hdr,
                     bright,
                     dim,
                     pointer: *monitor == pointer,
@@ -343,7 +347,8 @@ pub mod imp {
         let front = unsafe { GetForegroundWindow() };
         let front_game = app_window(front).map(|window| (window, game_of(Some(window))));
         let windows = shown_windows();
-        let picked = match show(&frame, &parts, monitors, front) {
+        let screens: Vec<(Rect, bool)> = parts.iter().map(|p| (p.bounds, p.hdr)).collect();
+        let picked = match show(&frame, parts, monitors, front) {
             Ok(picked) => picked,
             Err(e) => return Some(Err(e)),
         };
@@ -368,9 +373,9 @@ pub mod imp {
                 let window = found.map(|(window, _)| window);
                 // The screen clicked on, which is taken when the window
                 // fills it or no window is there.
-                let screen = parts
+                let screen = screens
                     .iter()
-                    .map(|p| p.bounds)
+                    .map(|&(bounds, _)| bounds)
                     .find(|r| window_at(&[((), *r)], point).is_some())
                     .unwrap_or(frame.bounds());
                 match found.and_then(|(_, rect)| window_area(rect, screen)) {
@@ -379,7 +384,14 @@ pub mod imp {
                 }
             }
         };
-        let cut = part.and_then(|rect| frame.crop(rect));
+        let cut = part.and_then(|rect| frame.crop(rect)).map(|mut cut| {
+            // HDR when a screen it shows was.
+            let bounds = cut.bounds();
+            cut.hdr = screens
+                .iter()
+                .any(|&(screen, hdr)| hdr && screen.intersect(bounds).is_some());
+            cut
+        });
         let (frame, area) = match &cut {
             Some(cut) => (cut, area),
             None => (&frame, Area::Screen),
@@ -930,7 +942,7 @@ pub mod imp {
     /// front after, unless the user switched to another one.
     fn show(
         frame: &Frame,
-        parts: &[Part],
+        parts: Vec<Part>,
         monitors: Vec<HMONITOR>,
         front: HWND,
     ) -> Result<Pick, String> {
@@ -948,7 +960,7 @@ pub mod imp {
             // Black where no screen is.
             bright.fill(0);
             dim.fill(0);
-            for part in parts {
+            for part in &parts {
                 let x = (part.bounds.left - frame.left) as usize;
                 let y = (part.bounds.top - frame.top) as usize;
                 let w = part.bounds.width() as usize;
@@ -972,6 +984,8 @@ pub mod imp {
             .or(parts.first())
             .map_or(to_overlay(frame.bounds()), |p| to_overlay(p.bounds));
         let layout = parts.iter().map(|p| p.bounds).collect();
+        // The previews are in the canvases now.
+        drop(parts);
         // SAFETY: plain Win32 calls; the window and everything made for it
         // are destroyed before returning.
         unsafe {
