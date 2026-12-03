@@ -274,6 +274,9 @@ impl App {
         let card = visuals.faint_bg_color;
         let selection = visuals.selection.bg_fill.gamma_multiply(0.25);
         let hover = visuals.widgets.inactive.weak_bg_fill;
+        let edge = visuals.widgets.noninteractive.bg_stroke.color;
+        let accent_edge = theme::mix(edge, visuals.selection.bg_fill, 0.55);
+        let dark = visuals.dark_mode;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -293,14 +296,13 @@ impl App {
                     // The row's buttons take the hover from the row itself.
                     let pointed = ui.rect_contains_pointer(rect);
                     let selected = self.selection.contains(i);
-                    let fill = if selected {
-                        selection
-                    } else if pointed {
-                        hover
+                    let t = theme::fade(ui, row.id, pointed);
+                    let (fill, row_edge) = if selected {
+                        (selection, accent_edge)
                     } else {
-                        card
+                        (theme::mix(card, hover, t), theme::mix(edge, accent_edge, t))
                     };
-                    ui.painter().rect_filled(rect, 9.0, fill);
+                    theme::surface(ui.painter(), rect, 11.0, fill, row_edge, dark);
                     let outputs = match &entry.status {
                         Status::Done(outputs) if outputs.hdr.is_some() || outputs.sdr.is_some() => {
                             Some(outputs)
@@ -415,7 +417,7 @@ impl App {
                             ui.add_space(8.0);
                             // Sized to the two lines, so the row centers them.
                             let (name_font, detail_font) = (
-                                egui::FontId::proportional(13.5),
+                                egui::FontId::proportional(14.0),
                                 egui::FontId::proportional(12.0),
                             );
                             let height = ui.ctx().fonts_mut(|f| {
@@ -649,7 +651,7 @@ pub(crate) fn common_folder<'a>(dirs: &[&'a Path]) -> Option<&'a Path> {
 /// it opens the large preview.
 pub(crate) fn thumb_ui(ui: &mut egui::Ui, thumb: &Thumb, shown: Option<&Shown>) -> egui::Response {
     let box_size = Vec2::new(THUMB_SIZE.0 as f32, THUMB_SIZE.1 as f32);
-    let radius = 5.0;
+    let radius = 7.0;
     let (rect, response) = ui.allocate_exact_size(box_size, Sense::click());
     let Thumb::Ready { texture, .. } = thumb else {
         let visuals = ui.visuals();

@@ -404,7 +404,7 @@ impl App {
         let right_id = egui::Id::unique("header buttons width");
         let right = ui.data(|d| d.get_temp::<f32>(right_id)).unwrap_or(70.0);
         let toggle = screenshot::SUPPORTED.then(|| self.view_toggle_width(ui));
-        let font = theme::semibold(18.0);
+        let font = theme::semibold(19.0);
         let name_width = ui
             .painter()
             .layout_no_wrap("hdrshot".to_owned(), font.clone(), Color32::PLACEHOLDER)

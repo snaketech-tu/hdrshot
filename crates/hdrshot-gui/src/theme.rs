@@ -31,31 +31,32 @@ struct Palette {
     error: Color32,
 }
 
+// Slate with a blue cast and the teal of the icon's sky, as flat colors.
 const DARK: Palette = Palette {
-    panel: Color32::from_rgb(21, 24, 30),
-    card: Color32::from_rgb(29, 33, 41),
-    extreme: Color32::from_rgb(15, 17, 21),
-    inactive: Color32::from_rgb(38, 43, 53),
-    hovered: Color32::from_rgb(47, 53, 66),
-    active: Color32::from_rgb(56, 64, 80),
-    border: Color32::from_rgb(44, 50, 61),
-    text: Color32::from_rgb(230, 233, 239),
-    weak: Color32::from_rgb(154, 160, 170),
-    accent: Color32::from_rgb(31, 142, 241),
+    panel: Color32::from_rgb(12, 17, 24),
+    card: Color32::from_rgb(20, 28, 39),
+    extreme: Color32::from_rgb(8, 12, 18),
+    inactive: Color32::from_rgb(29, 40, 54),
+    hovered: Color32::from_rgb(39, 53, 71),
+    active: Color32::from_rgb(49, 66, 87),
+    border: Color32::from_rgb(33, 45, 60),
+    text: Color32::from_rgb(234, 239, 245),
+    weak: Color32::from_rgb(140, 154, 171),
+    accent: Color32::from_rgb(36, 136, 194),
     error: Color32::from_rgb(242, 104, 96),
 };
 
 const LIGHT: Palette = Palette {
-    panel: Color32::from_rgb(243, 245, 248),
+    panel: Color32::from_rgb(243, 246, 250),
     card: Color32::from_rgb(255, 255, 255),
     extreme: Color32::from_rgb(255, 255, 255),
-    inactive: Color32::from_rgb(232, 236, 241),
-    hovered: Color32::from_rgb(221, 227, 234),
-    active: Color32::from_rgb(208, 216, 226),
-    border: Color32::from_rgb(213, 219, 227),
-    text: Color32::from_rgb(27, 31, 39),
-    weak: Color32::from_rgb(89, 97, 112),
-    accent: Color32::from_rgb(15, 111, 216),
+    inactive: Color32::from_rgb(229, 236, 243),
+    hovered: Color32::from_rgb(216, 227, 238),
+    active: Color32::from_rgb(201, 215, 230),
+    border: Color32::from_rgb(213, 222, 232),
+    text: Color32::from_rgb(17, 29, 44),
+    weak: Color32::from_rgb(84, 99, 118),
+    accent: Color32::from_rgb(22, 114, 168),
     error: Color32::from_rgb(196, 43, 28),
 };
 
@@ -177,7 +178,7 @@ pub fn card<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R)
     egui::Frame::new()
         .fill(visuals.faint_bg_color)
         .stroke(visuals.widgets.noninteractive.bg_stroke)
-        .corner_radius(10.0)
+        .corner_radius(12.0)
         .inner_margin(egui::Margin::symmetric(14, 12))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -265,14 +266,14 @@ pub fn primary_button(text: &str) -> egui::Button<'static> {
             .color(Color32::WHITE),
     )
     .min_size(Vec2::new(150.0, BIG_HEIGHT))
-    .corner_radius(8.0)
+    .corner_radius(9.0)
 }
 
 /// A button as large as [`primary_button`], without the accent fill.
 pub fn secondary_button(text: &str) -> egui::Button<'static> {
     egui::Button::new(RichText::new(text.to_owned()).font(semibold(14.5)))
         .min_size(Vec2::new(90.0, BIG_HEIGHT))
-        .corner_radius(8.0)
+        .corner_radius(9.0)
 }
 
 /// Height of the main button and those beside it.
@@ -389,12 +390,11 @@ pub fn segmented<T: PartialEq + Copy>(
             *value = *option;
             changed = true;
         }
+        let t = fade(ui, id, response.hovered() && enabled);
         let fill = if selected {
             visuals.selection.bg_fill
-        } else if response.hovered() && enabled {
-            visuals.widgets.hovered.bg_fill
         } else {
-            Color32::TRANSPARENT
+            visuals.widgets.hovered.bg_fill.gamma_multiply(t)
         };
         let mut text = if selected {
             Color32::WHITE
@@ -415,67 +415,45 @@ pub fn segmented<T: PartialEq + Copy>(
     changed
 }
 
-/// A rounded button summing up one group of settings, with a chevron
-/// pointing up while its menu (`open`) shows. Accented ones stand out, for
-/// settings that differ from the usual.
-pub fn chip(ui: &mut egui::Ui, text: &str, open: bool, accented: bool) -> egui::Response {
-    let font = egui::FontId::proportional(12.0);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER);
-    let chevron = 8.0;
-    let size = Vec2::new(galley.size().x + chevron + 21.0, ROW_HEIGHT + 2.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let visuals = ui.visuals();
-    let enabled = ui.is_enabled();
-    let accent = visuals.selection.bg_fill;
-    let (fill, stroke) = if open || accented {
-        (accent.gamma_multiply(0.16), Stroke::new(1.0, accent))
-    } else if response.hovered() && enabled {
-        (
-            visuals.widgets.hovered.bg_fill,
-            visuals.widgets.noninteractive.bg_stroke,
-        )
-    } else {
-        (
-            visuals.faint_bg_color,
-            visuals.widgets.noninteractive.bg_stroke,
-        )
-    };
-    let mut text_color = visuals.text_color();
-    let mut weak = visuals.weak_text_color();
-    if !enabled {
-        text_color = text_color.gamma_multiply(0.45);
-        weak = weak.gamma_multiply(0.45);
-    }
-    let painter = ui.painter();
-    painter.rect(rect, size.y / 2.0, fill, stroke, StrokeKind::Inside);
-    let text_pos = egui::pos2(rect.left() + 9.0, rect.center().y - galley.size().y / 2.0);
-    painter.galley_with_override_text_color(text_pos, galley, text_color);
-    let center = egui::pos2(rect.right() - 7.0 - chevron / 2.0, rect.center().y);
-    icons::chevron(painter, center, chevron, open, Stroke::new(1.5, weak));
-    focus_ring(ui, &response, size.y / 2.0);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
 /// A square button with a drawn icon (see [`icons`]), as the bundled
 /// fonts have no icon glyphs.
 pub fn icon_button(ui: &mut egui::Ui, paint: icons::Icon) -> egui::Response {
     let size = Vec2::splat(ROW_HEIGHT + 4.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let t = fade(ui, response.id, response.hovered());
     let visuals = ui.visuals();
-    let fill = if response.hovered() {
-        visuals.widgets.hovered.bg_fill
-    } else {
-        visuals.widgets.inactive.bg_fill
-    };
-    let color = if response.hovered() {
-        visuals.strong_text_color()
-    } else {
-        visuals.text_color()
-    };
+    let fill = mix(
+        visuals.widgets.inactive.bg_fill,
+        visuals.widgets.hovered.bg_fill,
+        t,
+    );
+    let color = mix(visuals.text_color(), visuals.strong_text_color(), t);
     ui.painter().rect_filled(rect, RADIUS, fill);
     paint(ui.painter(), rect.shrink(8.0), color);
+    focus_ring(ui, &response, f32::from(RADIUS));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// The camera button: an [`icon_button`] filled with the warm yellow of
+/// the icon's sun, so taking a screenshot is the action that stands out.
+pub fn capture_button(ui: &mut egui::Ui, paint: icons::Icon) -> egui::Response {
+    let size = Vec2::splat(ROW_HEIGHT + 4.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let t = fade(ui, response.id, response.hovered());
+    let (fill, hover) = if ui.visuals().dark_mode {
+        (
+            Color32::from_rgb(242, 204, 104),
+            Color32::from_rgb(250, 220, 140),
+        )
+    } else {
+        (
+            Color32::from_rgb(240, 196, 76),
+            Color32::from_rgb(228, 180, 52),
+        )
+    };
+    let ink = Color32::from_rgb(46, 36, 10);
+    ui.painter().rect_filled(rect, RADIUS, mix(fill, hover, t));
+    paint(ui.painter(), rect.shrink(8.0), ink);
     focus_ring(ui, &response, f32::from(RADIUS));
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -484,14 +462,13 @@ pub fn icon_button(ui: &mut egui::Ui, paint: icons::Icon) -> egui::Response {
 /// actions on a file's row.
 pub fn small_icon_button(ui: &mut egui::Ui, paint: icons::Icon) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+    let t = fade(ui, response.id, response.hovered());
     let visuals = ui.visuals();
-    let color = if response.hovered() {
+    if t > 0.0 {
         ui.painter()
-            .rect_filled(rect, 6.0, visuals.widgets.hovered.bg_fill);
-        visuals.strong_text_color()
-    } else {
-        visuals.text_color()
-    };
+            .rect_filled(rect, 6.0, visuals.widgets.hovered.bg_fill.gamma_multiply(t));
+    }
+    let color = mix(visuals.text_color(), visuals.strong_text_color(), t);
     paint(ui.painter(), rect.shrink(6.0), color);
     focus_ring(ui, &response, 6.0);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -506,13 +483,14 @@ pub fn icon_text_button(ui: &mut egui::Ui, paint: icons::Icon, text: &str) -> eg
     let icon = 12.0;
     let size = Vec2::new(galley.size().x + icon + 6.0 + 20.0, ROW_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let visuals = ui.visuals();
     let enabled = ui.is_enabled();
-    let fill = if response.hovered() && enabled {
-        visuals.widgets.hovered.bg_fill
-    } else {
-        visuals.widgets.inactive.bg_fill
-    };
+    let t = fade(ui, response.id, response.hovered() && enabled);
+    let visuals = ui.visuals();
+    let fill = mix(
+        visuals.widgets.inactive.bg_fill,
+        visuals.widgets.hovered.bg_fill,
+        t,
+    );
     let mut color = visuals.text_color();
     if !enabled {
         color = color.gamma_multiply(0.45);
@@ -541,4 +519,187 @@ pub fn section(ui: &mut egui::Ui, text: &str) {
             .font(semibold(12.5))
             .color(ui.visuals().weak_text_color()),
     );
+}
+
+/// How long hover effects take to fade in and out, in seconds.
+const FADE: f32 = 0.12;
+
+/// How far the widget `id` has faded towards its hovered look, from 0 to 1.
+pub fn fade(ui: &egui::Ui, id: egui::Id, hovered: bool) -> f32 {
+    ui.ctx()
+        .animate_bool_with_time(id.with("hover fade"), hovered, FADE)
+}
+
+/// The color `t` of the way from `a` to `b`.
+pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    a.lerp_to_gamma(b, t.clamp(0.0, 1.0))
+}
+
+/// A raised surface, such as a file's row or a screenshot's tile: `fill`
+/// with a hairline edge in `edge`. In the dark theme a faint light line
+/// along the top edge lifts it off the window; in the light theme a small
+/// shadow does.
+pub fn surface(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    radius: f32,
+    fill: Color32,
+    edge: Color32,
+    dark: bool,
+) {
+    if !dark {
+        let shadow = egui::Shadow {
+            offset: [0, 1],
+            blur: 3,
+            spread: 0,
+            color: Color32::from_black_alpha(14),
+        };
+        painter.add(shadow.as_shape(rect, radius));
+    }
+    painter.rect(
+        rect,
+        radius,
+        fill,
+        Stroke::new(1.0, edge),
+        StrokeKind::Inside,
+    );
+    if dark {
+        let y = rect.top() + 1.5;
+        painter.line_segment(
+            [
+                egui::pos2(rect.left() + radius, y),
+                egui::pos2(rect.right() - radius, y),
+            ],
+            Stroke::new(1.0, Color32::from_white_alpha(7)),
+        );
+    }
+}
+
+/// One part of a [`strip`]: a small label over its value.
+pub struct StripItem {
+    pub label: &'static str,
+    pub value: String,
+    /// Shows the value in the accent color, for settings that need a look.
+    pub accented: bool,
+    /// Its menu is open.
+    pub open: bool,
+}
+
+/// Height of a [`strip`].
+pub const STRIP_HEIGHT: f32 = 42.0;
+
+/// A row of settings in one rounded box, split by thin lines, each part a
+/// small label over its value; each part is a button. The parts share the
+/// width by how long their values are, and values too long for a narrow
+/// window end in "…".
+pub fn strip(ui: &mut egui::Ui, items: &[StripItem]) -> Vec<egui::Response> {
+    let pad = 10.0;
+    let label_font = FontId::proportional(10.5);
+    let value_font = FontId::proportional(12.5);
+    let enabled = ui.is_enabled();
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, STRIP_HEIGHT), Sense::hover());
+    let base_id = ui.scope_id().with("strip");
+    let natural: Vec<f32> = items
+        .iter()
+        .map(|item| {
+            let measure = |text: &str, font: &FontId| {
+                ui.painter()
+                    .layout_no_wrap(text.to_owned(), font.clone(), Color32::PLACEHOLDER)
+                    .size()
+                    .x
+            };
+            measure(&item.value, &value_font).max(measure(item.label, &label_font)) + 2.0 * pad
+        })
+        .collect();
+    let total: f32 = natural.iter().sum();
+    // Extra room goes to every part alike; missing room comes off the
+    // widest ones first.
+    let widths: Vec<f32> = if total <= width {
+        let extra = (width - total) / items.len().max(1) as f32;
+        natural.iter().map(|w| w + extra).collect()
+    } else {
+        let mut cap = natural.iter().cloned().fold(0.0_f32, f32::max);
+        let fits = |cap: f32| natural.iter().map(|w| w.min(cap)).sum::<f32>() <= width;
+        while cap > 40.0 && !fits(cap) {
+            cap -= 1.0;
+        }
+        natural.iter().map(|w| w.min(cap)).collect()
+    };
+    let visuals = ui.visuals().clone();
+    let edge = visuals.widgets.noninteractive.bg_stroke.color;
+    let radius = 10.0;
+    surface(
+        ui.painter(),
+        rect,
+        radius,
+        visuals.faint_bg_color,
+        edge,
+        visuals.dark_mode,
+    );
+    let mut responses = Vec::new();
+    let mut x = rect.left();
+    let count = items.len();
+    for (index, (item, w)) in items.iter().zip(widths).enumerate() {
+        let part = egui::Rect::from_min_size(egui::pos2(x, rect.top()), Vec2::new(w, STRIP_HEIGHT));
+        x += w;
+        let response = ui.interact(part, base_id.with(index), Sense::click());
+        let t = fade(
+            ui,
+            response.id,
+            (response.hovered() && enabled) || item.open,
+        );
+        let corner = |first: bool, last: bool| egui::CornerRadius {
+            nw: if first { radius as u8 } else { 0 },
+            sw: if first { radius as u8 } else { 0 },
+            ne: if last { radius as u8 } else { 0 },
+            se: if last { radius as u8 } else { 0 },
+        };
+        let painter = ui.painter();
+        if t > 0.0 {
+            painter.rect_filled(
+                part.shrink(1.0),
+                corner(index == 0, index + 1 == count),
+                visuals.widgets.hovered.bg_fill.gamma_multiply(t),
+            );
+        }
+        if index > 0 {
+            painter.line_segment(
+                [
+                    egui::pos2(part.left(), part.top() + 9.0),
+                    egui::pos2(part.left(), part.bottom() - 9.0),
+                ],
+                Stroke::new(1.0, edge),
+            );
+        }
+        let mut weak = visuals.weak_text_color();
+        let mut value = if item.accented {
+            visuals.selection.bg_fill
+        } else {
+            visuals.text_color()
+        };
+        if !enabled {
+            weak = weak.gamma_multiply(0.45);
+            value = value.gamma_multiply(0.45);
+        }
+        let max = (w - 2.0 * pad).max(10.0);
+        let elided = |text: &str, font: &FontId, color: Color32| {
+            let mut job =
+                egui::text::LayoutJob::simple_singleline(text.to_owned(), font.clone(), color);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(max);
+            painter.layout_job(job)
+        };
+        let label = elided(item.label, &label_font, weak);
+        let shown = elided(&item.value, &value_font, value);
+        let top = part.center().y - (label.size().y + 1.0 + shown.size().y) / 2.0;
+        painter.galley(egui::pos2(part.left() + pad, top), label.clone(), weak);
+        painter.galley(
+            egui::pos2(part.left() + pad, top + label.size().y + 1.0),
+            shown,
+            value,
+        );
+        focus_ring(ui, &response, 6.0);
+        responses.push(response.on_hover_cursor(egui::CursorIcon::PointingHand));
+    }
+    responses
 }
