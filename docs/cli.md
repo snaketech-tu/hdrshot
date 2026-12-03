@@ -93,6 +93,7 @@ values are in nits and must be above 0.
 | `--avif-speed <0-10>` | AVIF encoder speed (default 8); 0 is slowest with the smallest file, 10 is fastest |
 | `--avif-420` | Store AVIF color at half resolution (4:2:0): smaller, but colored text and thin colored edges get softer |
 | `--for-discord` | Leave `cICP` and `mDCV` out of HDR PNGs so Discord shows them correctly. Windows Photos and most HDR viewers then show them in SDR |
+| `--png-16bit` | Keep all 16 bits of brightness steps in HDR PNGs instead of 10, the precision HDR screens show. The files get about twice as large |
 
 ## SDR image
 
@@ -132,13 +133,15 @@ screenshot is SDR and hdrshot says so.
 | Option | Effect |
 | --- | --- |
 | `--capture` | Take an HDR screenshot now and convert it. Run from a terminal, the window in front is the terminal, so give `--delay` or `--area screen` |
-| `--area <window\|screen\|region>` | What `--capture` and the screenshot shortcut take (default `window`): the window in front, the whole screen it is on, or a region: the screen with the mouse pointer freezes, drag a box or click a window, Escape cancels |
-| `--delay <SECONDS>` | Wait this long before `--capture` (default 0) |
+| `--area <window\|screen\|all\|region>` | What `--capture` and the screenshot shortcut take (default `window`): the window in front, the whole screen it is on, all screens in one picture, or a region: all screens freeze, drag a box (also across screens) or click a window, Escape cancels |
+| `--delay <SECONDS>` | Wait this long before `--capture`, and with `--shortcuts` after each press (default 0) |
 | `--shortcuts` | Keep running and take a screenshot whenever a shortcut is pressed, also in games, until Ctrl+C. Each is converted, copied and shown as asked |
 | `--screenshot-shortcut <KEYS>` | The screenshot shortcut with `--shortcuts`: `ctrl-shift-prtscn` (default), `ctrl-prtscn`, `shift-prtscn`, `ctrl-alt-prtscn` or `off` |
 | `--region-shortcut <KEYS>` | The region shortcut with `--shortcuts`, from the same choices (default `ctrl-alt-prtscn`); it can't be the same as the screenshot shortcut |
+| `--controller-shortcut <BUTTONS>` | The buttons on a game controller that take a screenshot with `--shortcuts` (default `view+rb`): two or three of `a`, `b`, `x`, `y`, `lb`, `rb`, `lt`, `rt`, `view`, `menu`, `ls`, `rs`, `up`, `down`, `left`, `right` joined with `+`, or `off` |
 | `--screenshot-dir <FOLDER>` | Save screenshots in this folder (default `Pictures\hdrshot`) |
 | `--no-game-folders` | Save screenshots in the folder itself, not in a subfolder per game |
+| `--month-folders` | Save screenshots in a subfolder per month, such as `2026-12`, inside the game's subfolder |
 | `--screenshot-output <both\|hdr\|sdr>` | What screenshots become (default: as for other images) |
 | `--screenshot-format <png\|avif\|ultrahdr>` | HDR format of screenshots (default: `--format`) |
 | `--screenshot-sdr-format <png\|jpeg>` | SDR format of screenshots (default: `--sdr-format`) |

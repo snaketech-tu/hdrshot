@@ -4,6 +4,23 @@
 
 ### Added
 
+- Controller shortcut: on a game controller, hold **View** and press **RB**
+  to take a screenshot, also while a game is in front. **Controller** under
+  **Screenshots** in Settings learns other buttons (two or three held
+  together) or turns it off; on the command line, `--controller-shortcut`
+  with `--shortcuts`. Works with Xbox controllers and most others for PC.
+- **All screens** under **Capture** saves every screen in one picture
+  (`--area all`). Region screenshots now freeze all screens, so a box can
+  reach across monitors; clicking the desktop saves the screen clicked.
+- **Save in a folder per month** puts screenshots in a folder such as
+  `2026-12`, inside the game's folder when there is one
+  (`--month-folders`). The Screenshots gallery and Ctrl+V find them there.
+- **Wait** under **Screenshots** in Settings waits 1, 3, 5 or 10 seconds
+  before each screenshot. `--delay` on the command line now also applies to
+  each press with `--shortcuts`.
+- **Full 16-bit HDR PNG** under **Output** in Settings (`--png-16bit`)
+  keeps all 16 bits of precision in HDR PNGs instead of 10.
+
 - The command line takes HDR screenshots on Windows, like the desktop app:
   `--capture` takes one now (`--area window`, `screen` or `region`, with
   `--delay`), and `--shortcuts` keeps running with the screenshot and region

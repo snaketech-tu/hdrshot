@@ -69,6 +69,11 @@ pub fn write_hdr_png<W: Write>(
 ) -> Result<()> {
     let sdr = &sdr.for_image(image);
     let transform = HdrTransform::new(image, hdr);
+    let bits = if hdr.full_precision {
+        16
+    } else {
+        HDR_SIGNIFICANT_BITS
+    };
     let channels = if image.alpha.is_some() { 4 } else { 3 };
     let mut data = vec![0u8; image.pixels.len() * 2 * channels];
     let brightest: Vec<f32> = data
@@ -77,7 +82,7 @@ pub fn write_hdr_png<W: Write>(
         .map(|(out, &p)| {
             let rgb = transform.nits(p);
             for (i, c) in rgb.into_iter().enumerate() {
-                let v = quantize_pq(pq_encode(c));
+                let v = quantize_pq(pq_encode(c), bits);
                 out[i * 2..i * 2 + 2].copy_from_slice(&v.to_be_bytes());
             }
             rgb.into_iter().fold(0.0, f32::max)
@@ -115,9 +120,11 @@ pub fn write_hdr_png<W: Write>(
         writer.write_chunk(png::chunk::ChunkType(*b"cICP"), &[9, 16, 0, 1])?;
     }
     // sBIT: the samples carry only this many significant bits.
-    let bits = HDR_SIGNIFICANT_BITS as u8;
-    let sbit = [bits, bits, bits, 16];
-    writer.write_chunk(png::chunk::sBIT, &sbit[..channels])?;
+    if bits < 16 {
+        let bits = bits as u8;
+        let sbit = [bits, bits, bits, 16];
+        writer.write_chunk(png::chunk::sBIT, &sbit[..channels])?;
+    }
     // mDCV: BT.2020 primaries and D65 white in units of 0.00002, then the
     // display's peak and minimum luminance in units of 0.0001 nits.
     let mut mdcv = Vec::with_capacity(24);
@@ -249,13 +256,14 @@ fn max_content_light_level(brightest: &mut [f32]) -> f32 {
 /// about half the size.
 pub(crate) const HDR_SIGNIFICANT_BITS: u32 = 10;
 
-/// Round a 0..1 PQ signal to [`HDR_SIGNIFICANT_BITS`] and store it as a
-/// 16-bit sample. The steps are multiples of 64 on the 16-bit scale, so
+/// Round a 0..1 PQ signal to `bits` of precision ([`HDR_SIGNIFICANT_BITS`]
+/// unless all 16 are kept) and store it as a 16-bit sample. With 10 bits
+/// the steps are multiples of 64 on the 16-bit scale, so
 /// viewers that read the sample as `v / 65535` (most ignore `sBIT`) get the
 /// signal to within half a step, with no overall brightness shift.
-fn quantize_pq(signal: f32) -> u16 {
-    let step = 1u32 << (16 - HDR_SIGNIFICANT_BITS);
-    let max_code = (1u32 << HDR_SIGNIFICANT_BITS) - 1;
+fn quantize_pq(signal: f32, bits: u32) -> u16 {
+    let step = 1u32 << (16 - bits);
+    let max_code = (1u32 << bits) - 1;
     let code = ((signal * 65535.0 / step as f32).round() as u32).min(max_code);
     (code * step) as u16
 }
@@ -497,16 +505,42 @@ mod tests {
 
     #[test]
     fn pq_is_rounded_to_ten_bits_on_the_16_bit_scale() {
-        assert_eq!(quantize_pq(0.0), 0);
-        assert_eq!(quantize_pq(1.0), 1023 << 6);
+        assert_eq!(quantize_pq(0.0, HDR_SIGNIFICANT_BITS), 0);
+        assert_eq!(quantize_pq(1.0, HDR_SIGNIFICANT_BITS), 1023 << 6);
         for i in 0..=1000 {
             let signal = i as f32 / 1000.0;
-            let v = quantize_pq(signal);
+            let v = quantize_pq(signal, HDR_SIGNIFICANT_BITS);
             assert_eq!(v % 64, 0);
             // Within half a 10-bit step, except at the very top where the
             // last step is cut off.
             assert!((f32::from(v) - signal * 65535.0).abs() <= 32.0 || v == 1023 << 6);
         }
+    }
+
+    #[test]
+    fn full_precision_keeps_all_16_bits() {
+        assert_eq!(quantize_pq(1.0, 16), 65535);
+        assert_eq!(quantize_pq(0.5, 16), 32768);
+        // 100 nits, which isn't on the 10-bit grid.
+        let img = image(vec![[1.25; 3]], 1);
+        let levels = light_levels(&img);
+        let mut bytes = Vec::new();
+        write_hdr_png(
+            &img,
+            &levels,
+            &HdrOptions {
+                full_precision: true,
+                ..Default::default()
+            },
+            &SdrOptions::default(),
+            &mut bytes,
+        )
+        .unwrap();
+        let (info, data) = read_png(&bytes);
+        assert!(info.sbit.is_none());
+        let sample = u16::from_be_bytes([data[0], data[1]]);
+        assert_eq!(sample, (pq_encode(100.0) * 65535.0).round() as u16);
+        assert_ne!(sample % 64, 0);
     }
 
     #[test]

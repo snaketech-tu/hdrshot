@@ -97,6 +97,10 @@ pub struct HdrOptions {
     /// saved file itself correctly. Windows Photos and most HDR viewers
     /// need `cICP` and show such a PNG in SDR. Other formats ignore it.
     pub for_discord: bool,
+    /// Keep all 16 bits of PQ precision in HDR PNGs instead of 10, the
+    /// precision HDR10 displays show. The files are about twice as large
+    /// for a difference nobody sees. Other formats ignore it.
+    pub full_precision: bool,
 }
 
 /// Settings for the tone-mapped SDR output.

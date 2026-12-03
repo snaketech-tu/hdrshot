@@ -12,32 +12,47 @@ JPEG XR file, the format Game Bar uses, and then converted right away like a
 new file in the watch folder.
 
 - **The shortcut.** Press **Ctrl+Shift+PrtScn** in a game to save its
-  window. The shortcut works while hdrshot is open or running in the tray,
+  window, or on a game controller, hold **View** and press **RB**. The shortcut works while hdrshot is open or running in the tray,
   not while it is closed. The first time the window opens, a card in the
   empty window explains this and offers **Keep in tray and start with
   Windows**, which turns on both settings under Background; **Not now**
   hides it for good.
 - **Capture**, under **Screenshots** in Settings, picks what the shortcut
   saves: **Game window** (the default) saves the window in front, usually
-  the game, and **Whole screen** saves the screen that window is on. The
-  camera button at the top of the window takes what is behind it, after
-  the window gets out of the way, and **Take an HDR screenshot** in the
-  tray icon's menu always takes the whole screen the mouse pointer is on.
+  the game, **Whole screen** saves the screen that window is on, and **All
+  screens** saves every screen in one picture, placed as in Windows'
+  display settings. The camera button at the top of the window takes what
+  is behind it, after the window gets out of the way, and **Take an HDR
+  screenshot** in the tray icon's menu takes the whole screen the mouse
+  pointer is on (or all screens with **All screens**).
   You can also pick another shortcut (Ctrl+PrtScn, Shift+PrtScn or
   Ctrl+Alt+PrtScn) or turn it off. Ctrl+Alt+PrtScn is the region
   shortcut's default, so taking it for this one means choosing another
   region shortcut. (If you had it here in 2.4.0, the region shortcut
   starts as Ctrl+Shift+PrtScn.)
+- **Controller.** **Controller** under **Screenshots** in Settings shows
+  the buttons that take a screenshot on a game controller: **View + RB**
+  by default. **Change** learns new ones: hold two or three buttons
+  together and let go. **Turn off** turns it off. It works with Xbox
+  controllers and most others made for PC; PlayStation controllers work
+  through Steam Input or similar tools. The Xbox button can't be used, as
+  Windows keeps it for Game Bar.
+- **Wait.** **Wait** under **Screenshots** in Settings waits 1, 3, 5 or
+  10 seconds after a shortcut, the controller, the camera button or the
+  tray menu before taking the screenshot, for example to open a menu in
+  the game first.
 - **Region.** A second shortcut, **Ctrl+Alt+PrtScn** by default, freezes
-  the screen the mouse pointer is on. Drag a box around the part you want
-  to save just that part in HDR, or click a window to save that window.
+  all screens. Drag a box around the part you want to save just that part
+  in HDR, also across two screens, or click a window to save that window,
+  or the desktop to save that screen.
   Escape or a right click cancels. **Take a region screenshot** in the tray
   icon's menu does the same. **Region shortcut** under **Screenshots** in
   Settings changes it or turns it off; it can't be the same as the
   screenshot shortcut.
 - **Where they go.** Screenshots are saved in `Pictures\hdrshot`, in a
   folder per game (**Save in a folder per game**, on by default), named
-  after the game and the time. **Save in** chooses another folder.
+  after the game and the time. **Save in a folder per month** adds a
+  folder per month, such as `2026-12`, inside the game's folder. **Save in** chooses another folder.
 - **Screenshot output.** Screenshots have their own output choice in
   Settings: an HDR format and an SDR format, as for converting, or **Same
   as converting** to follow the batch settings. So screenshots can always
@@ -96,6 +111,10 @@ new file in the watch folder.
   the `cICP` and `mDCV` chunks, like the Discord copy, for uploading the
   saved files to Discord yourself. Windows Photos and most HDR viewers then
   show them in SDR only, so it is off by default.
+- **Full 16-bit HDR PNG**, under **Output** in Settings, keeps all 16 bits
+  of brightness steps in HDR PNGs. By default hdrshot keeps 10, the
+  precision HDR screens show, which makes the files about half the size
+  with no visible difference. Off by default.
 - **SDR format** **JPEG** saves the SDR image as a JPEG, a fraction of
   the PNG's size, for chats and forums that don't show HDR. JPEG has no
   transparency, so transparent areas are shown over black.

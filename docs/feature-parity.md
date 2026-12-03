@@ -22,6 +22,7 @@ feature lives when it isn't a saved setting.
 | AVIF encoder speed | `--avif-speed` | `avif_speed` |
 | AVIF 4:2:0 color | `--avif-420` | `avif_420` |
 | Discord-compatible HDR PNG | `--for-discord` | `discord_png` |
+| Full 16-bit HDR PNG | `--png-16bit` | `hdr_png_16bit` |
 | SDR format | `--sdr-format` | `sdr_format` |
 | JPEG quality | `--jpeg-quality` | `jpeg_quality` |
 | Output folder | `--output` | `save_to_folder`, `output_dir`, `recent_dirs` |
@@ -47,13 +48,15 @@ feature lives when it isn't a saved setting.
 | Feature | Command line | Desktop app |
 | --- | --- | --- |
 | Take a screenshot now | `--capture` | Camera button, tray menu |
-| Window, whole screen or region | `--area` | `screenshot_area`, region shortcut |
-| Wait before taking it | `--delay` | Camera button (waits for the window to get out of the way) |
+| Window, whole screen, all screens or region | `--area` | `screenshot_area`, region shortcut |
+| Wait before taking it | `--delay` | `screenshot_delay` |
 | Shortcuts that work in games | `--shortcuts` | Registered while the app runs |
 | Screenshot shortcut | `--screenshot-shortcut` | `screenshot_shortcut` |
 | Region shortcut | `--region-shortcut` | `region_shortcut` |
+| Controller shortcut | `--controller-shortcut` | `controller_shortcut` |
 | Screenshot folder | `--screenshot-dir` | `screenshot_dir` |
 | A folder per game | `--no-game-folders` | `screenshot_game_folders` |
+| A folder per month | `--month-folders` | `screenshot_month_folders` |
 | Screenshot output | `--screenshot-output` | `screenshot_mode` |
 | Screenshot HDR format | `--screenshot-format` | `screenshot_hdr_format` |
 | Screenshot SDR format | `--screenshot-sdr-format` | `screenshot_sdr_format` |

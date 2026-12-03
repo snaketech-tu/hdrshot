@@ -236,9 +236,9 @@ impl App {
         ui.end_row();
     }
 
-    /// The AVIF and JPEG encoder settings: rows of the Settings page's
-    /// output grid, as the command line's `--avif-quality`, `--avif-speed`,
-    /// `--avif-420` and `--jpeg-quality`.
+    /// The PNG, AVIF and JPEG encoder settings: rows of the Settings page's
+    /// output grid, as the command line's `--png-16bit`, `--avif-quality`,
+    /// `--avif-speed`, `--avif-420` and `--jpeg-quality`.
     fn quality_rows(&mut self, ui: &mut egui::Ui) {
         let s = &mut self.settings;
         let avif = s.mode != Mode::Sdr && s.hdr_format == Format::Avif
@@ -247,7 +247,22 @@ impl App {
         let jpeg = s.mode != Mode::Hdr && s.sdr_format == SdrKind::Jpeg
             || s.screenshot_mode.is_some_and(|m| m != Mode::Hdr)
                 && s.screenshot_sdr_format == SdrKind::Jpeg;
+        let png = s.mode != Mode::Sdr && s.hdr_format == Format::Png
+            || s.screenshot_mode.is_some_and(|m| m != Mode::Sdr)
+                && s.screenshot_hdr_format == Format::Png;
         let defaults = AvifOptions::default();
+
+        ui.label("");
+        ui.add_enabled(
+            png,
+            egui::Checkbox::new(&mut s.hdr_png_16bit, "Full 16-bit HDR PNG"),
+        )
+        .on_hover_text(
+            "Keep all 16 bits of brightness steps instead of 10, the precision HDR \
+             screens show. The files get about twice as large for a difference you \
+             won't see; for editing, the JPEG XR original keeps everything anyway.",
+        );
+        ui.end_row();
 
         theme::row_label(ui, "AVIF quality");
         ui.add_enabled_ui(avif, |ui| {
@@ -778,6 +793,14 @@ pub(crate) struct Settings {
     pub(crate) screenshot_area: screenshot::Area,
     /// Save screenshots in a subfolder per game.
     pub(crate) screenshot_game_folders: bool,
+    /// Save screenshots in a subfolder per month, inside the game's.
+    pub(crate) screenshot_month_folders: bool,
+    /// Seconds to wait before taking a screenshot, 0 for none.
+    pub(crate) screenshot_delay: u8,
+    /// The buttons on a game controller that take a screenshot (Windows).
+    pub(crate) controller_shortcut: screenshot::Buttons,
+    /// Keep all 16 bits of precision in HDR PNGs instead of 10.
+    pub(crate) hdr_png_16bit: bool,
     /// The view shown last: the file list or the Screenshots view.
     pub(crate) view: View,
     /// What screenshots are converted to; `None` is the same as other
@@ -1019,6 +1042,10 @@ impl Default for Settings {
             screenshot_dir: None,
             screenshot_area: screenshot::Area::Window,
             screenshot_game_folders: true,
+            screenshot_month_folders: false,
+            screenshot_delay: 0,
+            controller_shortcut: screenshot::Buttons::DEFAULT,
+            hdr_png_16bit: false,
             view: View::Files,
             screenshot_mode: None,
             screenshot_hdr_format: Format::Png,
@@ -1433,6 +1460,27 @@ mod tests {
         );
         let back: Settings = ron::from_str(&saved).unwrap();
         assert_eq!(back.region_shortcut, Some(Shortcut::ShiftPrintScreen));
+    }
+
+    #[test]
+    fn controller_shortcut_is_saved_and_never_breaks_loading() {
+        use crate::screenshot::Buttons;
+        let mut s = Settings::default();
+        assert_eq!(s.controller_shortcut, Buttons::DEFAULT);
+        s.controller_shortcut = "LT+RT+Y".parse().unwrap();
+        s.screenshot_month_folders = true;
+        let saved = ron::to_string(&s).unwrap();
+        assert!(saved.contains("controller_shortcut:\"LT+RT+Y\""), "{saved}");
+        let back: Settings = ron::from_str(&saved).unwrap();
+        assert_eq!(back.controller_shortcut, s.controller_shortcut);
+        assert!(back.screenshot_month_folders);
+        // A shortcut this version can't read keeps the other settings.
+        let odd = saved.replace("\"LT+RT+Y\"", "\"Guide+Share\"");
+        let back: Settings = ron::from_str(&odd).unwrap();
+        assert_eq!(back.controller_shortcut, Buttons::DEFAULT);
+        assert!(back.screenshot_month_folders);
+        let off: Settings = serde_json::from_str(r#"{"controller_shortcut": "Off"}"#).unwrap();
+        assert!(off.controller_shortcut.is_off());
     }
 
     #[test]

@@ -256,7 +256,7 @@ fn capture_folders_in(videos: &Path) -> Vec<CaptureFolder> {
 pub(crate) fn recent_capture(own: Option<&Path>, max_age: std::time::Duration) -> Option<PathBuf> {
     let folders = capture_folders().iter().map(|f| (f.dir.as_path(), f.depth));
     let (time, path) = folders
-        .chain(own.map(|dir| (dir, 1)))
+        .chain(own.map(|dir| (dir, 2)))
         .filter_map(|(dir, depth)| newest_jxr(dir, depth))
         .max()?;
     let age = SystemTime::now().duration_since(time).unwrap_or_default();

@@ -326,4 +326,25 @@ fn shortcut_choices_are_checked() {
     ]);
     assert_eq!(out.status.code(), Some(2));
     assert!(text(&out.stderr).contains("same as"));
+    let out = hdrshot(args![
+        "--shortcuts",
+        "--screenshot-shortcut",
+        "off",
+        "--region-shortcut",
+        "off",
+        "--controller-shortcut",
+        "off"
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(text(&out.stderr).contains("all shortcuts are off"));
+}
+
+#[test]
+fn controller_shortcut_is_checked() {
+    let out = hdrshot(args!["--controller-shortcut", "a", "x.jxr"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(text(&out.stderr).contains("2 to 3"));
+    let out = hdrshot(args!["--controller-shortcut", "view+home", "x.jxr"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(text(&out.stderr).contains("unknown button"));
 }
