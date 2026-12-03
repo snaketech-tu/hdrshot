@@ -19,7 +19,7 @@ hdrshot-egui-backend = { version = "0.2.0", path = "../egui-software-backend" }
 egui_system_font_provider = "0.37.0"
 half = "2.7.1"
 interprocess = "2.4.10"
-hdrshot-core = { version = "2.5.0", path = "../hdrshot-core", features = ["serde"] }
+hdrshot-core = { version = "2.6.0", path = "../hdrshot-core", features = ["serde"] }
 png = "0.18.1"
 rayon = "1.12.0"
 rfd = "0.18.0"
