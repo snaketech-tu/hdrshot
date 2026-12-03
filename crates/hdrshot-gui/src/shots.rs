@@ -363,7 +363,7 @@ impl App {
             ),
             None => "Take an HDR screenshot of what's behind this window".to_owned(),
         };
-        if theme::icon_button(ui, icons::camera)
+        if theme::capture_button(ui, icons::camera)
             .on_hover_text(hint)
             .clicked()
         {

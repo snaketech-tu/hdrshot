@@ -997,13 +997,23 @@ fn tile(
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let pointed = ui.rect_contains_pointer(rect);
     let visuals = ui.visuals().clone();
-    let fill = if pointed || response.context_menu_opened() {
-        visuals.widgets.inactive.weak_bg_fill
-    } else {
-        visuals.faint_bg_color
-    };
+    let t = theme::fade(ui, response.id, pointed || response.context_menu_opened());
+    let fill = theme::mix(
+        visuals.faint_bg_color,
+        visuals.widgets.inactive.weak_bg_fill,
+        t,
+    );
+    let edge = visuals.widgets.noninteractive.bg_stroke.color;
+    let edge = theme::mix(edge, theme::mix(edge, visuals.selection.bg_fill, 0.55), t);
     let painter = ui.painter();
-    painter.rect_filled(rect, RADIUS, fill);
+    theme::surface(
+        painter,
+        rect,
+        f32::from(RADIUS),
+        fill,
+        edge,
+        visuals.dark_mode,
+    );
     let thumb_rect = egui::Rect::from_min_size(rect.min, Vec2::new(rect.width(), thumb_height));
     let top = egui::CornerRadius {
         nw: RADIUS,

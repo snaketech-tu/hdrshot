@@ -36,6 +36,15 @@
 - [docs/feature-parity.md](docs/feature-parity.md) pairs every app setting
   with its command-line option; tests keep it complete.
 
+### Changed
+
+- A refreshed look for the desktop app: a deeper slate background with the
+  teal of the icon, file rows and screenshot tiles that sit on the window
+  with a fine edge, and hover effects that fade in and out. The four
+  settings chips above the Convert button are now one labelled strip
+  (Format, Save to, Size, After), and the camera button is filled with the
+  yellow of the icon's sun so taking a screenshot stands out.
+
 ## [2.5.0] - 2026-11-29
 
 ### Added

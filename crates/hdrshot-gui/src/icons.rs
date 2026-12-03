@@ -199,20 +199,6 @@ pub fn drop(painter: &Painter, rect: Rect, color: Color32) {
     painter.line_segment([at(rect, 0.18, 0.9), at(rect, 0.82, 0.9)], stroke);
 }
 
-/// A "v", or "^" when `up`, `size` points wide.
-pub fn chevron(painter: &Painter, center: Pos2, size: f32, up: bool, stroke: Stroke) {
-    let h = size / 4.0;
-    let (edge, tip) = if up { (h, -h) } else { (-h, h) };
-    painter.line(
-        vec![
-            center + Vec2::new(-size / 2.0, edge),
-            center + Vec2::new(0.0, tip),
-            center + Vec2::new(size / 2.0, edge),
-        ],
-        stroke,
-    );
-}
-
 /// A filled circle with a white check: done.
 pub fn done(painter: &Painter, center: Pos2, radius: f32, fill: Color32) {
     painter.circle_filled(center, radius, fill);

@@ -28,7 +28,7 @@ feature lives when it isn't a saved setting.
 | Output folder | `--output` | `save_to_folder`, `output_dir`, `recent_dirs` |
 | File names | `--name` | `type_suffix`, `custom_names`, `name_pattern` |
 | HDR and SDR subfolders | `--subfolders` | `subfolders` |
-| Largest output height | `--max-height` | Size chip (for the session) |
+| Largest output height | `--max-height` | Size, above the Convert button (for the session) |
 | Limit HDR peak | `--hdr-peak` | Fine-tuning (for the session) |
 | SDR white | `--sdr-white` | Fine-tuning (for the session) |
 | Fixed SDR peak | `--sdr-peak` | Fine-tuning (for the session) |

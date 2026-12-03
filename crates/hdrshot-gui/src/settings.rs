@@ -12,62 +12,105 @@ const HEIGHTS: [Option<u32>; 5] = [None, Some(2160), Some(1440), Some(1080), Som
 impl App {
     /// The row of chips under the file list.
     pub(crate) fn summary_chips(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(5.0, 6.0);
-            let output = self.settings.output_summary();
-            chip_menu(ui, "output", &output, false, "What to create", |ui| {
-                settings_grid(ui, "output menu", |ui| self.output_rows(ui));
+        let ids: Vec<egui::Id> = ["output", "save", "size", "after"]
+            .iter()
+            .map(|salt| ui.scope_id().with(("settings strip", *salt)))
+            .collect();
+        let is_open = |i: usize| egui::Popup::is_id_open(ui.ctx(), ids[i]);
+        let save = self.settings.save_summary();
+        let save = save.strip_prefix("In ").unwrap_or(&save).to_owned();
+        let no_folder = self.settings.save_to_folder && self.settings.output_dir.is_none();
+        let size = size_value(self.max_height);
+        let mut items = vec![
+            theme::StripItem {
+                label: "Format",
+                value: self.settings.output_summary(),
+                accented: false,
+                open: is_open(0),
+            },
+            theme::StripItem {
+                label: "Save to",
+                value: save,
+                accented: no_folder,
+                open: is_open(1),
+            },
+            theme::StripItem {
+                label: "Size",
+                value: size,
+                accented: false,
+                open: is_open(2),
+            },
+            theme::StripItem {
+                label: "After",
+                value: self.settings.after_summary(),
+                accented: false,
+                open: is_open(3),
+            },
+        ];
+        let tuned = !self.tuning.is_default();
+        if tuned {
+            items.push(theme::StripItem {
+                label: "Tuning",
+                value: "Custom".to_owned(),
+                accented: true,
+                open: false,
             });
-            let save = self.settings.save_summary();
-            let no_folder = self.settings.save_to_folder && self.settings.output_dir.is_none();
-            chip_menu(ui, "save", &save, no_folder, "Where to save", |ui| {
-                if self.save_menu(ui) {
-                    ui.close();
-                }
-            });
-            let size = size_summary(self.max_height);
-            chip_menu(ui, "size", &size, false, "Largest output size", |ui| {
-                ui.set_max_width(260.0);
-                let labels: Vec<_> = HEIGHTS
-                    .iter()
-                    .map(|&h| (h, self.resolution_label(h)))
-                    .collect();
-                for (h, label) in labels {
-                    if ui
-                        .selectable_value(&mut self.max_height, h, label)
-                        .clicked()
-                    {
+        }
+        let hints = [
+            "What to create",
+            "Where to save",
+            "Largest output size",
+            "What happens after converting",
+        ];
+        let responses = theme::strip(ui, &items);
+        for (i, response) in responses.iter().enumerate().take(4) {
+            let response = if items[i].open {
+                response.clone()
+            } else {
+                response.clone().on_hover_text(hints[i])
+            };
+            strip_menu(&response, ids[i], |ui| match i {
+                0 => settings_grid(ui, "output menu", |ui| self.output_rows(ui)),
+                1 => {
+                    if self.save_menu(ui) {
                         ui.close();
                     }
                 }
-                ui.label(
-                    RichText::new("Keeps the aspect ratio. Smaller images are never scaled up.")
+                2 => {
+                    ui.set_max_width(260.0);
+                    let labels: Vec<_> = HEIGHTS
+                        .iter()
+                        .map(|&h| (h, self.resolution_label(h)))
+                        .collect();
+                    for (h, label) in labels {
+                        if ui
+                            .selectable_value(&mut self.max_height, h, label)
+                            .clicked()
+                        {
+                            ui.close();
+                        }
+                    }
+                    ui.label(
+                        RichText::new(
+                            "Keeps the aspect ratio. Smaller images are never scaled up.",
+                        )
                         .weak()
                         .size(12.0),
-                );
+                    );
+                }
+                _ => settings_grid(ui, "after menu", |ui| self.after_rows(ui)),
             });
-            let after = self.settings.after_summary();
-            chip_menu(
-                ui,
-                "after",
-                &after,
-                false,
-                "What happens after converting",
-                |ui| {
-                    settings_grid(ui, "after menu", |ui| self.after_rows(ui));
-                },
-            );
-            if !self.tuning.is_default()
-                && theme::chip(ui, "Custom tuning", false, true)
-                    .on_hover_text(
-                        "Fine-tuning is changed for this session. Click to see it in \
-                         Settings.",
-                    )
-                    .clicked()
-            {
-                self.settings_open = true;
-            }
-        });
+        }
+        if tuned
+            && responses[4]
+                .clone()
+                .on_hover_text(
+                    "Fine-tuning is changed for this session. Click to see it in Settings.",
+                )
+                .clicked()
+        {
+            self.settings_open = true;
+        }
     }
 
     /// The Settings page, in place of the file list.
@@ -683,24 +726,10 @@ pub(crate) fn settings_grid(ui: &mut egui::Ui, id: &str, add_rows: impl FnOnce(&
         .show(ui, add_rows);
 }
 
-/// A chip that opens `menu` above itself when clicked. `hint` shows while
-/// the menu is closed.
-fn chip_menu(
-    ui: &mut egui::Ui,
-    id_salt: &str,
-    label: &str,
-    accented: bool,
-    hint: &str,
-    menu: impl FnOnce(&mut egui::Ui),
-) {
-    let popup_id = ui.scope_id().with(id_salt);
-    let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
-    let mut response = theme::chip(ui, label, open, accented);
-    if !open {
-        response = response.on_hover_text(hint);
-    }
-    egui::Popup::from_toggle_button_response(&response)
-        .id(popup_id)
+/// Opens `menu` above a part of the settings strip when it is clicked.
+fn strip_menu(response: &egui::Response, id: egui::Id, menu: impl FnOnce(&mut egui::Ui)) {
+    egui::Popup::from_toggle_button_response(response)
+        .id(id)
         .align(egui::RectAlign::TOP_START)
         .gap(6.0)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -710,9 +739,9 @@ fn chip_menu(
         });
 }
 
-/// What the size chip says.
-pub(crate) fn size_summary(max_height: Option<u32>) -> String {
-    max_height.map_or_else(|| "Source size".to_owned(), |h| format!("Up to {h}p"))
+/// What the settings strip says under Size.
+pub(crate) fn size_value(max_height: Option<u32>) -> String {
+    max_height.map_or_else(|| "Source".to_owned(), |h| format!("Up to {h}p"))
 }
 
 /// Reads a saved shortcut for an optional one.
@@ -1499,8 +1528,8 @@ mod tests {
         assert_eq!(s.output_summary(), "HDR PNG + SDR PNG");
         assert_eq!(s.save_summary(), "Next to originals");
         assert_eq!(s.after_summary(), "Keep originals");
-        assert_eq!(size_summary(None), "Source size");
-        assert_eq!(size_summary(Some(1440)), "Up to 1440p");
+        assert_eq!(size_value(None), "Source");
+        assert_eq!(size_value(Some(1440)), "Up to 1440p");
 
         s.mode = Mode::Hdr;
         s.hdr_format = Format::Avif;
