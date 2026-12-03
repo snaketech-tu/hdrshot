@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-03
+
 ### Added
 
 - Controller shortcut: on a game controller, hold **View** and press **RB**
@@ -20,7 +22,6 @@
   each press with `--shortcuts`.
 - **Full 16-bit HDR PNG** under **Output** in Settings (`--png-16bit`)
   keeps all 16 bits of precision in HDR PNGs instead of 10.
-
 - The command line takes HDR screenshots on Windows, like the desktop app:
   `--capture` takes one now (`--area window`, `screen` or `region`, with
   `--delay`), and `--shortcuts` keeps running with the screenshot and region
