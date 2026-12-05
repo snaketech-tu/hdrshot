@@ -234,12 +234,29 @@ pub fn take(target: Target, options: &Options) -> Taken {
 }
 
 /// Whether every pixel of a screen's picture is black: no color in any
-/// channel, as half floats of either sign. A real desktop always shows
-/// something, such as the taskbar or the mouse pointer's screen.
+/// channel, as half floats of either sign. A desktop always shows
+/// something, such as the taskbar.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn is_black(pixels: &[[u16; 4]]) -> bool {
     pixels.iter().all(|&[r, g, b, _]| (r | g | b) & 0x7fff == 0)
 }
+
+/// Refuses to save a screenshot that is only black, which Windows still
+/// gave after a second of tries (see `imp::capture`), rather than leave a
+/// black file behind.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn check_not_black(frame: &Frame) -> Result<(), String> {
+    if is_black(&frame.pixels) {
+        Err(BLACK.to_owned())
+    } else {
+        Ok(())
+    }
+}
+
+/// What to say when a screenshot came out only black.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const BLACK: &str = "Windows gave only a black picture, so no screenshot was saved. \
+                         Please try again.";
 
 /// A rectangle on the desktop in physical pixels, as Windows gives the
 /// places of screens and windows. `right` and `bottom` are just outside.
@@ -609,8 +626,7 @@ pub mod imp {
         IDXGIOutput6, IDXGIOutputDuplication, IDXGIResource,
     };
     use windows::Win32::Graphics::Gdi::{
-        HMONITOR, MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint, MonitorFromWindow, RDW_ALLCHILDREN,
-        RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow,
+        HMONITOR, MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint, MonitorFromWindow,
     };
     use windows::Win32::Graphics::Imaging::{
         CLSID_WICImagingFactory, GUID_ContainerFormatWmp, GUID_WICPixelFormat64bppRGBAHalf,
@@ -643,7 +659,8 @@ pub mod imp {
 
     use super::{
         Area, Frame, Options, Rect, Rotation, Shortcut, Shot, Taken, Target, check_folder,
-        file_stem, game_name, is_black, is_shell_class, rotate, shot_folder, window_area,
+        check_not_black, file_stem, game_name, is_black, is_shell_class, rotate, shot_folder,
+        window_area,
     };
 
     /// The hotkeys' ids, one for each shortcut, as each has a thread.
@@ -773,6 +790,7 @@ pub mod imp {
         };
         if options.area == Area::All {
             let frame = capture_all()?;
+            check_not_black(&frame)?;
             let game = game_of(window);
             let path = save(&frame, options, &game)?;
             return Ok(Shot {
@@ -792,6 +810,7 @@ pub mod imp {
             Some(frame) => (frame, Area::Window),
             None => (screen, Area::Screen),
         };
+        check_not_black(&frame)?;
         let game = game_of(window);
         let path = save(&frame, options, &game)?;
         Ok(Shot {
@@ -1031,10 +1050,26 @@ pub mod imp {
     /// one every few milliseconds; a still desktop may show none.
     const FRAME_WAIT_MS: u32 = 250;
 
+    /// How long to wait before each new try when a capture is only black:
+    /// about a second in all.
+    const BLACK_RETRY_MS: [u64; 4] = [50, 150, 300, 500];
+
     /// The picture `monitor` shows, the whole screen, turned the way it
     /// shows it and placed where the screen is on the desktop.
     pub fn capture(monitor: HMONITOR) -> Result<Frame, String> {
-        capture_screen(monitor).map_err(|e| describe(&e))
+        let mut frame = capture_screen(monitor).map_err(|e| describe(&e))?;
+        // Now and then Windows gives a picture that is only black, every
+        // pixel zero, though the screen shows something (#74). A fresh
+        // capture a moment later has the real picture. A screen that really
+        // is black, as a game's loading screen, just takes a second longer.
+        for wait in BLACK_RETRY_MS {
+            if !is_black(&frame.pixels) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            frame = capture_screen(monitor).map_err(|e| describe(&e))?;
+        }
+        Ok(frame)
     }
 
     /// Every screen's picture, each turned the way it shows it and
@@ -1153,45 +1188,7 @@ pub mod imp {
                 DXGI_MODE_ROTATION_ROTATE270 => Rotation::Cw270,
                 _ => Rotation::None,
             };
-            let (mut pixels, mut width, mut height, presented) =
-                read_frame(&duplication, &device, &context)?;
-            // The first frame Windows gives may be no picture at all, only
-            // black, and a still desktop shows no newer one to take its
-            // place. Redrawing every window makes the desktop show a new
-            // frame, the real picture.
-            if !presented && is_black(&pixels) {
-                let _ = RedrawWindow(
-                    None,
-                    None,
-                    None,
-                    RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW,
-                );
-                (pixels, width, height, _) = read_frame(&duplication, &device, &context)?;
-            }
-            let (width, height) = rotate(&mut pixels, width, height, rotation);
-            Ok(Frame {
-                width,
-                height,
-                pixels,
-                left: place.left,
-                top: place.top,
-                hdr,
-            })
-        }
-    }
-
-    /// The newest frame of `duplication`, as pixels with opaque alpha, its
-    /// width and height, and whether the screen presented it rather than
-    /// only giving a first frame.
-    unsafe fn read_frame(
-        duplication: &IDXGIOutputDuplication,
-        device: &ID3D11Device,
-        context: &ID3D11DeviceContext,
-    ) -> windows::core::Result<(Vec<[u16; 4]>, usize, usize, bool)> {
-        // SAFETY: the mapped memory is read within its row pitch and
-        // unmapped before the texture is released.
-        unsafe {
-            let (staging, presented) = newest_frame(duplication, device, context)?;
+            let staging = newest_frame(&duplication, &device, &context)?;
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             staging.GetDesc(&mut desc);
             if desc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT {
@@ -1211,7 +1208,15 @@ pub mod imp {
                 pixels.extend(row.iter().map(|&[r, g, b, _]| [r, g, b, HALF_ONE]));
             }
             context.Unmap(&staging, 0);
-            Ok((pixels, width, height, presented))
+            let (width, height) = rotate(&mut pixels, width, height, rotation);
+            Ok(Frame {
+                width,
+                height,
+                pixels,
+                left: place.left,
+                top: place.top,
+                hdr,
+            })
         }
     }
 
@@ -1242,19 +1247,17 @@ pub mod imp {
         }
     }
 
-    /// Copies the screen's picture into a texture the CPU can read, and
-    /// says whether the screen presented it. The first frame may be from
-    /// before the latest one shown, or black, so this waits briefly for one
-    /// the screen actually presented.
+    /// Copies the screen's picture into a texture the CPU can read. The
+    /// first frame may be from before the latest one shown, so this waits
+    /// briefly for one the screen actually presented.
     unsafe fn newest_frame(
         duplication: &IDXGIOutputDuplication,
         device: &ID3D11Device,
         context: &ID3D11DeviceContext,
-    ) -> windows::core::Result<(ID3D11Texture2D, bool)> {
+    ) -> windows::core::Result<ID3D11Texture2D> {
         // SAFETY: each acquired frame is released before the next.
         unsafe {
             let mut staging: Option<ID3D11Texture2D> = None;
-            let mut presented_any = false;
             for _ in 0..4 {
                 let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
                 let mut resource: Option<IDXGIResource> = None;
@@ -1288,11 +1291,10 @@ pub mod imp {
                 }
                 duplication.ReleaseFrame()?;
                 if presented && staging.is_some() {
-                    presented_any = true;
                     break;
                 }
             }
-            staging.map(|s| (s, presented_any)).ok_or_else(|| {
+            staging.ok_or_else(|| {
                 windows::core::Error::new(
                     DXGI_ERROR_WAIT_TIMEOUT,
                     "The screen didn't show a picture in time",
@@ -1413,6 +1415,19 @@ mod tests {
         // A tiny dark gray still counts as a picture.
         assert!(!is_black(&[[0, 0, 0, one], [0, 1, 0, one]]));
         assert!(!is_black(&[[0x8001, 0, 0, one]]));
+        let frame = |pixels| Frame {
+            width: 2,
+            height: 1,
+            pixels,
+            left: 0,
+            top: 0,
+            hdr: true,
+        };
+        assert_eq!(
+            check_not_black(&frame(vec![[0, 0, 0, one]; 2])),
+            Err(BLACK.to_owned())
+        );
+        assert!(check_not_black(&frame(vec![[0, 0x3c00, 0, one]; 2])).is_ok());
     }
 
     #[test]

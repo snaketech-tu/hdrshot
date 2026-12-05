@@ -4,9 +4,10 @@
 
 ### Fixed
 
-- Screenshots of a still desktop could come out black: the first frame
-  Windows gives may be blank, and with nothing moving no newer one came.
-  hdrshot now has the desktop redraw and takes the new frame (#74).
+- Screenshots could now and then come out completely black, when Windows
+  gave a picture with every pixel zero. hdrshot now tries again for up to
+  a second, and if the picture is still only black, says so instead of
+  saving a black file (#74).
 
 ### Changed
 
