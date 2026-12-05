@@ -25,7 +25,7 @@ pub fn version() -> String {
 pub struct Settings {
     pub hdr: bool,
     pub sdr: bool,
-    /// 0 HDR PNG, 1 AVIF, 2 Ultra HDR JPEG.
+    /// 0 HDR PNG, 1 AVIF, 2 Ultra HDR JPEG, 3 JPEG XL.
     pub hdr_format: u8,
     pub avif_quality: u8,
     pub avif_speed: u8,
@@ -92,6 +92,7 @@ impl Settings {
                 format: match self.hdr_format {
                     1 => HdrFormat::Avif,
                     2 => HdrFormat::UltraHdr,
+                    3 => HdrFormat::Jxl,
                     _ => HdrFormat::Png,
                 },
                 avif: AvifOptions {

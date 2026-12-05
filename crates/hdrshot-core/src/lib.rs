@@ -24,6 +24,7 @@ pub mod decode;
 pub mod encode;
 pub mod icc;
 pub mod input;
+pub mod jxl;
 pub mod resize;
 pub mod share;
 pub mod ultrahdr;
@@ -36,6 +37,7 @@ pub use encode::{
     LightLevels, for_discord, light_levels, sdr_rgb8, write_hdr_png, write_sdr_jpeg, write_sdr_png,
 };
 pub use input::{InputFormat, InputOptions, is_scan_input, is_supported};
+pub use jxl::write_hdr_jxl;
 pub use ultrahdr::write_ultra_hdr;
 
 /// Which PNG files to produce for each input.
@@ -68,6 +70,10 @@ pub enum HdrFormat {
     /// SDR JPEG with a gain map (Ultra HDR): SDR in every viewer, HDR in
     /// those that read gain maps.
     UltraHdr,
+    /// Lossless JPEG XL: smaller than the PNG for games and photos, larger
+    /// for some desktop screenshots; shown in HDR by Chrome and viewers
+    /// with JPEG XL support.
+    Jxl,
 }
 
 impl HdrFormat {
@@ -77,6 +83,7 @@ impl HdrFormat {
             Self::Png => "png",
             Self::Avif => "avif",
             Self::UltraHdr => "jpg",
+            Self::Jxl => "jxl",
         }
     }
 }
@@ -272,6 +279,8 @@ pub enum Error {
     Encode(#[from] png::EncodingError),
     #[error("could not write AVIF: {0}")]
     EncodeAvif(String),
+    #[error("could not write JPEG XL: {0}")]
+    EncodeJxl(String),
     #[error("could not write Ultra HDR JPEG: {0}")]
     EncodeUltraHdr(String),
     #[error("could not write JPEG: {0}")]
@@ -312,8 +321,8 @@ pub fn is_jxr(path: &Path) -> bool {
 ///
 /// PNGs are not included, since a folder of converted images holds the
 /// PNGs made from them; pass HDR PNGs by name instead. JPEGs are included
-/// only if they are phone photos with a gain map (see
-/// [`input::is_scan_input`]).
+/// only if they are phone photos with a gain map, and JPEG XL files only if
+/// hdrshot didn't write them (see [`input::is_scan_input`]).
 pub fn find_inputs(dir: &Path, recursive: bool) -> Vec<PathBuf> {
     fn walk(dir: &Path, recursive: bool, seen: &mut HashSet<PathBuf>, out: &mut Vec<PathBuf>) {
         // A link back up the tree would otherwise be followed forever.
@@ -604,6 +613,7 @@ fn write_hdr(
         HdrFormat::Png => write_hdr_png(image, levels, &options.hdr, &options.sdr, w),
         HdrFormat::Avif => write_hdr_avif(image, &options.hdr, &options.hdr.avif, w),
         HdrFormat::UltraHdr => write_ultra_hdr(image, levels, &options.hdr, &options.sdr, w),
+        HdrFormat::Jxl => write_hdr_jxl(image, &options.hdr, w),
     }
 }
 
@@ -625,10 +635,10 @@ pub fn convert_file(input: &Path, options: &ConvertOptions) -> Result<Outputs> {
     convert(input, options, false).map(|(outputs, _)| outputs)
 }
 
-/// Like [`convert_file`], and when the HDR output is an AVIF or Ultra HDR
-/// JPEG, also returns the HDR PNG to copy to Discord in its place (see
-/// [`share::discord_png`]), made from the same decoded image. Discord shows
-/// AVIF too bright and Ultra HDR JPEGs in SDR only.
+/// Like [`convert_file`], and when the HDR output is an AVIF, Ultra HDR
+/// JPEG or JPEG XL, also returns the HDR PNG to copy to Discord in its
+/// place (see [`share::discord_png`]), made from the same decoded image. Discord shows
+/// AVIF too bright, Ultra HDR JPEGs in SDR only and JPEG XL not at all.
 pub fn convert_file_with_discord_png(
     input: &Path,
     options: &ConvertOptions,
@@ -852,7 +862,7 @@ mod tests {
     }
 
     #[test]
-    fn discord_png_only_for_avif_and_ultra_hdr() {
+    fn discord_png_only_for_formats_discord_cannot_show() {
         let fixture = Path::new(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/hdr64.jxr"
@@ -861,6 +871,7 @@ mod tests {
             (HdrFormat::Png, false),
             (HdrFormat::Avif, true),
             (HdrFormat::UltraHdr, true),
+            (HdrFormat::Jxl, true),
         ] {
             let options = ConvertOptions {
                 mode: OutputMode::Hdr,
@@ -879,6 +890,28 @@ mod tests {
                 assert!(!png.windows(4).any(|w| w == b"cICP"));
             }
         }
+    }
+
+    #[test]
+    fn folder_scans_leave_out_own_jpeg_xl_output() {
+        let fixtures = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures"));
+        let dir = temp_dir("scan-jxl");
+        std::fs::copy(fixtures.join("hdr64.jxr"), dir.join("shot.jxr")).unwrap();
+        std::fs::copy(fixtures.join("pq_gradient.jxl"), dir.join("export.jxl")).unwrap();
+        let options = ConvertOptions {
+            mode: OutputMode::Hdr,
+            hdr: HdrOptions {
+                format: HdrFormat::Jxl,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let outputs = convert_file(&dir.join("shot.jxr"), &options).unwrap();
+        assert_eq!(outputs.hdr, Some(dir.join("shot_hdr.jxl")));
+        assert_eq!(
+            find_inputs(&dir, false),
+            [dir.join("export.jxl"), dir.join("shot.jxr")]
+        );
     }
 
     #[test]

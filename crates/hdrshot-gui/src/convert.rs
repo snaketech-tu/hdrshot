@@ -62,8 +62,8 @@ impl Job {
                     break;
                 }
                 send(&tx, Event::Started(index));
-                // The Discord PNG of an AVIF or Ultra HDR result is made from
-                // the image already decoded, but only for the last file, the
+                // The Discord PNG of an AVIF, Ultra HDR or JPEG XL result is
+                // made from the image already decoded, but only for the last file, the
                 // one copied after the batch. Other rows make theirs when
                 // they are copied, from the original, so with `trash` every
                 // file gets one now.
@@ -144,8 +144,8 @@ impl From<String> for Copied {
     }
 }
 
-/// Folder for the Discord PNGs of AVIF and Ultra HDR outputs made while
-/// converting, so that copying the last file of a batch is instant.
+/// Folder for the Discord PNGs of AVIF, Ultra HDR and JPEG XL outputs made
+/// while converting, so that copying the last file of a batch is instant.
 /// Emptied when the app starts.
 fn discord_dir() -> PathBuf {
     std::env::temp_dir().join("hdrshot-discord")
@@ -170,8 +170,8 @@ fn ready_discord_png(hdr: &Path) -> Option<PathBuf> {
     (modified(&ready)? >= modified(hdr)?).then_some(ready)
 }
 
-/// Whether copying `outputs` first has to make the Discord PNG of an AVIF or
-/// Ultra HDR result, which takes a second or two.
+/// Whether copying `outputs` first has to make the Discord PNG of an AVIF,
+/// Ultra HDR or JPEG XL result, which takes a second or two.
 pub fn copy_makes_png(outputs: &Outputs) -> bool {
     outputs.hdr.as_ref().is_some_and(|hdr| {
         !hdr.extension()
@@ -209,9 +209,9 @@ pub struct TooBig {
 /// dragging the row out give: the HDR one if made, so pasting or dropping
 /// it (into Discord, a browser or a folder) gives the full image, HDR
 /// included. An HDR PNG is given without its `cICP` chunk so that it also
-/// shows right on Discord. AVIF and Ultra HDR outputs are given as such a
-/// PNG too, because Discord shows AVIF too bright and Ultra HDR JPEGs in
-/// SDR only: the one made while converting, or one made from `input` now
+/// shows right on Discord. AVIF, Ultra HDR and JPEG XL outputs are given as
+/// such a PNG too, because Discord shows AVIF too bright, Ultra HDR JPEGs in
+/// SDR only and JPEG XL not at all: the one made while converting, or one made from `input` now
 /// if there is none. Returns the file and whether it is HDR.
 pub fn discord_file(
     input: &Path,

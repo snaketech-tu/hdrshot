@@ -21,6 +21,7 @@ const HDR_KINDS = [
   { name: "HDR PNG", ext: "png", type: "image/png" },
   { name: "HDR AVIF", ext: "avif", type: "image/avif" },
   { name: "Ultra HDR JPEG", ext: "jpg", type: "image/jpeg" },
+  { name: "HDR JPEG XL", ext: "jxl", type: "image/jxl" },
 ];
 const SDR_KINDS = {
   png: { name: "SDR PNG", ext: "png", type: "image/png" },
@@ -30,6 +31,7 @@ const FORMAT_HELP = [
   "Shown in HDR by Windows Photos, Chrome and Edge. Lossless, so the files are large.",
   "About a twentieth of the size of a PNG. Slow here: about 25 seconds for a 4K image.",
   "A JPEG that is SDR in every viewer and HDR in those that read gain maps.",
+  "Lossless. Smaller than the PNG for games and photos, can be larger for desktop screenshots. Shown in HDR by Chrome and viewers with JPEG XL support.",
 ];
 
 // Per-visitor conveniences; the page works the same without storage.

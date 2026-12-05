@@ -22,7 +22,7 @@ feature lives when it isn't a saved setting.
 | AVIF encoder speed | `--avif-speed` | `avif_speed` |
 | AVIF 4:2:0 color | `--avif-420` | `avif_420` |
 | Discord-compatible HDR PNG | `--for-discord` | `discord_png` |
-| Full 16-bit HDR PNG | `--png-16bit` | `hdr_png_16bit` |
+| Full 16-bit HDR PNG and JPEG XL | `--png-16bit` | `hdr_png_16bit` |
 | SDR format | `--sdr-format` | `sdr_format` |
 | JPEG quality | `--jpeg-quality` | `jpeg_quality` |
 | Output folder | `--output` | `save_to_folder`, `output_dir`, `recent_dirs` |

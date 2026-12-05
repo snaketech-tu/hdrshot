@@ -91,6 +91,32 @@ pub(super) fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     }
 }
 
+/// Whether the start of a JPEG XL file, `head`, is a container with an XMP
+/// box, before the codestream, that says hdrshot wrote it.
+pub(super) fn made_by_hdrshot(head: &[u8]) -> bool {
+    let Some(mut rest) = head.strip_prefix(crate::jxl::CONTAINER_SIGNATURE) else {
+        return false;
+    };
+    while rest.len() >= 8 {
+        let kind = &rest[4..8];
+        let (size, header) = match u32::from_be_bytes(rest[..4].try_into().unwrap()) {
+            // To the end of the file.
+            0 => (rest.len() as u64, 8),
+            1 if rest.len() >= 16 => (u64::from_be_bytes(rest[8..16].try_into().unwrap()), 16),
+            size => (u64::from(size), 8),
+        };
+        if kind == b"jxlc" || kind == b"jxlp" || size < header {
+            return false;
+        }
+        let end = usize::try_from(size).unwrap_or(usize::MAX).min(rest.len());
+        if kind == b"xml " {
+            return super::made_by_hdrshot(&String::from_utf8_lossy(&rest[header as usize..end]));
+        }
+        rest = &rest[end..];
+    }
+    false
+}
+
 fn decode_error(e: impl ToString) -> Error {
     Error::Decode(e.to_string())
 }

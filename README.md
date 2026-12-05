@@ -26,8 +26,8 @@ you already have.**
 </div>
 
 Press **Ctrl+Shift+PrtScn** in a game and hdrshot saves an HDR screenshot
-of its window on Windows, as HDR PNG, AVIF or Ultra HDR JPEG with an SDR
-copy, ready to paste into Discord. Game Bar and the NVIDIA app save HDR
+of its window on Windows, as HDR PNG, AVIF, Ultra HDR JPEG or JPEG XL with
+an SDR copy, ready to paste into Discord. Game Bar and the NVIDIA app save HDR
 screenshots as JPEG XR, which few apps can open, and most screenshot tools
 capture only SDR. hdrshot keeps the brightness of the game and writes
 formats that browsers, Discord and phones show correctly.
@@ -42,7 +42,7 @@ macOS and Linux.
 </p>
 
 <p align="center">
-<img src="https://raw.githubusercontent.com/snaketech-tu/hdrshot/main/docs/images/conversions.svg" width="100%" alt="hdrshot reads JPEG XR, gain map JPEG, HEIC, OpenEXR, Radiance, HDR PNG, HDR AVIF and JPEG XL, and writes HDR PNG, HDR AVIF, Ultra HDR JPEG and SDR PNG or JPEG. Use it as a desktop app, on the command line, in the browser, from the right-click menu or as a watch folder.">
+<img src="https://raw.githubusercontent.com/snaketech-tu/hdrshot/main/docs/images/conversions.svg" width="100%" alt="hdrshot reads JPEG XR, gain map JPEG, HEIC, OpenEXR, Radiance, HDR PNG, HDR AVIF and JPEG XL, and writes HDR PNG, HDR AVIF, Ultra HDR JPEG, HDR JPEG XL and SDR PNG or JPEG. Use it as a desktop app, on the command line, in the browser, from the right-click menu or as a watch folder.">
 </p>
 
 ## HDR screenshots
@@ -70,7 +70,7 @@ On Windows 10 and 11, the desktop app takes the screenshots itself, in the
 | NVIDIA app | Yes, with an NVIDIA graphics card | JPEG XR | No |
 | Steam | Depends on the Steam version and settings | Depends on the Steam version and settings | No |
 | ShareX, Snipping Tool | No, SDR only | No | Yes |
-| hdrshot | Yes | HDR PNG, AVIF, Ultra HDR JPEG, plus an SDR copy | Yes |
+| hdrshot | Yes | HDR PNG, AVIF, Ultra HDR JPEG, JPEG XL, plus an SDR copy | Yes |
 
 ## Features
 
@@ -81,6 +81,10 @@ On Windows 10 and 11, the desktop app takes the screenshots itself, in the
   twentieth of the PNG's size, shown in HDR by Chrome, Edge and Firefox.
 - **Ultra HDR JPEG.** Or as a JPEG with a gain map: every app shows the
   SDR picture, and Chrome, Edge, Android and Instagram brighten it to HDR.
+- **HDR JPEG XL.** The same HDR picture as the PNG in a lossless JPEG XL,
+  shown in HDR by Chrome and viewers with JPEG XL support. Smaller than the
+  PNG for game screenshots and photos; desktop screenshots can come out
+  larger.
 - **SDR PNG or JPEG.** Tone-mapped the way Windows shows the
   screenshot on an SDR screen, with highlights that roll off smoothly and
   colors that keep their hue.
@@ -256,6 +260,7 @@ different file than the one saved. The saved files are never changed.
 | PNG | Its image service converts PNGs that carry a `cICP` chunk to SDR with swapped colors, so warm scenes turn yellow. Without the chunk, it shows the image in HDR. | The same PNG without the `cICP` and `mDCV` chunks. The ICC profile, which also marks the image as BT.2020 PQ, stays and is kept under 32 KB, since Discord drops larger profiles. |
 | AVIF | Ignores the PQ transfer, so the image looks far too bright. | An HDR PNG made for Discord and kept in a temporary folder. The desktop app makes it while converting the last image of a batch, and for the others when Copy for Discord is clicked or the image is first dragged out. |
 | Ultra HDR JPEG | Drops the gain map and shows only the SDR base image. | The same HDR PNG made for Discord. |
+| JPEG XL | Can't show it. | The same HDR PNG made for Discord. |
 
 The saved PNG keeps `cICP` because Windows Photos and most HDR viewers need
 it to show HDR. To save PNGs in the Discord form, turn on
@@ -303,6 +308,7 @@ authors and contributors.
 - [rav1d](https://github.com/memorysafety/rav1d), the Rust port of
   [dav1d](https://code.videolan.org/videolan/dav1d): AV1 decoding for AVIF input
 - [rav1e](https://github.com/xiph/rav1e): AV1 encoding for AVIF output
+- [zune-jpegxl](https://github.com/etemesi254/zune-image): JPEG XL encoding
 - [avif-serialize](https://github.com/kornelski/avif-serialize): AVIF container writing
 - [png](https://github.com/image-rs/image-png) and
   [image](https://github.com/image-rs/image): PNG and Radiance HDR files

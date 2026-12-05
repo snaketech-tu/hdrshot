@@ -87,13 +87,13 @@ values are in nits and must be above 0.
 
 | Option | Effect |
 | --- | --- |
-| `--format <png\|avif\|ultrahdr>` | File format of the HDR output (default `png`): 16-bit lossless PNG, 10-bit AVIF at about a twentieth of the size, or an Ultra HDR JPEG with a gain map, which is SDR in every viewer and HDR in those that read gain maps |
+| `--format <png\|avif\|ultrahdr\|jxl>` | File format of the HDR output (default `png`): 16-bit lossless PNG, 10-bit AVIF at about a twentieth of the size, an Ultra HDR JPEG with a gain map, which is SDR in every viewer and HDR in those that read gain maps, or a lossless JPEG XL, smaller than the PNG for game screenshots and photos |
 | `--hdr-peak <NITS>` | Limit the brightest highlight to this level, rolling off anything brighter smoothly (default: keep the original brightness) |
 | `--avif-quality <1-100>` | AVIF quality (default 90); higher is closer to the original and larger |
 | `--avif-speed <0-10>` | AVIF encoder speed (default 8); 0 is slowest with the smallest file, 10 is fastest |
 | `--avif-420` | Store AVIF color at half resolution (4:2:0): smaller, but colored text and thin colored edges get softer |
 | `--for-discord` | Leave `cICP` and `mDCV` out of HDR PNGs so Discord shows them correctly. Windows Photos and most HDR viewers then show them in SDR |
-| `--png-16bit` | Keep all 16 bits of brightness steps in HDR PNGs instead of 10, the precision HDR screens show. The files get about twice as large |
+| `--png-16bit` | Keep all 16 bits of brightness steps in HDR PNG and JPEG XL files instead of 10, the precision HDR screens show. The files get about twice as large |
 
 ## SDR image
 

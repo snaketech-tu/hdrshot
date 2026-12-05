@@ -98,21 +98,21 @@ new file in the watch folder.
   Discord's 10 MB upload limit, the app offers **Copy a smaller version**,
   which copies it at 1440p, or 1080p or 720p if needed, so it fits. The
   saved PNGs stay at full size. The button shows when you hover a row, and
-  stays on the image converted last. With AVIF or Ultra HDR JPEG as the HDR
-  format, the copy is an HDR PNG made for Discord. For the last image of a
+  stays on the image converted last. With AVIF, Ultra HDR JPEG or JPEG XL as
+  the HDR format, the copy is an HDR PNG made for Discord. For the last image of a
   batch the app makes it while converting; for the others, **Copy for
   Discord** makes it, which takes a second or two.
 - **Drag out** (Windows). Drag a converted image from the list into
   Discord, a browser upload or a folder to drop the same file that **Copy
   for Discord** gives; with several rows selected, all of them go. When an
-  AVIF or Ultra HDR image's PNG for Discord isn't made yet, the first drag
+  AVIF, Ultra HDR or JPEG XL image's PNG for Discord isn't made yet, the first drag
   makes it and the app says when it is ready to drag.
 - **Discord-compatible PNG**, below the HDR format, saves HDR PNGs without
   the `cICP` and `mDCV` chunks, like the Discord copy, for uploading the
   saved files to Discord yourself. Windows Photos and most HDR viewers then
   show them in SDR only, so it is off by default.
-- **Full 16-bit HDR PNG**, under **Output** in Settings, keeps all 16 bits
-  of brightness steps in HDR PNGs. By default hdrshot keeps 10, the
+- **Full 16-bit HDR PNG and JPEG XL**, under **Output** in Settings, keeps
+  all 16 bits of brightness steps in HDR PNG and JPEG XL files. By default hdrshot keeps 10, the
   precision HDR screens show, which makes the files about half the size
   with no visible difference. Off by default.
 - **SDR format** **JPEG** saves the SDR image as a JPEG, a fraction of
