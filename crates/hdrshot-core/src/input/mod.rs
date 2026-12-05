@@ -137,11 +137,13 @@ pub fn is_supported(path: &Path) -> bool {
 
 /// Whether a folder scan or the watch folder should pick up `path`.
 ///
-/// PNGs, JPEGs and AVIFs are what hdrshot writes, so a folder of converted
-/// images holds them too. PNGs are left out. JPEGs are read up to their
-/// image data and included only if they look like phone HDR photos with a
-/// gain map and weren't written by hdrshot. AVIFs are included only with a
-/// gain map (the `tmap` brand), which hdrshot's AVIFs don't have.
+/// PNGs, JPEGs, AVIFs and JPEG XL files are what hdrshot writes, so a
+/// folder of converted images holds them too. PNGs are left out. JPEGs are
+/// read up to their image data and included only if they look like phone
+/// HDR photos with a gain map and weren't written by hdrshot. AVIFs are
+/// included only with a gain map (the `tmap` brand), which hdrshot's AVIFs
+/// don't have. JPEG XL files are included unless their XMP says hdrshot
+/// wrote them.
 pub fn is_scan_input(path: &Path) -> bool {
     use std::io::Read;
     let head = |len: u64| {
@@ -156,6 +158,7 @@ pub fn is_scan_input(path: &Path) -> bool {
         Some(InputFormat::Avif) => {
             head(256).is_ok_and(|h| isobmff::brands(&h).iter().any(|b| b == b"tmap"))
         }
+        Some(InputFormat::Jxl) => head(64 * 1024).is_ok_and(|h| !jxl::made_by_hdrshot(&h)),
         Some(_) => true,
     }
 }

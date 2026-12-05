@@ -219,9 +219,9 @@ struct App {
 /// Discord" section has the details.
 fn discord_copy_hint() -> String {
     let mut hint = "Copy the image (the HDR one if made) as a PNG that Discord shows \
-         correctly.\nDiscord turns HDR PNGs with a cICP chunk yellow, shows AVIF too bright and \
-         Ultra HDR JPEGs in SDR, so the copy is an HDR PNG without that chunk.\nYour saved files \
-         are unchanged."
+         correctly.\nDiscord turns HDR PNGs with a cICP chunk yellow, shows AVIF too bright, \
+         Ultra HDR JPEGs in SDR and JPEG XL not at all, so the copy is an HDR PNG without that \
+         chunk.\nYour saved files are unchanged."
         .to_owned();
     if dragout::SUPPORTED {
         hint.push_str(

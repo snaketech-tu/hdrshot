@@ -42,6 +42,16 @@ Rust JPEG XR decoder, so no C toolchain is needed.
   layout: an XMP container directory and an MPF index in the base image,
   and the gain map's parameters as both Adobe `hdrgm` XMP and ISO 21496-1
   metadata. A 3440×1440 capture becomes about 2 MB.
+- **JPEG XL**: the same BT.2020 PQ pixels as the HDR PNG, at the same
+  precision (10 bits, or 16 with the full 16-bit option), stored losslessly
+  with [`zune-jpegxl`](https://crates.io/crates/zune-jpegxl) in pure Rust.
+  The header names BT.2100 PQ and gives the MaxCLL as the intensity target,
+  so browsers tone-map it like the PNG on screens that can't show all of
+  it. The file uses the JPEG XL container with an XMP note naming hdrshot,
+  so folder scans and the watch folder skip hdrshot's own output. A
+  3440×1440 game capture becomes about 6.7 MB instead of 10.5 MB as PNG;
+  desktop screenshots with large flat areas can come out larger than the
+  PNG.
 - **Discord**: see [Sharing on Discord](../README.md#sharing-on-discord).
 - **SDR**: scRGB 1.0 (80 nits) becomes SDR white by default, matching how
   Windows shows these screenshots in SDR viewers. Highlights above that roll

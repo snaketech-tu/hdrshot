@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- **JPEG XL** as an HDR format, in the app (HDR format in Settings and for
+  screenshots), on the command line (`--format jxl`,
+  `--screenshot-format jxl`) and in the browser version. The file is
+  lossless BT.2100 PQ with the same pixels as the HDR PNG, and is smaller
+  than the PNG for game screenshots and photos. Chrome shows it in HDR.
+  **Full 16-bit HDR PNG and JPEG XL** (`--png-16bit`) now applies to it
+  too. Copy for Discord gives an HDR PNG, since Discord can't show JPEG XL.
+
 ## [2.6.0] - 2026-12-03
 
 ### Added

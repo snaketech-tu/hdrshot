@@ -4,17 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>hdrshot: convert JXR HDR screenshots to PNG, free and in your browser</title>
-<meta name="description" content="Open and share HDR screenshots from Windows Game Bar, the NVIDIA app and Xbox. Convert .jxr (JPEG XR) files and phone HDR photos to HDR PNG, AVIF, Ultra HDR JPEG and SDR PNG or JPEG that look right everywhere. Free, open source, and images are never uploaded.">
+<meta name="description" content="Open and share HDR screenshots from Windows Game Bar, the NVIDIA app and Xbox. Convert .jxr (JPEG XR) files and phone HDR photos to HDR PNG, AVIF, Ultra HDR JPEG, JPEG XL and SDR PNG or JPEG that look right everywhere. Free, open source, and images are never uploaded.">
 <link rel="canonical" href="https://snaketech-tu.github.io/hdrshot/">
 <meta name="color-scheme" content="light dark">
 <meta property="og:title" content="hdrshot: convert JXR HDR screenshots to PNG">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://snaketech-tu.github.io/hdrshot/">
-<meta property="og:description" content="Convert HDR screenshots from Game Bar and the NVIDIA app to HDR PNG, AVIF, Ultra HDR JPEG and SDR PNG, with the brightness of the original. Free, and images are never uploaded.">
+<meta property="og:description" content="Convert HDR screenshots from Game Bar and the NVIDIA app to HDR PNG, AVIF, Ultra HDR JPEG, JPEG XL and SDR PNG, with the brightness of the original. Free, and images are never uploaded.">
 <meta property="og:image" content="https://snaketech-tu.github.io/hdrshot/before-after.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareApplication","name":"hdrshot","applicationCategory":"MultimediaApplication","operatingSystem":"Windows, macOS, Linux, Web","description":"Converts HDR screenshots (JPEG XR from Game Bar, the NVIDIA app and Xbox) and phone HDR photos to HDR PNG, AVIF, Ultra HDR JPEG and SDR PNG or JPEG.","url":"https://snaketech-tu.github.io/hdrshot/","downloadUrl":"https://github.com/snaketech-tu/hdrshot/releases/latest","license":"https://www.apache.org/licenses/LICENSE-2.0","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"hdrshot","applicationCategory":"MultimediaApplication","operatingSystem":"Windows, macOS, Linux, Web","description":"Converts HDR screenshots (JPEG XR from Game Bar, the NVIDIA app and Xbox) and phone HDR photos to HDR PNG, AVIF, Ultra HDR JPEG, JPEG XL and SDR PNG or JPEG.","url":"https://snaketech-tu.github.io/hdrshot/","downloadUrl":"https://github.com/snaketech-tu/hdrshot/releases/latest","license":"https://www.apache.org/licenses/LICENSE-2.0","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
 </script>
 <link rel="icon" type="image/png" href="icon-64.png">
 <link rel="stylesheet" href="style.css">
@@ -104,7 +104,7 @@
     <h2 id="settings-title">Settings</h2>
     <div class="grid">
       <div class="field"><label for="s-format">HDR format</label>
-        <select id="s-format"><option value="0">PNG, 16-bit lossless</option><option value="1">AVIF, 10-bit</option><option value="2">Ultra HDR JPEG</option></select>
+        <select id="s-format"><option value="0">PNG, 16-bit lossless</option><option value="1">AVIF, 10-bit</option><option value="2">Ultra HDR JPEG</option><option value="3">JPEG XL, lossless</option></select>
         <span class="help" id="s-format-help"></span></div>
       <div class="field"><label for="s-sdr">SDR format</label>
         <select id="s-sdr"><option value="png">PNG, lossless</option><option value="jpeg">JPEG, quality 90</option></select>
@@ -127,7 +127,7 @@
 
   <section class="about" aria-labelledby="about-title">
     <h2 id="about-title">Open and share HDR screenshots from Game Bar and the NVIDIA app</h2>
-    <p class="lead">With HDR on, Windows Game Bar, the NVIDIA app and Xbox save screenshots as <code>.jxr</code> files. Few apps open them, and many show HDR images dark and gray. hdrshot converts them to an HDR PNG, AVIF or Ultra HDR JPEG with the original brightness, and to an SDR PNG or JPEG for screens and apps without HDR.</p>
+    <p class="lead">With HDR on, Windows Game Bar, the NVIDIA app and Xbox save screenshots as <code>.jxr</code> files. Few apps open them, and many show HDR images dark and gray. hdrshot converts them to an HDR PNG, AVIF, Ultra HDR JPEG or JPEG XL with the original brightness, and to an SDR PNG or JPEG for screens and apps without HDR.</p>
     <figure class="compare">
       <img src="before-after.jpg" width="1376" height="576" loading="lazy" decoding="async" alt="One screenshot split in two: on the left, dark and gray, as an app without HDR support shows the HDR file; on the right, with warm torchlight and clear detail, as hdrshot converts it.">
       <figcaption><span>HDR file in an app without HDR support</span><span>Converted by hdrshot</span></figcaption>
@@ -155,7 +155,7 @@
     <div class="get">
       <div>
         <h3>Get the desktop app</h3>
-        <p>Free for Windows, macOS and Linux, and faster. On Windows it also takes HDR screenshots with one key: press <strong>Ctrl+Shift+PrtScn</strong> in a game and it saves the HDR screenshot as HDR PNG, AVIF or Ultra HDR JPEG with an SDR copy, ready to paste into Discord. A browser can't capture HDR, so this needs the app. It also saves next to your originals and converts each new Game Bar screenshot as it is taken.</p>
+        <p>Free for Windows, macOS and Linux, and faster. On Windows it also takes HDR screenshots with one key: press <strong>Ctrl+Shift+PrtScn</strong> in a game and it saves the HDR screenshot as HDR PNG, AVIF, Ultra HDR JPEG or JPEG XL with an SDR copy, ready to paste into Discord. A browser can't capture HDR, so this needs the app. It also saves next to your originals and converts each new Game Bar screenshot as it is taken.</p>
       </div>
       <div class="get-actions">
         <a class="btn btn-accent" href="https://github.com/snaketech-tu/hdrshot/releases/latest/download/hdrshot.exe">Download for Windows</a>

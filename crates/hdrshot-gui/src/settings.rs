@@ -290,15 +290,16 @@ impl App {
         let jpeg = s.mode != Mode::Hdr && s.sdr_format == SdrKind::Jpeg
             || s.screenshot_mode.is_some_and(|m| m != Mode::Hdr)
                 && s.screenshot_sdr_format == SdrKind::Jpeg;
-        let png = s.mode != Mode::Sdr && s.hdr_format == Format::Png
+        let lossless = |f: Format| matches!(f, Format::Png | Format::Jxl);
+        let png = s.mode != Mode::Sdr && lossless(s.hdr_format)
             || s.screenshot_mode.is_some_and(|m| m != Mode::Sdr)
-                && s.screenshot_hdr_format == Format::Png;
+                && lossless(s.screenshot_hdr_format);
         let defaults = AvifOptions::default();
 
         ui.label("");
         ui.add_enabled(
             png,
-            egui::Checkbox::new(&mut s.hdr_png_16bit, "Full 16-bit HDR PNG"),
+            egui::Checkbox::new(&mut s.hdr_png_16bit, "Full 16-bit HDR PNG and JPEG XL"),
         )
         .on_hover_text(
             "Keep all 16 bits of brightness steps instead of 10, the precision HDR \
@@ -647,6 +648,13 @@ pub(crate) fn hdr_format_choice(ui: &mut egui::Ui, format: &mut Format) {
                 "A JPEG that every app shows in SDR and that Chrome, Edge \
                  and Android show in HDR.",
             ),
+            (
+                Format::Jxl,
+                "JPEG XL",
+                "Lossless JPEG XL, shown in HDR by Chrome and by viewers with \
+                 JPEG XL support. Smaller than the PNG for games and photos; \
+                 desktop screenshots can come out larger.",
+            ),
         ],
     );
 }
@@ -981,6 +989,7 @@ impl Settings {
             Format::Png => "HDR PNG",
             Format::Avif => "HDR AVIF",
             Format::UltraHdr => "Ultra HDR JPEG",
+            Format::Jxl => "HDR JPEG XL",
         };
         let sdr = match self.sdr_format {
             SdrKind::Png => "SDR PNG",
@@ -1160,6 +1169,7 @@ pub(crate) enum Format {
     Png,
     Avif,
     UltraHdr,
+    Jxl,
 }
 
 impl From<Format> for HdrFormat {
@@ -1168,6 +1178,7 @@ impl From<Format> for HdrFormat {
             Format::Png => Self::Png,
             Format::Avif => Self::Avif,
             Format::UltraHdr => Self::UltraHdr,
+            Format::Jxl => Self::Jxl,
         }
     }
 }

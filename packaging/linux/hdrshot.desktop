@@ -2,7 +2,7 @@
 Type=Application
 Name=hdrshot
 GenericName=HDR Image Tool
-Comment=Convert HDR screenshots and images to PNG, AVIF and Ultra HDR JPEG
+Comment=Convert HDR screenshots and images to PNG, AVIF, Ultra HDR JPEG and JPEG XL
 Exec=hdrshot-gui %F
 Icon=hdrshot
 Terminal=false

@@ -100,8 +100,8 @@ impl App {
     }
 
     /// Drags the images of row `i`, or of the selection it is in, out of
-    /// the window, as the files Copy for Discord gives. An AVIF or Ultra
-    /// HDR image may need its PNG for Discord made first, which takes a
+    /// the window, as the files Copy for Discord gives. An AVIF, Ultra HDR
+    /// or JPEG XL image may need its PNG for Discord made first, which takes a
     /// moment, so then that is made in the background and the drag is left
     /// for the next try.
     pub(crate) fn drag_out(&mut self, i: usize, ctx: &egui::Context) {
@@ -588,7 +588,7 @@ pub(crate) fn saved_summary(outputs: &Outputs) -> (String, u64) {
     (parts.join(" · "), total)
 }
 
-/// "HDR PNG", "Ultra HDR JPEG", "SDR JPEG" and so on, from the file's
+/// "HDR PNG", "Ultra HDR JPEG", "HDR JPEG XL", "SDR JPEG" and so on, from the file's
 /// extension.
 fn output_kind(path: &Path, hdr: bool) -> String {
     let ext = path
@@ -597,6 +597,7 @@ fn output_kind(path: &Path, hdr: bool) -> String {
         .unwrap_or_default();
     match (hdr, ext.as_str()) {
         (true, "jpg" | "jpeg") => "Ultra HDR JPEG".to_owned(),
+        (true, "jxl") => "HDR JPEG XL".to_owned(),
         (false, "jpg" | "jpeg") => "SDR JPEG".to_owned(),
         (true, ext) => format!("HDR {}", ext.to_uppercase()),
         (false, ext) => format!("SDR {}", ext.to_uppercase()),
@@ -972,6 +973,7 @@ mod tests {
         );
         assert_eq!(input_info(path, None, None), "JXR");
         assert_eq!(output_kind(Path::new("a.jpg"), true), "Ultra HDR JPEG");
+        assert_eq!(output_kind(Path::new("a.jxl"), true), "HDR JPEG XL");
         assert_eq!(output_kind(Path::new("a.avif"), true), "HDR AVIF");
         assert_eq!(output_kind(Path::new("a.jpg"), false), "SDR JPEG");
         let skipped = Outputs {

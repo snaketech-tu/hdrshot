@@ -14,7 +14,7 @@ use rayon::prelude::*;
 
 /// Convert HDR images (JPEG XR, OpenEXR, Radiance HDR, HDR PNG, JPEG XL, HDR
 /// AVIF, and phone HDR photos: gain map JPEG, HEIC and AVIF) to HDR PNG,
-/// AVIF or Ultra HDR JPEG and tone-mapped SDR PNG or JPEG files.
+/// AVIF, Ultra HDR JPEG or JPEG XL and tone-mapped SDR PNG or JPEG files.
 #[derive(Parser, Debug)]
 #[command(version, about)]
 struct Args {
@@ -45,8 +45,9 @@ struct Args {
     sdr: bool,
 
     /// File format of the HDR output: png (16-bit, lossless), avif (10-bit,
-    /// about a twentieth of the size) or ultrahdr (a JPEG that is SDR in
-    /// every viewer and HDR in those that read gain maps).
+    /// about a twentieth of the size), ultrahdr (a JPEG that is SDR in
+    /// every viewer and HDR in those that read gain maps) or jxl (JPEG XL,
+    /// lossless, smaller than the PNG for game screenshots and photos).
     #[arg(long, value_enum, default_value_t = Format::Png)]
     format: Format,
 
@@ -82,8 +83,9 @@ struct Args {
     #[arg(long)]
     for_discord: bool,
 
-    /// Keep all 16 bits of brightness steps in HDR PNGs instead of 10, the
-    /// precision HDR screens show. The files get about twice as large.
+    /// Keep all 16 bits of brightness steps in HDR PNG and JPEG XL files
+    /// instead of 10, the precision HDR screens show. The files get about
+    /// twice as large.
     #[arg(long)]
     png_16bit: bool,
 
@@ -159,8 +161,8 @@ struct Args {
 
     /// Copy the last file's PNG (the HDR one if made) to the clipboard, to
     /// paste into Discord or a folder. The copy leaves out the cICP chunk,
-    /// which Discord turns yellow. AVIF and Ultra HDR results are copied as
-    /// such a PNG, since Discord can't show them in HDR.
+    /// which Discord turns yellow. AVIF, Ultra HDR and JPEG XL results are
+    /// copied as such a PNG, since Discord can't show them in HDR.
     #[arg(long)]
     copy: bool,
 
@@ -274,6 +276,7 @@ enum Format {
     Avif,
     #[value(name = "ultrahdr")]
     UltraHdr,
+    Jxl,
 }
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug)]
@@ -622,6 +625,7 @@ impl From<Format> for HdrFormat {
             Format::Png => Self::Png,
             Format::Avif => Self::Avif,
             Format::UltraHdr => Self::UltraHdr,
+            Format::Jxl => Self::Jxl,
         }
     }
 }
@@ -1115,9 +1119,10 @@ mod clipboard {
     }
 
     /// Copies `png`, made from `input`, to the clipboard; with `small`, a
-    /// version that fits Discord's limit. An AVIF or Ultra HDR output is
-    /// copied as an HDR PNG instead, since Discord shows AVIF too bright
-    /// and Ultra HDR JPEGs in SDR only. Returns the message to print.
+    /// version that fits Discord's limit. An AVIF, Ultra HDR or JPEG XL
+    /// output is copied as an HDR PNG instead, since Discord shows AVIF too
+    /// bright, Ultra HDR JPEGs in SDR only and JPEG XL not at all. Returns
+    /// the message to print.
     pub fn copy(
         input: &Path,
         png: &Path,

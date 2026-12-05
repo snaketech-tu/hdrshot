@@ -1,6 +1,6 @@
 [package]
 name = "hdrshot-core"
-description = "Library behind hdrshot: decode HDR images and encode HDR PNG, AVIF, Ultra HDR JPEG and tone-mapped SDR PNG"
+description = "Library behind hdrshot: decode HDR images and encode HDR PNG, AVIF, Ultra HDR JPEG, JPEG XL and tone-mapped SDR PNG"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -27,10 +27,13 @@ serde = { version = "1.0.229", features = ["derive"], optional = true }
 thiserror = "2.0.21"
 zune-core = "0.5"
 zune-jpeg = "0.5.15"
+# Lossless JPEG XL output. Threads only outside the browser version.
+zune-jpegxl = { version = "0.5.3", default-features = false, features = ["std"] }
 
 # rav1d (AVIF input) doesn't build for WebAssembly, so the browser version
 # goes without AVIF input. Built without assembly: no assembler needed.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+zune-jpegxl = { version = "0.5.3", features = ["threads"] }
 rav1d = { version = "1.1", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
 
 [target.'cfg(windows)'.dependencies]

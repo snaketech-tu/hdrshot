@@ -34,8 +34,9 @@ pub fn clipboard_file(name: &str, png: &[u8], hdr: bool) -> std::io::Result<Path
 }
 
 /// The HDR PNG of `input` as [`clipboard_file`] writes it, at the size
-/// `options` give. Copies of AVIF and Ultra HDR outputs use it, since
-/// Discord shows AVIF too bright and Ultra HDR JPEGs in SDR only.
+/// `options` give. Copies of AVIF, Ultra HDR and JPEG XL outputs use it,
+/// since Discord shows AVIF too bright, Ultra HDR JPEGs in SDR only and
+/// JPEG XL not at all.
 pub fn discord_png(input: &Path, options: &ConvertOptions) -> Result<Vec<u8>> {
     let mut image = input::decode_file(input, &options.input)?;
     if let Some(max) = options.max_height.filter(|&max| max < image.height) {
