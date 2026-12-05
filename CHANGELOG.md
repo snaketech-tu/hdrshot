@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-05
+
 ### Added
 
 - **JPEG XL** as an HDR format, in the app (HDR format in Settings and for
