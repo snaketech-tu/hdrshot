@@ -1055,7 +1055,7 @@ impl Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            mode: Mode::Both,
+            mode: Mode::Hdr,
             hdr_format: Format::Png,
             sdr_format: SdrKind::Png,
             save_to_folder: false,
@@ -1344,6 +1344,7 @@ mod tests {
     #[test]
     fn custom_names_and_quality() {
         let mut s = Settings {
+            mode: Mode::Both,
             custom_names: true,
             name_pattern: "{name}-{type}".into(),
             ..Settings::default()
@@ -1369,7 +1370,10 @@ mod tests {
     #[test]
     fn name_preview_lists_the_files() {
         let input = Path::new("shots").join("Screenshot 1.jxr");
-        let mut s = Settings::default();
+        let mut s = Settings {
+            mode: Mode::Both,
+            ..Settings::default()
+        };
         let names = |s: &Settings| {
             let options = ConvertOptions {
                 mode: s.mode.into(),
@@ -1539,6 +1543,9 @@ mod tests {
     #[test]
     fn chips_sum_up_the_settings() {
         let mut s = Settings::default();
+        // HDR only by default.
+        assert_eq!(s.output_summary(), "HDR PNG");
+        s.mode = Mode::Both;
         assert_eq!(s.output_summary(), "HDR PNG + SDR PNG");
         assert_eq!(s.save_summary(), "Next to originals");
         assert_eq!(s.after_summary(), "Keep originals");

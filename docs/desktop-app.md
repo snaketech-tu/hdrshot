@@ -115,6 +115,9 @@ new file in the watch folder.
   all 16 bits of brightness steps in HDR PNG and JPEG XL files. By default hdrshot keeps 10, the
   precision HDR screens show, which makes the files about half the size
   with no visible difference. Off by default.
+- **Output** chooses **HDR only** (the default), **HDR + SDR** or **SDR
+  only**. Before 2.8, new installs started with HDR + SDR; a choice made
+  earlier stays as it is.
 - **SDR format** **JPEG** saves the SDR image as a JPEG, a fraction of
   the PNG's size, for chats and forums that don't show HDR. JPEG has no
   transparency, so transparent areas are shown over black.

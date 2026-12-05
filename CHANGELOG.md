@@ -10,6 +10,11 @@
 
 ### Changed
 
+- New installs save only the HDR image by default, in the app, on the
+  command line and in the browser version; an SDR copy is one click (or
+  `--both`) away. Settings saved by an earlier version keep their choice.
+  On the command line, `--both` writes both images, as `--hdr --sdr` does
+  (#74).
 - **JPEG quality** in Settings is now **SDR JPEG quality**, as it only
   applies to SDR JPEGs; HDR PNG and JPEG XL are lossless and have no
   quality setting (#74).

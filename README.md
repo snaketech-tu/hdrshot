@@ -232,16 +232,16 @@ Inputs are image files or folders. Files that already exist are skipped,
 and the exit code is non-zero if any file failed.
 
 ```sh
-hdrshot shot.jxr                         # writes shot_hdr.png and shot_sdr.png
-hdrshot --hdr -o out/ a.jxr b.jxr        # HDR only, into out/
+hdrshot shot.jxr                         # writes shot_hdr.png (HDR only)
+hdrshot --both -o out/ a.jxr b.jxr       # HDR and SDR, into out/
 hdrshot *.jxr                            # wildcards work in cmd and PowerShell too
 hdrshot -r Captures/                     # a folder, including its subfolders
 hdrshot --sdr --sdr-white 203 shot.jxr   # darker SDR result
 hdrshot --format avif shot.jxr           # HDR as AVIF instead of PNG
 hdrshot --sdr --sdr-format jpeg --jpeg-quality 85 shot.jxr
 hdrshot --max-height 1440 --subfolders -o out/ Captures/
-hdrshot --name "{name}-{type}" shot.jxr  # writes shot-hdr.png and shot-sdr.png
-hdrshot --hdr --copy-small shot.jxr      # convert, then copy for Discord
+hdrshot --name "{name}-{type}" shot.jxr  # writes shot-hdr.png
+hdrshot --copy-small shot.jxr            # convert, then copy for Discord
 hdrshot --watch Captures/ --copy         # convert each new screenshot, copy it
 hdrshot --json Captures/ > results.jsonl # one JSON line per input, for scripts
 ```

@@ -16,7 +16,7 @@ feature lives when it isn't a saved setting.
 | --- | --- | --- |
 | Images and folders to convert | `<INPUTS>...` | Drop, Add files, Ctrl+V |
 | Subfolders of given folders | `--recursive` | Always included when a folder is dropped |
-| HDR, SDR or both | `--hdr`, `--sdr` | `mode` |
+| HDR, SDR or both (default HDR) | `--hdr`, `--sdr`, `--both` | `mode` |
 | HDR format | `--format` | `hdr_format` |
 | AVIF quality | `--avif-quality` | `avif_quality` |
 | AVIF encoder speed | `--avif-speed` | `avif_speed` |

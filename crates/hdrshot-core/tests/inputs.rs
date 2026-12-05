@@ -42,6 +42,7 @@ fn alpha_is_decoded() {
 #[test]
 fn alpha_reaches_both_pngs() {
     let options = ConvertOptions {
+        mode: OutputMode::Both,
         output_dir: Some(out_dir("alpha")),
         ..Default::default()
     };

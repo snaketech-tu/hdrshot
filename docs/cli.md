@@ -27,16 +27,16 @@ them; for the same reason, folder scans skip the JPEGs hdrshot writes.
 ## Examples
 
 ```sh
-hdrshot shot.jxr                         # writes shot_hdr.png and shot_sdr.png
-hdrshot --hdr -o out/ a.jxr b.jxr        # HDR only, into out/
+hdrshot shot.jxr                         # writes shot_hdr.png (HDR only)
+hdrshot --both -o out/ a.jxr b.jxr       # HDR and SDR, into out/
 hdrshot *.jxr                            # wildcards work in cmd and PowerShell too
 hdrshot -r Captures/                     # a folder, including its subfolders
 hdrshot --sdr --sdr-white 203 shot.jxr   # darker SDR result
 hdrshot --format avif shot.jxr           # HDR as AVIF instead of PNG
 hdrshot --sdr --sdr-format jpeg --jpeg-quality 85 shot.jxr
 hdrshot --max-height 1440 --subfolders -o out/ Captures/
-hdrshot --name "{name}-{type}" shot.jxr  # writes shot-hdr.png and shot-sdr.png
-hdrshot --hdr --copy-small shot.jxr      # convert, then copy for Discord
+hdrshot --name "{name}-{type}" shot.jxr  # writes shot-hdr.png
+hdrshot --copy-small shot.jxr            # convert, then copy for Discord
 hdrshot --watch Captures/ --copy         # convert each new screenshot, copy it
 hdrshot --json Captures/ > results.jsonl # one JSON line per input, for scripts
 hdrshot --capture --delay 3 --copy       # HDR screenshot of the window in front in 3 s
@@ -73,8 +73,9 @@ values are in nits and must be above 0.
 
 | Option | Effect |
 | --- | --- |
-| `--hdr` | Write only the HDR image, in the `--format` chosen |
-| `--sdr` | Write only the tone-mapped SDR image. Giving both `--hdr` and `--sdr`, or neither, writes both |
+| `--hdr` | Write only the HDR image, in the `--format` chosen (the default) |
+| `--sdr` | Write only the tone-mapped SDR image |
+| `--both` | Write both the HDR and the SDR image (as does giving `--hdr` and `--sdr`) |
 | `-o, --output <DIR>` | Save into this folder instead of next to each input |
 | `--name <PATTERN>` | Output file name without extension: `{name}` is the input's name, `{type}` is `hdr` or `sdr` (default `{name}_{type}`). The pattern needs `{name}` and can't contain folders; when both images go to one folder, it also needs `{type}` |
 | `--subfolders` | Put the images in `hdr` and `sdr` subfolders of the output folder |

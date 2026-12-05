@@ -65,6 +65,7 @@ fn convert(name: &str) -> Outputs {
     convert_file(
         Path::new(FIXTURE),
         &ConvertOptions {
+            mode: OutputMode::Both,
             output_dir: Some(out_dir(name)),
             ..Default::default()
         },
