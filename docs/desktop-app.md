@@ -122,8 +122,9 @@ new file in the watch folder.
   default; higher is closer to the original and larger), **AVIF speed** (8
   by default; 0 is slowest with the smallest file), **Smaller AVIF color
   (4:2:0)** (off by default; smaller files, softer colored text and edges)
-  and **JPEG quality** (90 by default). They apply to screenshots too and
-  are remembered.
+  and **SDR JPEG quality** (90 by default, for SDR JPEGs only). They apply
+  to screenshots too and are remembered. HDR PNG and JPEG XL are lossless,
+  so they have no quality setting.
 - **Originals: Replace the original** moves each original to the Recycle
   Bin (the Trash on macOS and Linux) once all of its files are saved, so
   only the converted files are left in the folder and the original can

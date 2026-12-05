@@ -24,7 +24,7 @@ feature lives when it isn't a saved setting.
 | Discord-compatible HDR PNG | `--for-discord` | `discord_png` |
 | Full 16-bit HDR PNG and JPEG XL | `--png-16bit` | `hdr_png_16bit` |
 | SDR format | `--sdr-format` | `sdr_format` |
-| JPEG quality | `--jpeg-quality` | `jpeg_quality` |
+| SDR JPEG quality | `--jpeg-quality` | `jpeg_quality` |
 | Output folder | `--output` | `save_to_folder`, `output_dir`, `recent_dirs` |
 | File names | `--name` | `type_suffix`, `custom_names`, `name_pattern` |
 | HDR and SDR subfolders | `--subfolders` | `subfolders` |

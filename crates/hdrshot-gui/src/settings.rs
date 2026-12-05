@@ -343,11 +343,14 @@ impl App {
         );
         ui.end_row();
 
-        theme::row_label(ui, "JPEG quality");
+        theme::row_label(ui, "SDR JPEG quality");
         ui.add_enabled_ui(jpeg, |ui| {
             ui.horizontal(|ui| {
                 ui.add(egui::Slider::new(&mut s.jpeg_quality, 1..=100))
-                    .on_hover_text("Quality of SDR JPEGs; higher is sharper and larger");
+                    .on_hover_text(
+                        "Quality of SDR JPEGs; higher is sharper and larger. HDR PNG and \
+                         JPEG XL are lossless, so they have no quality setting.",
+                    );
                 let default = SdrFormat::DEFAULT_JPEG_QUALITY;
                 if s.jpeg_quality != default && ui.small_button("Reset").clicked() {
                     s.jpeg_quality = default;

@@ -100,7 +100,7 @@ values are in nits and must be above 0.
 | Option | Effect |
 | --- | --- |
 | `--sdr-format <png\|jpeg>` | File format of the SDR output (default `png`). JPEG is a fraction of the size, but transparency is lost |
-| `--jpeg-quality <1-100>` | JPEG quality of the SDR output with `--sdr-format jpeg` (default 90) |
+| `--jpeg-quality <1-100>` | JPEG quality of the SDR output with `--sdr-format jpeg` (default 90); HDR PNG and JPEG XL are lossless |
 | `--sdr-white <NITS>` | HDR brightness that becomes SDR white (default 80); lower is brighter |
 | `--sdr-peak <NITS>` | HDR brightness that maps to the SDR maximum (default: the image's 99.9th percentile) |
 

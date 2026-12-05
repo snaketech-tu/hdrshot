@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Screenshots of a still desktop could come out black: the first frame
+  Windows gives may be blank, and with nothing moving no newer one came.
+  hdrshot now has the desktop redraw and takes the new frame (#74).
+
+### Changed
+
+- **JPEG quality** in Settings is now **SDR JPEG quality**, as it only
+  applies to SDR JPEGs; HDR PNG and JPEG XL are lossless and have no
+  quality setting (#74).
+
 ## [2.7.0] - 2026-12-05
 
 ### Added

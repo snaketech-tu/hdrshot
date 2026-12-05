@@ -73,6 +73,7 @@ struct Args {
     sdr_format: SdrFileFormat,
 
     /// JPEG quality of the SDR output from 1 to 100, with --sdr-format jpeg.
+    /// HDR PNG and JPEG XL are lossless and have no quality setting.
     #[arg(long, value_name = "1-100", default_value_t = SdrFormat::DEFAULT_JPEG_QUALITY,
           value_parser = clap::value_parser!(u8).range(1..=100))]
     jpeg_quality: u8,
