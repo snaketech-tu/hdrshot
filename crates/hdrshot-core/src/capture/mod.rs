@@ -241,6 +241,32 @@ fn is_black(pixels: &[[u16; 4]]) -> bool {
     pixels.iter().all(|&[r, g, b, _]| (r | g | b) & 0x7fff == 0)
 }
 
+/// DIAGNOSTIC (issue #74): whether HDRSHOT_CAPTURE_DEBUG is set.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn debugging() -> bool {
+    std::env::var_os("HDRSHOT_CAPTURE_DEBUG").is_some()
+}
+
+/// DIAGNOSTIC (issue #74): pixels with any color, and the brightest value.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn pixel_stats(pixels: &[[u16; 4]]) -> String {
+    let lit = pixels
+        .iter()
+        .filter(|&&[r, g, b, _]| (r | g | b) & 0x7fff != 0)
+        .count();
+    let max = pixels
+        .iter()
+        .flat_map(|p| &p[..3])
+        .map(|&v| half::f16::from_bits(v).to_f32())
+        .filter(|v| v.is_finite())
+        .fold(f32::MIN, f32::max);
+    format!(
+        "{lit}/{} pixels lit ({:.3}%), max {max}",
+        pixels.len(),
+        100.0 * lit as f64 / pixels.len().max(1) as f64
+    )
+}
+
 /// A rectangle on the desktop in physical pixels, as Windows gives the
 /// places of screens and windows. `right` and `bottom` are just outside.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -643,7 +669,8 @@ pub mod imp {
 
     use super::{
         Area, Frame, Options, Rect, Rotation, Shortcut, Shot, Taken, Target, check_folder,
-        file_stem, game_name, is_black, is_shell_class, rotate, shot_folder, window_area,
+        debugging, file_stem, game_name, is_black, is_shell_class, pixel_stats, rotate,
+        shot_folder, window_area,
     };
 
     /// The hotkeys' ids, one for each shortcut, as each has a thread.
@@ -793,7 +820,23 @@ pub mod imp {
             None => (screen, Area::Screen),
         };
         let game = game_of(window);
+        if debugging() {
+            eprintln!(
+                "[capture] saving {}x{} as {area:?} ({}), {}",
+                frame.width,
+                frame.height,
+                if window.is_some() {
+                    "app window in front"
+                } else {
+                    "no app window"
+                },
+                pixel_stats(&frame.pixels)
+            );
+        }
         let path = save(&frame, options, &game)?;
+        if debugging() {
+            eprintln!("[capture] saved {}", path.display());
+        }
         Ok(Shot {
             path,
             game,
@@ -1153,8 +1196,18 @@ pub mod imp {
                 DXGI_MODE_ROTATION_ROTATE270 => Rotation::Cw270,
                 _ => Rotation::None,
             };
+            if debugging() {
+                eprintln!("[capture] screen at {place:?}, hdr={hdr}, rotation={rotation:?}");
+            }
             let (mut pixels, mut width, mut height, presented) =
                 read_frame(&duplication, &device, &context)?;
+            if debugging() {
+                eprintln!(
+                    "[capture] read {width}x{height}, presented={presented}, black={}, {}",
+                    is_black(&pixels),
+                    pixel_stats(&pixels)
+                );
+            }
             // The first frame Windows gives may be no picture at all, only
             // black, and a still desktop shows no newer one to take its
             // place. Redrawing every window makes the desktop show a new
@@ -1166,7 +1219,15 @@ pub mod imp {
                     None,
                     RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW,
                 );
-                (pixels, width, height, _) = read_frame(&duplication, &device, &context)?;
+                let again;
+                (pixels, width, height, again) = read_frame(&duplication, &device, &context)?;
+                if debugging() {
+                    eprintln!(
+                        "[capture] after redraw: presented={again}, black={}, {}",
+                        is_black(&pixels),
+                        pixel_stats(&pixels)
+                    );
+                }
             }
             let (width, height) = rotate(&mut pixels, width, height, rotation);
             Ok(Frame {
@@ -1258,7 +1319,24 @@ pub mod imp {
             for _ in 0..4 {
                 let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
                 let mut resource: Option<IDXGIResource> = None;
-                match duplication.AcquireNextFrame(FRAME_WAIT_MS, &mut info, &mut resource) {
+                let acquired =
+                    duplication.AcquireNextFrame(FRAME_WAIT_MS, &mut info, &mut resource);
+                if debugging() {
+                    eprintln!(
+                        "[capture] acquire: {:?} LastPresentTime={} AccumulatedFrames={} \
+                         ProtectedContentMaskedOut={} RectsCoalesced={} LastMouseUpdateTime={} \
+                         resource={} staging_before={}",
+                        acquired.as_ref().map_err(|e| e.code()),
+                        info.LastPresentTime,
+                        info.AccumulatedFrames,
+                        info.ProtectedContentMaskedOut.as_bool(),
+                        info.RectsCoalesced.as_bool(),
+                        info.LastMouseUpdateTime,
+                        resource.is_some(),
+                        staging.is_some(),
+                    );
+                }
+                match acquired {
                     Ok(()) => {}
                     Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
                         if staging.is_some() {
