@@ -133,7 +133,7 @@ screenshot is SDR and hdrshot says so.
 
 | Option | Effect |
 | --- | --- |
-| `--capture` | Take an HDR screenshot now and convert it. Run from a terminal, the window in front is the terminal, so give `--delay` or `--area screen` |
+| `--capture` | Take an HDR screenshot now and convert it. Run from a terminal, the window in front is the terminal, so give `--delay` or `--area screen`. If the screen comes out completely black even after about two seconds of tries, nothing is saved and the exit code is 1 |
 | `--area <window\|screen\|all\|region>` | What `--capture` and the screenshot shortcut take (default `window`): the window in front, the whole screen it is on, all screens in one picture, or a region: all screens freeze, drag a box (also across screens) or click a window, Escape cancels |
 | `--delay <SECONDS>` | Wait this long before `--capture`, and with `--shortcuts` after each press (default 0) |
 | `--shortcuts` | Keep running and take a screenshot whenever a shortcut is pressed, also in games, until Ctrl+C. Each is converted, copied and shown as asked |

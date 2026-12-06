@@ -241,9 +241,8 @@ fn is_black(pixels: &[[u16; 4]]) -> bool {
     pixels.iter().all(|&[r, g, b, _]| (r | g | b) & 0x7fff == 0)
 }
 
-/// Refuses to save a screenshot that is only black, which Windows still
-/// gave after a second of tries (see `imp::capture`), rather than leave a
-/// black file behind.
+/// Refuses to save a screenshot that is only black even after the tries in
+/// `imp::capture`, rather than leave a black file behind.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn check_not_black(frame: &Frame) -> Result<(), String> {
     if is_black(&frame.pixels) {
@@ -255,7 +254,7 @@ fn check_not_black(frame: &Frame) -> Result<(), String> {
 
 /// What to say when a screenshot came out only black.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub const BLACK: &str = "Windows gave only a black picture, so no screenshot was saved. \
+pub const BLACK: &str = "The screenshot came out completely black, so it wasn't saved. \
                          Please try again.";
 
 /// A rectangle on the desktop in physical pixels, as Windows gives the
@@ -604,7 +603,8 @@ pub mod imp {
     use std::thread::JoinHandle;
 
     use windows::Win32::Foundation::{
-        CloseHandle, E_ACCESSDENIED, GENERIC_WRITE, HMODULE, HWND, LPARAM, POINT, RECT, WPARAM,
+        CloseHandle, E_ACCESSDENIED, E_FAIL, GENERIC_WRITE, HMODULE, HWND, LPARAM, POINT, RECT,
+        WPARAM,
     };
     use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
     use windows::Win32::Graphics::Direct3D11::{
@@ -801,6 +801,9 @@ pub mod imp {
             });
         }
         let screen = capture(monitor)?;
+        // Judged on the whole screen: a window that really is black, as a
+        // game fading out, is still saved.
+        check_not_black(&screen)?;
         let cut = window
             .filter(|_| options.area == Area::Window)
             .and_then(window_rect)
@@ -810,7 +813,6 @@ pub mod imp {
             Some(frame) => (frame, Area::Window),
             None => (screen, Area::Screen),
         };
-        check_not_black(&frame)?;
         let game = game_of(window);
         let path = save(&frame, options, &game)?;
         Ok(Shot {
@@ -1057,16 +1059,21 @@ pub mod imp {
     /// about a second in all.
     const BLACK_RETRY_MS: [u64; 4] = [50, 150, 300, 500];
 
+    /// No new try starts after this long, as each capture of a still
+    /// screen can wait up to a second for a frame (see `newest_frame`).
+    const BLACK_RETRY_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
+
     /// The picture `monitor` shows, the whole screen, turned the way it
     /// shows it and placed where the screen is on the desktop.
     pub fn capture(monitor: HMONITOR) -> Result<Frame, String> {
+        let start = std::time::Instant::now();
         let mut frame = capture_screen(monitor).map_err(|e| describe(&e))?;
-        // Now and then Windows gives a picture that is only black, every
-        // pixel zero, though the screen shows something (#74). A fresh
-        // capture a moment later has the real picture. A screen that really
-        // is black, as a game's loading screen, just takes a second longer.
+        // Should a capture still come out only black, every pixel zero,
+        // though the screen shows something (#74), a fresh capture a moment
+        // later has the real picture. A screen that really is black, as a
+        // game's loading screen, just takes a second or two longer.
         for wait in BLACK_RETRY_MS {
-            if !is_black(&frame.pixels) {
+            if !is_black(&frame.pixels) || start.elapsed() >= BLACK_RETRY_LIMIT {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(wait));
@@ -1135,10 +1142,7 @@ pub mod imp {
                 a += 1;
             }
             if monitors.is_empty() {
-                return Err(windows::core::Error::new(
-                    DXGI_ERROR_UNSUPPORTED,
-                    "No screen found",
-                ));
+                return Err(windows::core::Error::new(E_FAIL, "No screen found"));
             }
             Ok(monitors)
         }
@@ -1150,16 +1154,16 @@ pub mod imp {
         unsafe {
             let mut candidates = find_outputs(monitor)?.into_iter();
             let (output, device, context, duplication) = loop {
-                let (adapter, output) = candidates.next().expect("at least one, tried below");
+                // `find_outputs` gives at least one, and the last one's
+                // error is returned rather than going on.
+                let (adapter, output) = candidates.next().expect("one left");
                 match duplicate(&adapter, &output) {
                     Ok((device, context, duplication)) => {
                         break (output, device, context, duplication);
                     }
-                    // Another chip may list the same screen (see
-                    // `find_outputs`).
-                    Err(e) if e.code() == DXGI_ERROR_UNSUPPORTED && candidates.len() > 0 => {
-                        continue;
-                    }
+                    // Another chip may list the same screen and be the one
+                    // that can capture it (see `find_outputs`).
+                    Err(_) if candidates.len() > 0 => continue,
                     Err(e) => return Err(e),
                 }
             };
@@ -1186,7 +1190,7 @@ pub mod imp {
             staging.GetDesc(&mut desc);
             if desc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT {
                 return Err(windows::core::Error::new(
-                    DXGI_ERROR_UNSUPPORTED,
+                    E_FAIL,
                     "Windows gave the screen in a format other than 16-bit float",
                 ));
             }
@@ -1223,7 +1227,7 @@ pub mod imp {
         unsafe {
             let output: IDXGIOutput5 = output.cast().map_err(|_| {
                 windows::core::Error::new(
-                    DXGI_ERROR_UNSUPPORTED,
+                    E_FAIL,
                     "HDR screenshots need Windows 10 version 1703 or later",
                 )
             })?;
@@ -1280,10 +1284,7 @@ pub mod imp {
                 found.extend(first);
             }
             if found.is_empty() {
-                return Err(windows::core::Error::new(
-                    DXGI_ERROR_UNSUPPORTED,
-                    "No screen found",
-                ));
+                return Err(windows::core::Error::new(E_FAIL, "No screen found"));
             }
             Ok(found)
         }
@@ -1312,25 +1313,38 @@ pub mod imp {
                     Err(e) => return Err(e),
                 }
                 let presented = info.LastPresentTime != 0 && info.AccumulatedFrames != 0;
-                if let Some(resource) = resource
-                    && (presented || staging.is_none())
-                {
-                    let texture: ID3D11Texture2D = resource.cast()?;
-                    if staging.is_none() {
+                let copied = match resource {
+                    Some(resource) if presented || staging.is_none() => {
+                        let texture: ID3D11Texture2D = resource.cast()?;
                         let mut desc = D3D11_TEXTURE2D_DESC::default();
                         texture.GetDesc(&mut desc);
-                        desc.Usage = D3D11_USAGE_STAGING;
-                        desc.BindFlags = 0;
-                        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
-                        desc.MiscFlags = 0;
-                        desc.MipLevels = 1;
-                        desc.ArraySize = 1;
-                        device.CreateTexture2D(&desc, None, Some(&mut staging))?;
+                        // A frame that wasn't presented can even come in
+                        // another format, so the copy of a presented one
+                        // gets a texture that fits it: copying between
+                        // textures that differ does nothing.
+                        let fits = staging.as_ref().is_some_and(|s| {
+                            let mut have = D3D11_TEXTURE2D_DESC::default();
+                            s.GetDesc(&mut have);
+                            (have.Width, have.Height, have.Format)
+                                == (desc.Width, desc.Height, desc.Format)
+                        });
+                        if !fits {
+                            staging = None;
+                            desc.Usage = D3D11_USAGE_STAGING;
+                            desc.BindFlags = 0;
+                            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+                            desc.MiscFlags = 0;
+                            desc.MipLevels = 1;
+                            desc.ArraySize = 1;
+                            device.CreateTexture2D(&desc, None, Some(&mut staging))?;
+                        }
+                        context.CopyResource(staging.as_ref().expect("made above"), &texture);
+                        true
                     }
-                    context.CopyResource(staging.as_ref().expect("made above"), &texture);
-                }
+                    _ => false,
+                };
                 duplication.ReleaseFrame()?;
-                if presented && staging.is_some() {
+                if presented && copied {
                     break;
                 }
             }
