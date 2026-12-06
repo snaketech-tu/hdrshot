@@ -112,8 +112,9 @@ On Windows 10 and 11, the desktop app takes the screenshots itself, in the
   folder, such as the Game Bar or NVIDIA app captures folder, as soon as it
   is written. On Windows it can keep doing so from the tray, starting with
   Windows if you like.
-- **Double-click or right-click to convert.** Can open `.jxr` files
-  with hdrshot on Windows and Linux, is listed under **Open with** for the
+- **Double-click or right-click to convert.** Can open `.jxr`, `.exr`
+  and `.hdr` files with hdrshot on Windows and Linux, is listed under
+  **Open with** for the
   other formats it reads, and on Windows adds **Convert with hdrshot** to
   their right-click menu.
 - **Pure Rust.** Converts on all CPU cores, and the image code needs no C

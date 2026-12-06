@@ -357,37 +357,35 @@ impl App {
         match assoc::make_default() {
             Ok(assoc::Outcome::Done) => {
                 self.is_default_app = true;
-                self.show_toast("hdrshot now opens .jxr files".into(), ctx);
+                self.show_toast(format!("hdrshot now opens {} files", assoc::DEFAULTS), ctx);
             }
-            Ok(assoc::Outcome::Confirm) => {
-                self.show_toast("In Settings, choose hdrshot for .jxr to finish".into(), ctx)
-            }
+            Ok(assoc::Outcome::Confirm) => self.show_toast(
+                format!(
+                    "In Settings, choose hdrshot for {} to finish",
+                    assoc::DEFAULTS
+                ),
+                ctx,
+            ),
             Err(e) => self.show_toast(e, ctx),
         }
     }
 
-    /// Whether hdrshot opens `.jxr` files, with a button to make it, on the
+    /// Whether hdrshot opens HDR images, with a button to make it, on the
     /// Settings page.
     fn default_app_ui(&mut self, ui: &mut egui::Ui) {
         if self.is_default_app {
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
                 icons::done(ui.painter(), rect.center(), 7.0, ok_color(ui));
-                ui.label("hdrshot opens .jxr files");
+                ui.label(format!("hdrshot opens {} files", assoc::DEFAULTS));
+                theme::info_icon(ui, assoc::EXPLANATION);
             });
             return;
         }
-        if ui
-            .button("Open JPEG XR (.jxr) files with hdrshot")
-            .on_hover_text(if cfg!(windows) {
-                "Make hdrshot the app that opens .jxr files when you double-click them, \
-                 list it under Open with for .wdp, .exr, .jxl, .hdr and .heic files, and add \
-                 Convert with hdrshot to their right-click menu"
-            } else {
-                "Make hdrshot the app that opens .jxr files when you double-click them, \
-                 and list it under Open with for .wdp, .exr, .jxl, .hdr and .heic files"
-            })
-            .clicked()
+        if theme::explained(ui, assoc::EXPLANATION, |ui| {
+            ui.button("Open HDR images with hdrshot")
+        })
+        .clicked()
         {
             let ctx = ui.ctx().clone();
             self.make_default_app(&ctx);

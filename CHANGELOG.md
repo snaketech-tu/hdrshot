@@ -92,6 +92,13 @@
 
 ### Changed
 
+- **Open HDR images with hdrshot** in Settings (was "Open JPEG XR (.jxr)
+  files with hdrshot") now offers to open OpenEXR (`.exr`) and Radiance
+  HDR (`.hdr`) files too, and lists hdrshot under Open with for every
+  format it reads, now with AVIF, PNG and JPEG, without becoming their
+  default. Its explanation is behind an (i).
+- The screenshots' **Saves as** row is now **Output**: Same as converting
+  files, with what that saves under it, or Own output.
 - Only the HDR image is saved by default: in the app and the browser
   version for new installs (settings saved by an earlier version keep
   their choice), and on the command line, where running without `--hdr` or

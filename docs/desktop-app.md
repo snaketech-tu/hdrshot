@@ -58,10 +58,11 @@ new file in the watch folder.
   subfolder and its converted images in the folder above, so the folder
   you open holds only the images made. hdrshot keeps the JPEG XR, the full
   HDR data, to convert it again later and for the Screenshots view.
-- **Screenshot output.** **Saves as** under Screenshots in Settings says
-  what screenshots become, such as "HDR PNG, as for converting". **Use a
-  different output for screenshots** gives them their own choice of what
-  to create and of formats, with each format's settings under it. So
+- **Screenshot output.** **Output** under Screenshots in Settings is
+  either **Same as converting files**, with a line under it saying what
+  that makes (such as "Saves HDR PNG"), or **Own output**, which gives
+  screenshots their own choice of what to create and of formats, with
+  each format's settings under it. So
   screenshots can always
   become, for example, HDR AVIF and SDR JPEG, whatever you pick for the
   files you convert by hand. Where they are saved and fine-tuning stay as
@@ -269,13 +270,17 @@ preview's file details say whether a file carries HDR.
 - **Resolution** scales the output down to 2160p, 1440p, 1080p or 720p,
   keeping the aspect ratio and never scaling up. It starts at Source every
   time.
-- **Open .jxr files with hdrshot** (Windows and Linux), in Settings, makes
-  a double-click on a screenshot open it in the app. Windows asks you to
-  confirm the choice in Settings. It also lists hdrshot under **Open with**
-  for `.wdp`, `.exr`, `.jxl`, `.hdr` and `.heic` files, without making it
-  their default.
+- **Open HDR images with hdrshot** (Windows and Linux), in Settings, makes
+  a double-click on a JPEG XR (`.jxr`, `.wdp`), OpenEXR (`.exr`) or
+  Radiance HDR (`.hdr`) file open it in the app. Windows asks you to
+  confirm the choice for each type in Settings. It also lists hdrshot
+  under **Open with** for every other format it reads (`.jxl`, `.avif`,
+  `.heic`, `.heif`, `.png`, `.jpg`), without making it their default:
+  those are everyday formats, mostly SDR, that your other apps keep
+  opening.
   On Windows it also adds **Convert with hdrshot** to the right-click menu
-  of these files (on Windows 11 under **Show more options**), which opens
+  of these files except PNG and JPEG (on Windows 11 under **Show more
+  options**), which opens
   the app and converts them right away with your saved settings. Selecting
   several files converts them as one batch.
   On macOS, hdrshot is listed under **Open With** for all of these; to make

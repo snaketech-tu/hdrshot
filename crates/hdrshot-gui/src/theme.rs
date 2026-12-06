@@ -397,9 +397,11 @@ pub fn segmented<T: PartialEq + Copy>(
         );
         x = segment.right();
         let id = base_id.with(index);
-        let response = ui
-            .interact(segment, id, Sense::click())
-            .on_hover_text(*hint);
+        let mut response = ui.interact(segment, id, Sense::click());
+        // An empty hint: the row explains the choices with an (i) instead.
+        if !hint.is_empty() {
+            response = response.on_hover_text(*hint);
+        }
         focus_ring(ui, &response, f32::from(RADIUS - 2));
         let selected = *value == *option;
         if response.clicked() && !selected {

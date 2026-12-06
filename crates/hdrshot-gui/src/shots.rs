@@ -707,39 +707,38 @@ impl App {
     fn screenshot_output_rows(&mut self, ui: &mut egui::Ui) {
         let summary = self.settings.screenshot_summary();
         let s = &mut self.settings;
-        theme::row_label(ui, "Saves as");
-        ui.vertical(|ui| {
-            let same = s.screenshot_mode.is_none();
-            // With its own output, the rows under this one show it.
-            if same {
-                ui.label(summary);
-                ui.label(
-                    RichText::new("The same as Converting files below")
-                        .weak()
-                        .size(12.0),
-                );
-            }
-            let mut own = !same;
-            if theme::explained(
+        theme::row_label(ui, "Output");
+        let mut own = s.screenshot_mode.is_some();
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            changed = theme::segmented(
                 ui,
-                "Off: screenshots are saved like other images, as set under \
-                 Converting files below. On: choose what screenshots become here, \
-                 such as HDR AVIF for screenshots and HDR PNG for everything else.",
-                |ui| theme::checkbox(ui, &mut own, "Use a different output for screenshots"),
-            )
-            .changed()
-            {
-                if own {
-                    // Start from the output chosen for converting.
-                    s.screenshot_mode = Some(s.mode);
-                    s.screenshot_hdr_format = s.hdr_format;
-                    s.screenshot_sdr_format = s.sdr_format;
-                } else {
-                    s.screenshot_mode = None;
-                }
-            }
+                &mut own,
+                &[
+                    (false, "Same as converting files", ""),
+                    (true, "Own output", ""),
+                ],
+            );
+            theme::info_icon(
+                ui,
+                "Same as converting files: screenshots are saved like other                  images, as set under Converting files below. Own output: choose                  what screenshots become here, such as HDR AVIF for screenshots                  and HDR PNG for everything else.",
+            );
         });
+        if changed {
+            s.screenshot_mode = own.then(|| {
+                // Start from the output chosen for converting.
+                s.screenshot_hdr_format = s.hdr_format;
+                s.screenshot_sdr_format = s.sdr_format;
+                s.mode
+            });
+        }
         ui.end_row();
+        // With its own output, the rows under this one show it.
+        if s.screenshot_mode.is_none() {
+            ui.label("");
+            ui.label(RichText::new(format!("Saves {summary}")).weak().size(12.0));
+            ui.end_row();
+        }
 
         if let Some(mut mode) = s.screenshot_mode {
             theme::row_label(ui, "Create");
