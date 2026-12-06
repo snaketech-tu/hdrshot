@@ -393,3 +393,16 @@ fn warns_about_black_images() {
     let out = hdrshot(args!["--overwrite", &black]);
     assert!(text(&out.stderr).contains("only black"), "{}", text(&out.stderr));
 }
+
+#[test]
+fn dry_run_lists_the_files_without_writing() {
+    let dir = temp_dir("dry-run");
+    let shot = with_shot(&dir, "shot.jxr");
+    let out = hdrshot(args!["--dry-run", "--both", "--sdr-format", "jpeg", &shot]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("shot_hdr.png (HDR PNG)"), "{stdout}");
+    assert!(stdout.contains("shot_sdr.jpg (SDR JPEG)"), "{stdout}");
+    assert!(stdout.contains("the original is kept"), "{stdout}");
+    assert_eq!(files(&dir), ["shot.jxr"]);
+}

@@ -19,6 +19,14 @@
 - The command line warns about format options no output uses, such as
   `--jpeg-quality` without an SDR JPEG or `--avif-speed` with PNG.
 
+- **What gets saved**: right under Output in Settings, the exact files an
+  image becomes with the current settings, with each file's type and what
+  happens to the original; under Screenshots, the same for a screenshot.
+  On the command line, `--dry-run` lists the files each input would get,
+  and whether they exist already, without writing anything.
+- The Screenshots view says what new screenshots are saved as, with a link
+  to change it.
+
 ### Fixed
 
 - After saving, each file is checked to be on disk and not empty before
@@ -37,6 +45,9 @@
   only when an SDR JPEG is made, Discord-compatible PNG only with PNG. HDR
   PNG and JPEG XL say they are lossless. A format that isn't made says so
   instead of showing a choice that does nothing.
+- Screenshots' output is now one line in Settings, such as "HDR PNG, as for
+  converting", with **Use a different output for screenshots** to choose
+  their own, in place of the Output menu with "Same as converting".
 - Rows name the original's format as the format choices do ("JPEG XR"
   instead of "JXR").
 - New installs save only the HDR image by default, in the app, on the

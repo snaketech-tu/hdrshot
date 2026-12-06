@@ -49,6 +49,12 @@ struct Args {
     #[arg(long)]
     both: bool,
 
+    /// Show what would be saved for each input, with each file's type and
+    /// whether it already exists, and what happens to the original, without
+    /// writing anything. Screenshots, --watch and --copy are skipped.
+    #[arg(long)]
+    dry_run: bool,
+
     /// File format of the HDR output: png (16-bit, lossless), avif (10-bit,
     /// about a twentieth of the size), ultrahdr (a JPEG that is SDR in
     /// every viewer and HDR in those that read gain maps) or jxl (JPEG XL,
@@ -471,6 +477,19 @@ fn main() -> ExitCode {
     let mut seen = HashSet::new();
     files.retain(|file| seen.insert(file.canonicalize().unwrap_or_else(|_| file.clone())));
     let conflicts = hdrshot_core::output_conflicts(&files, &options);
+    if args.dry_run {
+        for (input, conflict) in files.iter().zip(&conflicts) {
+            let options = shots.options_for(input, &options);
+            for line in dry_run_lines(input, options, conflict.is_some(), &args, &shots) {
+                println!("{line}");
+            }
+        }
+        return if missing {
+            ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
+        };
+    }
 
     let report = Report::new(&args, files.len());
     // Ctrl+C stops at once, without leaving the temporary files of the
@@ -666,6 +685,67 @@ fn last_output(outputs: &Outputs) -> Option<PathBuf> {
 /// What to say when a screenshot was taken while Windows had HDR off.
 const HDR_OFF: &str = "HDR is off on this screen, so the screenshot is SDR. Turn on HDR in \
                        Windows display settings for an HDR screenshot.";
+
+/// What --dry-run says about `input`: each file it would get, with its
+/// type and whether it exists already, and what happens to the original.
+fn dry_run_lines(
+    input: &Path,
+    options: &ConvertOptions,
+    conflict: bool,
+    args: &Args,
+    shots: &Shots,
+) -> Vec<String> {
+    let name = input.display();
+    if conflict {
+        return vec![format!("{name}: not converted, as another input makes the same file")];
+    }
+    // An SDR original gets only the SDR image, as converting does; that
+    // takes reading it.
+    let sdr_input = std::fs::read(input)
+        .ok()
+        .and_then(|bytes| hdrshot_core::input::decode(&bytes, &options.input).ok())
+        .is_some_and(|image| !image.hdr);
+    let sdr_only;
+    let options = if sdr_input && options.mode.hdr() {
+        sdr_only = ConvertOptions {
+            mode: OutputMode::Sdr,
+            ..options.clone()
+        };
+        &sdr_only
+    } else {
+        options
+    };
+    let outputs = hdrshot_core::output_paths(input, options);
+    let mut lines = Vec::new();
+    if sdr_input {
+        lines.push(format!("{name}: an SDR image, so only the SDR image is made"));
+    }
+    for (path, hdr) in [(&outputs.hdr, true), (&outputs.sdr, false)] {
+        let Some(path) = path else { continue };
+        let kind = match (hdr, path.extension().and_then(|e| e.to_str())) {
+            (true, _) => format!("HDR {}", options.hdr.format.name()),
+            (false, Some("jpg")) => "SDR JPEG".to_owned(),
+            (false, _) => "SDR PNG".to_owned(),
+        };
+        let exists = if !path.exists() {
+            ""
+        } else if matches!(options.existing, Existing::Replace) {
+            ", replacing the existing file"
+        } else if matches!(options.existing, Existing::Skip) {
+            ", skipped: it already exists"
+        } else {
+            ", saved with a number: the name is taken"
+        };
+        lines.push(format!("{name} -> {} ({kind}{exists})", path.display()));
+    }
+    let original = if args.trash_originals && !shots.contains(input) {
+        "goes to the Recycle Bin"
+    } else {
+        "is kept"
+    };
+    lines.push(format!("{name}: the original {original}"));
+    lines
+}
 
 /// Format options given on the command line that no output uses, such as
 /// --jpeg-quality without an SDR JPEG, so they don't look like they did

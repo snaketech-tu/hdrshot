@@ -143,6 +143,7 @@ impl App {
                             self.output_rows(ui, true);
                             self.resolution_row(ui);
                         });
+                        self.what_gets_saved_ui(ui, OutputFor::Converting);
                     });
                     theme::section(ui, "Saving");
                     theme::card(ui, |ui| self.saving_ui(ui));
@@ -367,17 +368,44 @@ impl App {
                     .color(ui.visuals().error_fg_color),
             );
         }
-        self.name_preview_ui(ui);
     }
 
-    /// The names of the files an image gets with the current settings,
-    /// using the first listed image or a sample name.
-    fn name_preview_ui(&self, ui: &mut egui::Ui) {
-        let input = self
-            .files
-            .first()
-            .map_or_else(|| PathBuf::from(SAMPLE_INPUT), |entry| entry.path.clone());
-        let names = name_preview(&input, &self.convert_options(Existing::Skip));
+    /// What gets saved for one image with the current settings: the exact
+    /// names of the files made, where they go and what happens to the
+    /// original, using the first listed image or a sample name; for
+    /// screenshots, a sample screenshot. Shown right under the output
+    /// choices, so a change there shows its effect at once.
+    pub(crate) fn what_gets_saved_ui(&self, ui: &mut egui::Ui, which: OutputFor) {
+        let (input, names, original) = match which {
+            OutputFor::Converting => {
+                let input = self
+                    .files
+                    .iter()
+                    .find(|e| !self.is_screenshot(&e.path))
+                    .map_or_else(|| PathBuf::from(SAMPLE_INPUT), |entry| entry.path.clone());
+                let options = self.convert_options(Existing::Skip);
+                let original = if self.settings.trash_originals {
+                    format!("The original goes to the {RECYCLE_BIN}.")
+                } else {
+                    "The original stays where it is.".to_owned()
+                };
+                (input.clone(), saved_names(&input, &options), original)
+            }
+            OutputFor::Screenshots => {
+                let dir = self.screenshot_dir().unwrap_or_default();
+                let dir = if self.settings.screenshot_game_folders {
+                    dir.join(SAMPLE_GAME)
+                } else {
+                    dir
+                };
+                let input = dir.join(format!("{SAMPLE_GAME} {SAMPLE_TIME}.jxr"));
+                let options = self.batch_options(Existing::Skip, true);
+                let original = "The original JPEG XR stays next to them, to convert it again \
+                                later."
+                    .to_owned();
+                (input.clone(), saved_names(&input, &options), original)
+            }
+        };
         ui.add_space(6.0);
         // The page's color, set into the card.
         egui::Frame::new()
@@ -388,10 +416,15 @@ impl App {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 3.0;
                 let source = input.file_name().unwrap_or_default().to_string_lossy();
-                ui.label(RichText::new(format!("{source} becomes")).size(12.0).weak());
+                ui.label(
+                    RichText::new(format!("What gets saved: {source} becomes"))
+                        .size(12.0)
+                        .weak(),
+                );
                 for name in names {
                     ui.add(egui::Label::new(RichText::new(name).size(13.0)).truncate());
                 }
+                ui.label(RichText::new(original).size(12.0).weak());
             });
     }
 
@@ -744,6 +777,29 @@ const RESOLUTION_HINT: &str = "Scale images taller than this down to this height
 /// The image whose names the Settings page shows while the list is empty.
 const SAMPLE_INPUT: &str = "Screenshot 2026-10-14 212314.jxr";
 
+/// The screenshot whose files the Screenshots settings show.
+const SAMPLE_GAME: &str = "Game";
+const SAMPLE_TIME: &str = "2026-12-06 00-45-28";
+
+/// The files `input` becomes with `options`, each with its type, e.g.
+/// "shot_hdr.jxl (HDR JPEG XL)", and the folder they go to when it isn't
+/// the original's.
+pub(crate) fn saved_names(input: &Path, options: &ConvertOptions) -> Vec<String> {
+    let outputs = hdrshot_core::output_paths(input, options);
+    let kinds = [(outputs.hdr.as_ref(), true), (outputs.sdr.as_ref(), false)]
+        .into_iter()
+        .filter_map(|(path, hdr)| path.map(|p| files::output_kind(p, hdr)));
+    let mut names: Vec<String> = name_preview(input, options)
+        .into_iter()
+        .zip(kinds)
+        .map(|(name, kind)| format!("{name} ({kind})"))
+        .collect();
+    if let Some(dir) = &options.output_dir {
+        names.push(format!("in {}", dir.display()));
+    }
+    names
+}
+
 /// The files `input` becomes with `options`, as paths from the folder they
 /// are saved in, e.g. `hdr/shot_hdr.png` with subfolders.
 pub(crate) fn name_preview(input: &Path, options: &ConvertOptions) -> Vec<String> {
@@ -1040,18 +1096,32 @@ impl Settings {
 
     /// What the output chip says, e.g. "HDR PNG + SDR JPEG".
     pub(crate) fn output_summary(&self) -> String {
-        let hdr = match self.hdr_format {
+        self.summary_of(self.mode, self.hdr_format, self.sdr_format)
+    }
+
+    /// What screenshots are converted to, e.g. "HDR JPEG XL".
+    pub(crate) fn screenshot_summary(&self) -> String {
+        match self.screenshot_mode {
+            Some(mode) => {
+                self.summary_of(mode, self.screenshot_hdr_format, self.screenshot_sdr_format)
+            }
+            None => self.output_summary(),
+        }
+    }
+
+    fn summary_of(&self, mode: Mode, hdr: Format, sdr: SdrKind) -> String {
+        let hdr = match hdr {
             Format::Png if self.discord_png => "HDR PNG for Discord",
             Format::Png => "HDR PNG",
             Format::Avif => "HDR AVIF",
             Format::UltraHdr => "Ultra HDR JPEG",
             Format::Jxl => "HDR JPEG XL",
         };
-        let sdr = match self.sdr_format {
+        let sdr = match sdr {
             SdrKind::Png => "SDR PNG",
             SdrKind::Jpeg => "SDR JPEG",
         };
-        match self.mode {
+        match mode {
             Mode::Both => format!("{hdr} + {sdr}"),
             Mode::Hdr => hdr.to_owned(),
             Mode::Sdr => sdr.to_owned(),

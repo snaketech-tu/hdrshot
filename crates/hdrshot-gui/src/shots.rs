@@ -636,41 +636,50 @@ impl App {
 
             self.screenshot_output_rows(ui);
         });
+        self.what_gets_saved_ui(ui, OutputFor::Screenshots);
     }
 
     /// What screenshots become and what happens next: rows of the
     /// screenshot grid.
     fn screenshot_output_rows(&mut self, ui: &mut egui::Ui) {
+        let summary = self.settings.screenshot_summary();
         let s = &mut self.settings;
-        theme::row_label(ui, "Output");
-        let label = |mode: Option<Mode>| match mode {
-            None => "Same as converting",
-            Some(Mode::Both) => "HDR + SDR",
-            Some(Mode::Hdr) => "HDR only",
-            Some(Mode::Sdr) => "SDR only",
-        };
-        let before = s.screenshot_mode;
-        egui::ComboBox::from_id_salt("screenshot output")
-            .selected_text(label(before))
-            .show_ui(ui, |ui| {
-                for mode in [None, Some(Mode::Both), Some(Mode::Hdr), Some(Mode::Sdr)] {
-                    ui.selectable_value(&mut s.screenshot_mode, mode, label(mode));
+        theme::row_label(ui, "Saves as");
+        ui.vertical(|ui| {
+            let same = s.screenshot_mode.is_none();
+            ui.label(if same {
+                format!("{summary}, as for converting")
+            } else {
+                summary
+            });
+            let mut own = !same;
+            if ui
+                .checkbox(&mut own, "Use a different output for screenshots")
+                .on_hover_text(
+                    "Off: screenshots are converted like other images, with Output \
+                     above. On: choose what screenshots become here, such as HDR AVIF \
+                     for screenshots and HDR PNG for everything else.",
+                )
+                .changed()
+            {
+                if own {
+                    // Start from the output chosen for converting.
+                    s.screenshot_mode = Some(s.mode);
+                    s.screenshot_hdr_format = s.hdr_format;
+                    s.screenshot_sdr_format = s.sdr_format;
+                } else {
+                    s.screenshot_mode = None;
                 }
-            })
-            .response
-            .on_hover_text(format!(
-                "What screenshots are converted to. Same as converting: {}, as under \
-                 Output above.",
-                s.output_summary()
-            ));
-        if before.is_none() && s.screenshot_mode.is_some() {
-            // Start from the formats chosen for converting.
-            s.screenshot_hdr_format = s.hdr_format;
-            s.screenshot_sdr_format = s.sdr_format;
-        }
+            }
+        });
         ui.end_row();
 
-        if let Some(mode) = s.screenshot_mode {
+        if let Some(mut mode) = s.screenshot_mode {
+            theme::row_label(ui, "Create");
+            if theme::segmented(ui, &mut mode, &MODE_CHOICES) {
+                s.screenshot_mode = Some(mode);
+            }
+            ui.end_row();
             format_rows(ui, s, mode, OutputFor::Screenshots, true);
         }
 

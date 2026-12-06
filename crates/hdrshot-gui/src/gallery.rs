@@ -680,8 +680,32 @@ impl App {
             return;
         }
         self.gallery_toolbar(ui, &dir);
+        self.saves_as_line(ui);
         ui.add_space(6.0);
         self.grid(ui);
+    }
+
+    /// What new screenshots are saved as, with a link to change it, so the
+    /// output that applies to screenshots is never a guess.
+    fn saves_as_line(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!(
+                    "New screenshots are saved as {}",
+                    self.settings.screenshot_summary()
+                ))
+                .weak()
+                .size(12.0),
+            );
+            if ui
+                .add(egui::Label::new(RichText::new("Change").size(12.0).color(theme::accent(ui))).sense(Sense::click()))
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text("Open the Screenshots settings")
+                .clicked()
+            {
+                self.settings_open = true;
+            }
+        });
     }
 
     /// The game filter, and a button that opens the folder.
