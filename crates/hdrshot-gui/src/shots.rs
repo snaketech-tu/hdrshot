@@ -721,7 +721,10 @@ impl App {
             );
             theme::info_icon(
                 ui,
-                "Same as converting files: screenshots are saved like other                  images, as set under Converting files below. Own output: choose                  what screenshots become here, such as HDR AVIF for screenshots                  and HDR PNG for everything else.",
+                "Same as converting files: screenshots are saved like other images, as \r
+                 set under Converting files below. Own output: choose what \r
+                 screenshots become here, such as HDR AVIF for screenshots and HDR \r
+                 PNG for everything else.",
             );
         });
         if changed {
