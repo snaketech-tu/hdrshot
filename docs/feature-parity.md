@@ -16,15 +16,15 @@ feature lives when it isn't a saved setting.
 | --- | --- | --- |
 | Images and folders to convert | `<INPUTS>...` | Drop, Add files, Ctrl+V |
 | Subfolders of given folders | `--recursive` | Always included when a folder is dropped |
-| HDR, SDR or both (default HDR) | `--hdr`, `--sdr`, `--both` | `mode` |
-| HDR format | `--format` | `hdr_format` |
-| AVIF quality | `--avif-quality` | `avif_quality` |
-| AVIF encoder speed | `--avif-speed` | `avif_speed` |
-| AVIF 4:2:0 color | `--avif-420` | `avif_420` |
-| Discord-compatible HDR PNG | `--for-discord` | `discord_png` |
-| Full 16-bit HDR PNG and JPEG XL | `--png-16bit` | `hdr_png_16bit` |
-| SDR format | `--sdr-format` | `sdr_format` |
-| SDR JPEG quality | `--jpeg-quality` | `jpeg_quality` |
+| HDR, SDR or both (default HDR) | `--hdr`, `--sdr`, `--both` | `output` (`Output::Hdr`, `Sdr` or `Both`) |
+| HDR format | `--format` | `output`, its `HdrFormat` |
+| AVIF quality | `--avif-quality` | `HdrFormat::Avif` quality |
+| AVIF encoder speed | `--avif-speed` | `HdrFormat::Avif` speed |
+| AVIF 4:2:0 color | `--avif-420` | `HdrFormat::Avif` color |
+| Discord-compatible HDR PNG | `--for-discord` | `HdrFormat::Png` `for_discord` |
+| Full 16-bit HDR PNG and JPEG XL | `--png-16bit` | `Precision` of `HdrFormat::Png` and `Jxl` |
+| SDR format | `--sdr-format` | `output`, its `SdrFormat` |
+| SDR JPEG quality | `--jpeg-quality` | `SdrFormat::Jpeg` quality |
 | Output folder | `--output` | `save_to_folder`, `output_dir`, `recent_dirs` |
 | File names | `--name` | `type_suffix`, `custom_names`, `name_pattern` |
 | HDR and SDR subfolders | `--subfolders` | `subfolders` |
@@ -65,9 +65,9 @@ feature lives when it isn't a saved setting.
 | A folder per game | `--no-game-folders` | `screenshot_game_folders` |
 | A folder per month | `--month-folders` | `screenshot_month_folders` |
 | Keep screenshots' JPEG XR originals, in an "originals" subfolder (otherwise moved to the Recycle Bin once converted) | `--keep-originals` | `keep_originals` |
-| Screenshot output | `--screenshot-output` | `screenshot_mode` |
-| Screenshot HDR format | `--screenshot-format` | `screenshot_hdr_format` |
-| Screenshot SDR format | `--screenshot-sdr-format` | `screenshot_sdr_format` |
+| Screenshot output | `--screenshot-output` | `screenshot_output` |
+| Screenshot HDR format | `--screenshot-format` | `screenshot_output`, its `HdrFormat` |
+| Screenshot SDR format | `--screenshot-sdr-format` | `screenshot_output`, its `SdrFormat` |
 | Afterwards: copy, open the folder, nothing | `--copy`, `--copy-small`, `--reveal` | `after_shot` |
 | Shutter sound | `--shutter-sound` | `shutter_sound` |
 | HDR off warning | Printed | Toast or notification |

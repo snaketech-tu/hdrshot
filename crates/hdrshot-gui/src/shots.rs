@@ -852,7 +852,7 @@ impl App {
         let summary = self.settings.screenshot_summary();
         let s = &mut self.settings;
         theme::row_label(ui, "Output");
-        let mut own = s.screenshot_mode.is_some();
+        let mut own = s.screenshot_output.is_some();
         let mut changed = false;
         ui.horizontal(|ui| {
             changed = theme::segmented(
@@ -872,28 +872,19 @@ impl App {
             );
         });
         if changed {
-            s.screenshot_mode = own.then(|| {
-                // Start from the output chosen for converting.
-                s.screenshot_hdr_format = s.hdr_format;
-                s.screenshot_sdr_format = s.sdr_format;
-                s.mode
-            });
+            // Starts from the output chosen for converting.
+            s.screenshot_output = own.then_some(s.output);
         }
         ui.end_row();
         // With its own output, the rows under this one show it.
-        if s.screenshot_mode.is_none() {
+        if s.screenshot_output.is_none() {
             ui.label("");
             ui.label(RichText::new(format!("Saves {summary}")).weak().size(12.0));
             ui.end_row();
         }
 
-        if let Some(mut mode) = s.screenshot_mode {
-            theme::row_label(ui, "Create");
-            if theme::segmented(ui, &mut mode, &MODE_CHOICES) {
-                s.screenshot_mode = Some(mode);
-            }
-            ui.end_row();
-            format_rows(ui, s, mode, OutputFor::Screenshots);
+        if let Some(output) = &mut s.screenshot_output {
+            output_rows(ui, output);
         }
     }
 

@@ -6,7 +6,7 @@ impl App {
     pub(crate) fn convert_options(&self, existing: Existing) -> ConvertOptions {
         let t = &self.tuning;
         ConvertOptions {
-            mode: self.settings.mode.into(),
+            output: self.settings.output,
             input: InputOptions {
                 white_nits: t.fixed_input_white.then_some(t.input_white),
             },
@@ -16,18 +16,11 @@ impl App {
                 None
             },
             naming: self.settings.naming(),
-            hdr: HdrOptions {
-                format: self.settings.hdr_format.into(),
-                peak_nits: t.limit_hdr_peak.then_some(t.hdr_peak),
-                avif: self.settings.avif(),
-                for_discord: self.settings.discord_png,
-                full_precision: self.settings.hdr_png_16bit,
-            },
+            hdr_peak_nits: t.limit_hdr_peak.then_some(t.hdr_peak),
             sdr: SdrOptions {
                 white_nits: t.sdr_white,
                 peak_nits: t.fixed_sdr_peak.then_some(t.sdr_peak),
             },
-            sdr_format: self.settings.sdr_file_format(self.settings.sdr_format),
             max_height: self.max_height,
             existing,
             keep_date: self.settings.keep_date,
@@ -844,7 +837,7 @@ mod tests {
             [dir.join("a_hdr.png")]
         );
         let sdr_only = ConvertOptions {
-            mode: OutputMode::Sdr,
+            output: Output::Sdr(SdrFormat::Png),
             ..Default::default()
         };
         assert!(existing_outputs(inputs.iter(), &sdr_only).is_empty());

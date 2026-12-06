@@ -39,8 +39,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use egui::{Color32, RichText, Sense, Stroke, StrokeKind, Vec2};
 use hdrshot_core::{
-    AvifOptions, ConvertOptions, Existing, HdrFormat, HdrOptions, InputOptions, Naming, OutputMode,
-    Outputs, SdrFormat, SdrOptions,
+    AvifOptions, ConvertOptions, Existing, HdrFormat, InputOptions, Naming, NamingError, Output,
+    OutputKind, Outputs, Precision, SdrFormat, SdrOptions,
 };
 use serde::{Deserialize, Serialize};
 

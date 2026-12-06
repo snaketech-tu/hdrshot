@@ -1816,7 +1816,7 @@ mod tests {
     fn shows_the_images_of_screenshots_whose_original_was_deleted() {
         let dir = test_dir("gallery-gone");
         let options = ConvertOptions {
-            mode: hdrshot_core::OutputMode::Both,
+            output: Output::Both(HdrFormat::default(), SdrFormat::Png),
             ..ConvertOptions::default()
         };
         let gone = dir.join("Game 2026-11-28 09-05-02.jxr");
@@ -2003,16 +2003,15 @@ mod tests {
         let dir = test_dir("gallery-ultra");
         let shot = include_bytes!("../../hdrshot-core/tests/fixtures/hdr64.jxr");
         for (format, kind) in [
-            (hdrshot_core::HdrFormat::UltraHdr, ImageKind::Hdr),
-            (hdrshot_core::HdrFormat::Png, ImageKind::Sdr),
+            (HdrFormat::UltraHdr, ImageKind::Hdr),
+            (HdrFormat::default(), ImageKind::Sdr),
         ] {
             let mut options = ConvertOptions::default();
-            let jpeg = if format == hdrshot_core::HdrFormat::UltraHdr {
-                options.hdr.format = format;
+            let jpeg = if format == HdrFormat::UltraHdr {
+                options.output = Output::Hdr(format);
                 hdrshot_core::convert_bytes(shot, &options).unwrap().hdr
             } else {
-                options.mode = hdrshot_core::OutputMode::Sdr;
-                options.sdr_format = hdrshot_core::SdrFormat::Jpeg { quality: 90 };
+                options.output = Output::Sdr(SdrFormat::JPEG);
                 hdrshot_core::convert_bytes(shot, &options).unwrap().sdr
             };
             let path = dir.join(format!("Game 2026-11-28 09-05-02 {format:?}.jpg"));

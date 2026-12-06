@@ -24,7 +24,7 @@ impl App {
         let mut items = vec![
             theme::StripItem {
                 label: "Format",
-                value: self.settings.output_summary(),
+                value: self.settings.output.label(),
                 accented: false,
                 open: is_open(0),
             },
@@ -297,7 +297,7 @@ impl App {
         let s = &self.settings;
         let on = |b: bool| if b { "on" } else { "off" }.to_owned();
         let mut list = vec![
-            ("Output", s.output_summary()),
+            ("Output", s.output.label()),
             ("Save to", s.save_summary()),
             ("After converting", s.after_summary()),
             ("Resolution", size_value(self.max_height)),
@@ -310,8 +310,10 @@ impl App {
                 }
                 .to_owned(),
             ),
-            ("Full 16-bit", on(s.hdr_png_16bit)),
-            ("Discord-compatible PNG", on(s.discord_png)),
+            (
+                "Full 16-bit",
+                on(s.output.hdr().and_then(HdrFormat::precision) == Some(Precision::Full)),
+            ),
             ("Watch folder", on(self.watching.is_some())),
         ];
         if screenshot::SUPPORTED {
@@ -338,11 +340,7 @@ impl App {
     /// formats made show, so none looks like it applies when it doesn't.
     /// The same on the Settings page and in the Output menu under the list.
     pub(crate) fn output_rows(&mut self, ui: &mut egui::Ui) {
-        let s = &mut self.settings;
-        theme::row_label(ui, "Create");
-        theme::segmented(ui, &mut s.mode, &MODE_CHOICES);
-        ui.end_row();
-        format_rows(ui, s, s.mode, OutputFor::Converting);
+        output_rows(ui, &mut self.settings.output);
     }
     /// The Resolution row of the Settings page's grid.
     pub(crate) fn resolution_row(&mut self, ui: &mut egui::Ui) {
@@ -479,10 +477,10 @@ impl App {
                     .hint_text(Naming::DEFAULT_PATTERN),
             );
         });
-        let problems: Vec<String> = [Some(s.mode), s.screenshot_mode]
+        let problems: Vec<String> = [Some(s.output), s.screenshot_output]
             .into_iter()
             .flatten()
-            .filter_map(|mode| s.custom_naming(mode)?.err())
+            .filter_map(|output| Some(s.custom_naming(output)?.err()?.to_string()))
             .collect();
         if let Some(problem) = problems.first() {
             let mut text = problem.clone();
@@ -628,7 +626,7 @@ impl App {
             .weak(),
         );
         let t = &mut self.tuning;
-        let mode = self.settings.mode;
+        let hdr = self.settings.output.hdr().is_some();
         fn nits(value: &mut f32, min: f32) -> egui::DragValue<'_> {
             egui::DragValue::new(value)
                 .range(min..=10_000.0)
@@ -639,7 +637,7 @@ impl App {
             .num_columns(2)
             .spacing([12.0, 8.0])
             .show(ui, |ui| {
-                ui.add_enabled_ui(mode != Mode::Sdr, |ui| {
+                ui.add_enabled_ui(hdr, |ui| {
                     theme::explained(
                         ui,
                         "Roll off highlights brighter than this in the HDR image. \
@@ -647,10 +645,7 @@ impl App {
                         |ui| theme::checkbox(ui, &mut t.limit_hdr_peak, "Limit HDR peak"),
                     );
                 });
-                ui.add_enabled(
-                    mode != Mode::Sdr && t.limit_hdr_peak,
-                    nits(&mut t.hdr_peak, 100.0),
-                );
+                ui.add_enabled(hdr && t.limit_hdr_peak, nits(&mut t.hdr_peak, 100.0));
                 ui.end_row();
 
                 theme::explained(
@@ -695,239 +690,228 @@ impl App {
 }
 
 /// The choices for what to create.
-pub(crate) const MODE_CHOICES: [(Mode, &str, &str); 3] = [
+pub(crate) const KIND_CHOICES: [(OutputKind, &str, &str); 3] = [
     (
-        Mode::Both,
+        OutputKind::Both,
         "HDR + SDR",
         "Two files per image: the HDR image and a tone-mapped SDR copy",
     ),
     (
-        Mode::Hdr,
+        OutputKind::Hdr,
         "HDR only",
         "One file per image: the HDR image, in the format chosen below",
     ),
     (
-        Mode::Sdr,
+        OutputKind::Sdr,
         "SDR only",
         "One file per image: a tone-mapped 8-bit image that looks right everywhere",
     ),
 ];
 
-/// Which output the format rows set: the one for converting, or the
-/// screenshots' own.
-#[derive(Clone, Copy, PartialEq)]
+/// Which output the "What gets saved" panel shows: the one for
+/// converting, or the screenshots' own.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OutputFor {
     Converting,
     Screenshots,
 }
 
-/// The HDR and SDR format rows for `mode`, each followed by the settings
-/// of the format chosen: where it shows in HDR, and its quality, or that
-/// it is lossless. A format not made has no row, so no choice shows that
-/// would do nothing.
-pub(crate) fn format_rows(ui: &mut egui::Ui, s: &mut Settings, mode: Mode, target: OutputFor) {
-    if mode != Mode::Sdr {
-        theme::row_label(ui, "HDR format");
-        let format = match target {
-            OutputFor::Converting => &mut s.hdr_format,
-            OutputFor::Screenshots => &mut s.screenshot_hdr_format,
-        };
-        hdr_format_choice(ui, format);
-        ui.end_row();
-        let format = *format;
-        ui.label("");
-        ui.add(
-            egui::Label::new(
-                RichText::new(HdrFormat::from(format).shows_hdr_in())
-                    .weak()
-                    .size(12.0),
-            )
-            .wrap(),
-        );
-        ui.end_row();
-        hdr_detail_rows(ui, s, format);
+/// What to create, and each format made with its settings right under
+/// it, so no setting shows that would do nothing: rows of a grid.
+pub(crate) fn output_rows(ui: &mut egui::Ui, output: &mut Output) {
+    theme::row_label(ui, "Create");
+    let mut kind = output.kind();
+    if theme::segmented(ui, &mut kind, &KIND_CHOICES) {
+        *output = output.with_kind(kind);
     }
-
-    if mode != Mode::Hdr {
-        theme::row_label(ui, "SDR format");
-        let kind = match target {
-            OutputFor::Converting => &mut s.sdr_format,
-            OutputFor::Screenshots => &mut s.screenshot_sdr_format,
-        };
-        sdr_format_choice(ui, kind);
+    ui.end_row();
+    if let Some(hdr) = output.hdr_mut() {
+        theme::row_label(ui, "HDR format");
+        hdr_format_choice(ui, hdr);
         ui.end_row();
-        if *kind == SdrKind::Jpeg {
-            jpeg_quality_row(ui, s);
+        ui.label("");
+        ui.add(egui::Label::new(RichText::new(hdr.shows_hdr_in()).weak().size(12.0)).wrap());
+        ui.end_row();
+        hdr_detail_rows(ui, hdr);
+    }
+    if let Some(sdr) = output.sdr_mut() {
+        theme::row_label(ui, "SDR format");
+        sdr_format_choice(ui, sdr);
+        ui.end_row();
+        if let SdrFormat::Jpeg { quality } = sdr {
+            theme::row_label(ui, "SDR JPEG quality");
+            quality_slider(
+                ui,
+                quality,
+                1..=100,
+                SdrFormat::DEFAULT_JPEG_QUALITY,
+                "Quality of SDR JPEGs; higher is sharper and larger",
+            );
+            ui.end_row();
         }
     }
 }
 
-/// The settings of the HDR format `format`, under its choice.
-fn hdr_detail_rows(ui: &mut egui::Ui, s: &mut Settings, format: Format) {
-    let defaults = AvifOptions::default();
-    match format {
-        Format::Png | Format::Jxl => {
-            ui.label("");
-            ui.label(RichText::new("Lossless, so there is no quality to set.").weak());
-            ui.end_row();
+/// A slider with an explanation, and a Reset button once moved.
+fn quality_slider(
+    ui: &mut egui::Ui,
+    value: &mut u8,
+    range: std::ops::RangeInclusive<u8>,
+    default: u8,
+    hint: &str,
+) {
+    ui.horizontal(|ui| {
+        ui.add(egui::Slider::new(value, range));
+        theme::info_icon(ui, hint);
+        if *value != default && ui.small_button("Reset").clicked() {
+            *value = default;
         }
-        Format::Avif => {
+    });
+}
+
+/// The settings of the HDR format, under its choice.
+fn hdr_detail_rows(ui: &mut egui::Ui, format: &mut HdrFormat) {
+    let note = |ui: &mut egui::Ui, text: &str| {
+        ui.label("");
+        ui.label(RichText::new(text).weak());
+        ui.end_row();
+    };
+    match format {
+        HdrFormat::Avif(avif) => {
+            let defaults = AvifOptions::DEFAULT;
             theme::row_label(ui, "AVIF quality");
-            ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut s.avif_quality, 1..=100));
-                theme::info_icon(ui, "Higher is closer to the original and larger");
-                if s.avif_quality != defaults.quality && ui.small_button("Reset").clicked() {
-                    s.avif_quality = defaults.quality;
-                }
-            });
+            quality_slider(
+                ui,
+                &mut avif.quality,
+                1..=100,
+                defaults.quality,
+                "Higher is closer to the original and larger",
+            );
             ui.end_row();
-
             theme::row_label(ui, "AVIF speed");
-            ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut s.avif_speed, 0..=10));
-                theme::info_icon(
-                    ui,
-                    "0 is the slowest and gives the smallest file, 10 the fastest",
-                );
-                if s.avif_speed != defaults.speed && ui.small_button("Reset").clicked() {
-                    s.avif_speed = defaults.speed;
-                }
-            });
+            quality_slider(
+                ui,
+                &mut avif.speed,
+                0..=10,
+                defaults.speed,
+                "0 is the slowest and gives the smallest file, 10 the fastest",
+            );
             ui.end_row();
-
             ui.label("");
+            let mut half = !avif.full_color;
             theme::explained(
                 ui,
                 "Store color at half resolution: smaller files, but colored text and \
                  thin colored edges get softer",
-                |ui| theme::checkbox(ui, &mut s.avif_420, "Smaller AVIF color (4:2:0)"),
+                |ui| theme::checkbox(ui, &mut half, "Smaller AVIF color (4:2:0)"),
+            );
+            avif.full_color = !half;
+            ui.end_row();
+        }
+        HdrFormat::UltraHdr => note(ui, "Its quality is set for screenshots, with sharp text."),
+        HdrFormat::Png(png) => {
+            note(ui, "Lossless, so there is no quality to set.");
+            ui.label("");
+            theme::explained(
+                ui,
+                "Saves HDR PNGs without their cICP and mDCV chunks. Discord turns \
+                 PNGs with cICP yellow; without it, Discord shows them in HDR with \
+                 the right colors.\n\n\
+                 Windows Photos and most other HDR viewers need cICP to show HDR, \
+                 so they show these PNGs in SDR only. Leave this off unless you \
+                 upload the saved files to Discord yourself: Copy for Discord \
+                 already copies a Discord-compatible version.",
+                |ui| theme::checkbox(ui, &mut png.for_discord, "Discord-compatible PNG"),
             );
             ui.end_row();
+            if png.for_discord {
+                ui.label("");
+                ui.label(
+                    RichText::new("Windows Photos and most HDR viewers show these PNGs in SDR.")
+                        .color(ui.visuals().warn_fg_color),
+                );
+                ui.end_row();
+            }
+            precision_row(ui, &mut png.precision, "Full 16-bit HDR PNG");
         }
-        Format::UltraHdr => {
-            ui.label("");
-            ui.label(RichText::new("Its quality is set for screenshots, with sharp text.").weak());
-            ui.end_row();
-        }
-    }
-    if format == Format::Png {
-        ui.label("");
-        theme::explained(
-            ui,
-            "Saves HDR PNGs without their cICP and mDCV chunks. Discord turns \
-             PNGs with cICP yellow; without it, Discord shows them in HDR with \
-             the right colors.\n\n\
-             Windows Photos and most other HDR viewers need cICP to show HDR, \
-             so they show these PNGs in SDR only. Leave this off unless you \
-             upload the saved files to Discord yourself: Copy for Discord \
-             already copies a Discord-compatible version.",
-            |ui| theme::checkbox(ui, &mut s.discord_png, "Discord-compatible PNG"),
-        );
-        ui.end_row();
-        if s.discord_png {
-            // What it costs, where it can't be missed.
-            ui.label("");
-            ui.label(
-                RichText::new("Windows Photos and most HDR viewers show these PNGs in SDR.")
-                    .color(ui.visuals().warn_fg_color),
-            );
-            ui.end_row();
-        }
-    }
-    if HdrFormat::from(format).lossless() {
-        ui.label("");
-        theme::explained(
-            ui,
-            "Keep all 16 bits of brightness steps instead of 10, the precision HDR \
-             screens show. The files get about twice as large for a difference you \
-             won't see; for editing, the JPEG XR original keeps everything anyway. \
-             Applies to both HDR PNG and JPEG XL.",
-            |ui| {
-                theme::checkbox(
-                    ui,
-                    &mut s.hdr_png_16bit,
-                    match format {
-                        Format::Jxl => "Full 16-bit JPEG XL",
-                        _ => "Full 16-bit HDR PNG",
-                    },
-                )
-            },
-        );
-        ui.end_row();
-        if s.hdr_png_16bit {
-            ui.label("");
-            ui.label(RichText::new("Files about twice as large.").weak());
-            ui.end_row();
+        HdrFormat::Jxl(precision) => {
+            note(ui, "Lossless, so there is no quality to set.");
+            precision_row(ui, precision, "Full 16-bit JPEG XL");
         }
     }
 }
 
-/// The SDR JPEG quality, under the SDR format when it is JPEG.
-fn jpeg_quality_row(ui: &mut egui::Ui, s: &mut Settings) {
-    theme::row_label(ui, "SDR JPEG quality");
-    ui.horizontal(|ui| {
-        ui.add(egui::Slider::new(&mut s.jpeg_quality, 1..=100));
-        theme::info_icon(ui, "Quality of SDR JPEGs; higher is sharper and larger");
-        let default = SdrFormat::DEFAULT_JPEG_QUALITY;
-        if s.jpeg_quality != default && ui.small_button("Reset").clicked() {
-            s.jpeg_quality = default;
-        }
-    });
-    ui.end_row();
-}
-
-/// The HDR format choice of the output rows.
-pub(crate) fn hdr_format_choice(ui: &mut egui::Ui, format: &mut Format) {
-    theme::segmented(
+fn precision_row(ui: &mut egui::Ui, precision: &mut Precision, label: &str) {
+    ui.label("");
+    let mut full = *precision == Precision::Full;
+    theme::explained(
         ui,
-        format,
-        &[
-            (
-                Format::Png,
-                "PNG",
-                "Lossless PNG. The largest files, shown in HDR almost everywhere.",
-            ),
-            (
-                Format::Avif,
-                "AVIF",
-                "10-bit AVIF, about a twentieth of the PNG's size. Takes a few \
-                 seconds per image.",
-            ),
-            (
-                Format::UltraHdr,
-                "Ultra HDR JPEG",
-                "A JPEG with a gain map: SDR in every app, HDR where gain maps \
-                 are read.",
-            ),
-            (
-                Format::Jxl,
-                "JPEG XL",
-                "Lossless JPEG XL. Smaller than the PNG for games and photos; \
-                 desktop screenshots can come out larger.",
-            ),
-        ],
+        "Keep all 16 bits of brightness steps instead of 10, the precision HDR \
+         screens show. The files get about twice as large for a difference you \
+         won't see; for editing, the JPEG XR original keeps everything anyway.",
+        |ui| theme::checkbox(ui, &mut full, label),
     );
+    *precision = if full {
+        Precision::Full
+    } else {
+        Precision::TenBit
+    };
+    ui.end_row();
+    if full {
+        ui.label("");
+        ui.label(RichText::new("Files about twice as large.").weak());
+        ui.end_row();
+    }
 }
 
-/// The SDR format choice of the output rows.
-pub(crate) fn sdr_format_choice(ui: &mut egui::Ui, kind: &mut SdrKind) {
-    theme::segmented(
+/// The HDR format choice: picking another format starts from its
+/// defaults.
+pub(crate) fn hdr_format_choice(ui: &mut egui::Ui, format: &mut HdrFormat) {
+    const HINTS: [&str; 4] = [
+        "Lossless PNG. The largest files, shown in HDR almost everywhere.",
+        "10-bit AVIF, about a twentieth of the PNG's size. Takes a few seconds per image.",
+        "A JPEG with a gain map: SDR in every app, HDR where gain maps are read.",
+        "Lossless JPEG XL. Smaller than the PNG for games and photos; desktop \
+         screenshots can come out larger.",
+    ];
+    let choices: Vec<(usize, &str, &str)> = HdrFormat::ALL
+        .iter()
+        .zip(HINTS)
+        .map(|(f, hint)| (f.index(), f.name(), hint))
+        .collect();
+    let mut index = format.index();
+    if theme::segmented(ui, &mut index, &choices) {
+        *format = HdrFormat::ALL[index];
+    }
+}
+
+/// The SDR format choice.
+pub(crate) fn sdr_format_choice(ui: &mut egui::Ui, format: &mut SdrFormat) {
+    let mut jpeg = matches!(format, SdrFormat::Jpeg { .. });
+    let changed = theme::segmented(
         ui,
-        kind,
+        &mut jpeg,
         &[
             (
-                SdrKind::Png,
+                false,
                 "PNG",
                 "8-bit lossless PNG, the exact tone-mapped picture",
             ),
             (
-                SdrKind::Jpeg,
+                true,
                 "JPEG",
                 "JPEG, a fraction of the PNG's size, for chats and forums \
                  that don't show HDR. Transparency is lost.",
             ),
         ],
     );
+    if changed {
+        *format = if jpeg {
+            SdrFormat::JPEG
+        } else {
+            SdrFormat::Png
+        };
+    }
 }
 
 const RESOLUTION_HINT: &str = "Scale images taller than this down to this height, keeping the \
@@ -1029,9 +1013,8 @@ pub(crate) fn size_value(max_height: Option<u32>) -> String {
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Settings {
-    pub(crate) mode: Mode,
-    pub(crate) hdr_format: Format,
-    pub(crate) sdr_format: SdrKind,
+    /// What converting files makes, each format with its settings.
+    pub(crate) output: Output,
     pub(crate) save_to_folder: bool,
     pub(crate) output_dir: Option<PathBuf>,
     pub(crate) copy_to_clipboard: bool,
@@ -1043,8 +1026,6 @@ pub(crate) struct Settings {
     /// End file names in `_hdr` or `_sdr`. Always on when both types share
     /// a folder.
     pub(crate) type_suffix: bool,
-    /// Write HDR PNGs without `cICP`, so Discord shows them correctly.
-    pub(crate) discord_png: bool,
     /// Move each original to the Recycle Bin once its outputs are written.
     pub(crate) trash_originals: bool,
     /// Convert new images saved to `watch_dir`.
@@ -1094,27 +1075,15 @@ pub(crate) struct Settings {
     pub(crate) screenshot_delay: u8,
     /// The buttons on a game controller that take a screenshot (Windows).
     pub(crate) controller_shortcut: screenshot::Buttons,
-    /// Keep all 16 bits of precision in HDR PNGs instead of 10.
-    pub(crate) hdr_png_16bit: bool,
     /// The view shown last: the file list or the Screenshots view.
     pub(crate) view: View,
     /// What screenshots are converted to; `None` is the same as other
-    /// images. The formats apply only with a mode.
-    pub(crate) screenshot_mode: Option<Mode>,
-    pub(crate) screenshot_hdr_format: Format,
-    pub(crate) screenshot_sdr_format: SdrKind,
+    /// images.
+    pub(crate) screenshot_output: Option<Output>,
     /// What happens once a screenshot is converted.
     pub(crate) after_shot: AfterShot,
     /// Play a click when a screenshot is taken.
     pub(crate) shutter_sound: bool,
-    /// AVIF quality from 1 to 100, as `--avif-quality`.
-    pub(crate) avif_quality: u8,
-    /// AVIF encoder speed from 0 to 10, as `--avif-speed`.
-    pub(crate) avif_speed: u8,
-    /// Store AVIF color at half resolution (4:2:0), as `--avif-420`.
-    pub(crate) avif_420: bool,
-    /// JPEG quality of SDR JPEGs from 1 to 100, as `--jpeg-quality`.
-    pub(crate) jpeg_quality: u8,
     /// Name files with `name_pattern` instead of the type suffix choice.
     pub(crate) custom_names: bool,
     /// The file name pattern, as `--name`: `{name}` and `{type}`.
@@ -1122,27 +1091,27 @@ pub(crate) struct Settings {
 }
 
 impl Settings {
-    /// Whether the names need `_hdr`/`_sdr` to tell the two PNGs apart.
-    pub(crate) fn suffix_needed(&self) -> bool {
-        self.suffix_needed_for(self.mode)
+    /// Whether the names need `_hdr`/`_sdr` to tell the two images apart.
+    pub(crate) const fn suffix_needed(&self) -> bool {
+        self.suffix_needed_for(self.output)
     }
 
-    fn suffix_needed_for(&self, mode: Mode) -> bool {
-        mode == Mode::Both && !self.subfolders
+    const fn suffix_needed_for(&self, output: Output) -> bool {
+        matches!(output, Output::Both(..)) && !self.subfolders
     }
 
     pub(crate) fn naming(&self) -> Naming {
-        self.naming_for(self.mode)
+        self.naming_for(self.output)
     }
 
-    /// The naming for images converted with `mode`: the custom pattern
-    /// when chosen and it works for `mode`.
-    fn naming_for(&self, mode: Mode) -> Naming {
-        if let Some(naming) = self.custom_naming(mode).and_then(Result::ok) {
+    /// The naming for images converted to `output`: the custom pattern
+    /// when chosen and it works for `output`.
+    fn naming_for(&self, output: Output) -> Naming {
+        if let Some(Ok(naming)) = self.custom_naming(output) {
             return naming;
         }
         Naming {
-            pattern: if self.type_suffix || self.suffix_needed_for(mode) {
+            pattern: if self.type_suffix || self.suffix_needed_for(output) {
                 Naming::DEFAULT_PATTERN.into()
             } else {
                 "{name}".into()
@@ -1152,8 +1121,8 @@ impl Settings {
     }
 
     /// The custom naming, when chosen, or why it can't name the files of
-    /// `mode`.
-    pub(crate) fn custom_naming(&self, mode: Mode) -> Option<Result<Naming, String>> {
+    /// `output`.
+    pub(crate) fn custom_naming(&self, output: Output) -> Option<Result<Naming, NamingError>> {
         if !self.custom_names {
             return None;
         }
@@ -1161,42 +1130,19 @@ impl Settings {
             pattern: self.name_pattern.trim().to_owned(),
             subfolders: self.subfolders,
         };
-        Some(naming.check(mode.into()).map(|()| naming))
-    }
-
-    /// The AVIF encoder settings.
-    pub(crate) fn avif(&self) -> AvifOptions {
-        AvifOptions {
-            quality: self.avif_quality.clamp(1, 100),
-            speed: self.avif_speed.min(10),
-            full_color: !self.avif_420,
-        }
-    }
-
-    /// `kind` with the chosen JPEG quality.
-    pub(crate) fn sdr_file_format(&self, kind: SdrKind) -> SdrFormat {
-        match kind {
-            SdrKind::Png => SdrFormat::Png,
-            SdrKind::Jpeg => SdrFormat::Jpeg {
-                quality: self.jpeg_quality.clamp(1, 100),
-            },
-        }
+        Some(naming.check(output).map(|()| naming))
     }
 
     /// `options`, the ones for converting, changed for screenshots hdrshot
-    /// took: their own mode and formats, if chosen. Where and how files
-    /// are saved, the tuning and the size stay the same.
+    /// took: their own output, if chosen.
     pub(crate) fn screenshot_options(&self, mut options: ConvertOptions) -> ConvertOptions {
         // Screenshots in an originals folder write their images above it,
         // also those kept there before the setting was turned off.
         options.originals_folder = true;
-        let Some(mode) = self.screenshot_mode else {
-            return options;
-        };
-        options.mode = mode.into();
-        options.hdr.format = self.screenshot_hdr_format.into();
-        options.sdr_format = self.sdr_file_format(self.screenshot_sdr_format);
-        options.naming = self.naming_for(mode);
+        if let Some(output) = self.screenshot_output {
+            options.output = output;
+            options.naming = self.naming_for(output);
+        }
         options
     }
 
@@ -1206,38 +1152,9 @@ impl Settings {
         self.save_to_folder && self.output_dir.is_none()
     }
 
-    /// What the output chip says, e.g. "HDR PNG + SDR JPEG".
-    pub(crate) fn output_summary(&self) -> String {
-        self.summary_of(self.mode, self.hdr_format, self.sdr_format)
-    }
-
     /// What screenshots are converted to, e.g. "HDR JPEG XL".
     pub(crate) fn screenshot_summary(&self) -> String {
-        match self.screenshot_mode {
-            Some(mode) => {
-                self.summary_of(mode, self.screenshot_hdr_format, self.screenshot_sdr_format)
-            }
-            None => self.output_summary(),
-        }
-    }
-
-    fn summary_of(&self, mode: Mode, hdr: Format, sdr: SdrKind) -> String {
-        let hdr = match hdr {
-            Format::Png if self.discord_png => "HDR PNG for Discord",
-            Format::Png => "HDR PNG",
-            Format::Avif => "HDR AVIF",
-            Format::UltraHdr => "Ultra HDR JPEG",
-            Format::Jxl => "HDR JPEG XL",
-        };
-        let sdr = match sdr {
-            SdrKind::Png => "SDR PNG",
-            SdrKind::Jpeg => "SDR JPEG",
-        };
-        match mode {
-            Mode::Both => format!("{hdr} + {sdr}"),
-            Mode::Hdr => hdr.to_owned(),
-            Mode::Sdr => sdr.to_owned(),
-        }
+        self.screenshot_output.unwrap_or(self.output).label()
     }
 
     /// What the save chip says: the folder's name, not its whole path.
@@ -1290,9 +1207,7 @@ impl Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            mode: Mode::Hdr,
-            hdr_format: Format::Png,
-            sdr_format: SdrKind::Png,
+            output: Output::default(),
             save_to_folder: false,
             output_dir: None,
             copy_to_clipboard: true,
@@ -1300,7 +1215,6 @@ impl Default for Settings {
             keep_date: true,
             subfolders: false,
             type_suffix: true,
-            discord_png: false,
             trash_originals: false,
             watch: false,
             watch_dir: watching::default_watch_dir(),
@@ -1324,17 +1238,10 @@ impl Default for Settings {
             keep_originals: false,
             screenshot_delay: 0,
             controller_shortcut: screenshot::Buttons::DEFAULT,
-            hdr_png_16bit: false,
             view: View::Files,
-            screenshot_mode: None,
-            screenshot_hdr_format: Format::Png,
-            screenshot_sdr_format: SdrKind::Png,
+            screenshot_output: None,
             after_shot: AfterShot::Copy,
             shutter_sound: false,
-            avif_quality: AvifOptions::default().quality,
-            avif_speed: AvifOptions::default().speed,
-            avif_420: false,
-            jpeg_quality: SdrFormat::DEFAULT_JPEG_QUALITY,
             custom_names: false,
             name_pattern: Naming::DEFAULT_PATTERN.to_owned(),
         }
@@ -1424,61 +1331,6 @@ impl ThemeChoice {
         };
         ctx.set_theme(preference);
         ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(title_bar));
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum Mode {
-    Hdr,
-    Sdr,
-    Both,
-}
-
-impl From<Mode> for OutputMode {
-    fn from(mode: Mode) -> Self {
-        match mode {
-            Mode::Hdr => Self::Hdr,
-            Mode::Sdr => Self::Sdr,
-            Mode::Both => Self::Both,
-        }
-    }
-}
-
-/// File format of the HDR output.
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum Format {
-    Png,
-    Avif,
-    UltraHdr,
-    Jxl,
-}
-
-impl From<Format> for HdrFormat {
-    fn from(format: Format) -> Self {
-        match format {
-            Format::Png => Self::Png,
-            Format::Avif => Self::Avif,
-            Format::UltraHdr => Self::UltraHdr,
-            Format::Jxl => Self::Jxl,
-        }
-    }
-}
-
-/// File format of the SDR output.
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum SdrKind {
-    Png,
-    Jpeg,
-}
-
-impl From<SdrKind> for SdrFormat {
-    fn from(kind: SdrKind) -> Self {
-        match kind {
-            SdrKind::Png => Self::Png,
-            SdrKind::Jpeg => Self::Jpeg {
-                quality: Self::DEFAULT_JPEG_QUALITY,
-            },
-        }
     }
 }
 
@@ -1629,7 +1481,7 @@ mod tests {
     #[test]
     fn custom_names_and_quality() {
         let mut s = Settings {
-            mode: Mode::Both,
+            output: Output::Both(HdrFormat::default(), SdrFormat::Png),
             custom_names: true,
             name_pattern: "{name}-{type}".into(),
             ..Settings::default()
@@ -1637,38 +1489,24 @@ mod tests {
         assert_eq!(s.naming().pattern, "{name}-{type}");
         // Unusable for both types in one folder: the usual names.
         s.name_pattern = "{name}".into();
-        assert!(matches!(s.custom_naming(Mode::Both), Some(Err(_))));
+        assert!(matches!(s.custom_naming(s.output), Some(Err(_))));
         assert_eq!(s.naming().pattern, Naming::DEFAULT_PATTERN);
-        s.mode = Mode::Hdr;
+        s.output = s.output.with_kind(OutputKind::Hdr);
         assert_eq!(s.naming().pattern, "{name}");
-        s.jpeg_quality = 70;
-        assert_eq!(
-            s.sdr_file_format(SdrKind::Jpeg),
-            SdrFormat::Jpeg { quality: 70 }
-        );
-        s.avif_quality = 60;
-        s.avif_420 = true;
-        assert_eq!(s.avif().quality, 60);
-        assert!(!s.avif().full_color);
     }
 
     #[test]
     fn name_preview_lists_the_files() {
         let input = Path::new("shots").join("Screenshot 1.jxr");
         let mut s = Settings {
-            mode: Mode::Both,
+            output: Output::Both(HdrFormat::default(), SdrFormat::Png),
             ..Settings::default()
         };
         let names = |s: &Settings| {
             let options = ConvertOptions {
-                mode: s.mode.into(),
+                output: s.output,
                 output_dir: s.save_to_folder.then(|| s.output_dir.clone()).flatten(),
                 naming: s.naming(),
-                hdr: HdrOptions {
-                    format: s.hdr_format.into(),
-                    ..Default::default()
-                },
-                sdr_format: s.sdr_format.into(),
                 ..Default::default()
             };
             name_preview(&input, &options)
@@ -1676,10 +1514,9 @@ mod tests {
         assert_eq!(names(&s), ["Screenshot 1_hdr.png", "Screenshot 1_sdr.png"]);
         s.subfolders = true;
         s.type_suffix = false;
-        s.hdr_format = Format::Avif;
-        s.sdr_format = SdrKind::Jpeg;
+        s.output = Output::Both(HdrFormat::ALL[1], SdrFormat::JPEG);
         assert_eq!(names(&s), ["hdr/Screenshot 1.avif", "sdr/Screenshot 1.jpg"]);
-        s.mode = Mode::Hdr;
+        s.output = s.output.with_kind(OutputKind::Hdr);
         s.save_to_folder = true;
         s.output_dir = Some(std::env::temp_dir().join("out"));
         assert_eq!(names(&s), ["hdr/Screenshot 1.avif"]);
@@ -1688,8 +1525,6 @@ mod tests {
     #[test]
     fn screenshots_get_their_own_output() {
         let mut s = Settings {
-            mode: Mode::Hdr,
-            hdr_format: Format::Png,
             type_suffix: false,
             keep_date: false,
             save_to_folder: true,
@@ -1697,7 +1532,7 @@ mod tests {
             ..Default::default()
         };
         let batch = ConvertOptions {
-            mode: s.mode.into(),
+            output: s.output,
             output_dir: s.output_dir.clone(),
             naming: s.naming(),
             keep_date: s.keep_date,
@@ -1706,17 +1541,12 @@ mod tests {
         };
         // Same as converting.
         let same = s.screenshot_options(batch.clone());
-        assert_eq!(same.mode, OutputMode::Hdr);
+        assert_eq!(same.output, Output::default());
         assert_eq!(same.naming, batch.naming);
-        assert_eq!(same.hdr.format, HdrFormat::Png);
 
-        s.screenshot_mode = Some(Mode::Both);
-        s.screenshot_hdr_format = Format::Avif;
-        s.screenshot_sdr_format = SdrKind::Jpeg;
+        s.screenshot_output = Some(Output::Both(HdrFormat::ALL[1], SdrFormat::JPEG));
         let own = s.screenshot_options(batch.clone());
-        assert_eq!(own.mode, OutputMode::Both);
-        assert_eq!(own.hdr.format, HdrFormat::Avif);
-        assert!(matches!(own.sdr_format, SdrFormat::Jpeg { .. }));
+        assert_eq!(own.output, Output::Both(HdrFormat::ALL[1], SdrFormat::JPEG));
         // Both in one folder need the suffixes, whatever the batch's names.
         assert_eq!(own.naming.pattern, Naming::DEFAULT_PATTERN);
         // Where and how they are saved stays.
@@ -1732,9 +1562,8 @@ mod tests {
             ]
         );
 
-        s.screenshot_mode = Some(Mode::Sdr);
+        s.screenshot_output = Some(Output::Sdr(SdrFormat::JPEG));
         let sdr = s.screenshot_options(batch);
-        assert_eq!(sdr.mode, OutputMode::Sdr);
         assert_eq!(name_preview(&input, &sdr), ["Game 2026-11-28 20-15-00.jpg"]);
     }
 
@@ -1773,20 +1602,18 @@ mod tests {
     fn chips_sum_up_the_settings() {
         let mut s = Settings::default();
         // HDR only by default.
-        assert_eq!(s.output_summary(), "HDR PNG");
-        s.mode = Mode::Both;
-        assert_eq!(s.output_summary(), "HDR PNG + SDR PNG");
+        assert_eq!(s.output.label(), "HDR PNG");
+        s.output = s.output.with_kind(OutputKind::Both);
+        assert_eq!(s.output.label(), "HDR PNG + SDR PNG");
         assert_eq!(s.save_summary(), "Next to originals");
         assert_eq!(s.after_summary(), "Keep originals");
         assert_eq!(size_value(None), "Source");
         assert_eq!(size_value(Some(1440)), "Up to 1440p");
 
-        s.mode = Mode::Hdr;
-        s.hdr_format = Format::Avif;
-        assert_eq!(s.output_summary(), "HDR AVIF");
-        s.mode = Mode::Sdr;
-        s.sdr_format = SdrKind::Jpeg;
-        assert_eq!(s.output_summary(), "SDR JPEG");
+        s.output = Output::Hdr(HdrFormat::ALL[1]);
+        assert_eq!(s.output.label(), "HDR AVIF");
+        s.output = Output::Sdr(SdrFormat::JPEG);
+        assert_eq!(s.output.label(), "SDR JPEG");
 
         s.save_to_folder = true;
         s.output_dir = None;

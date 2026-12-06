@@ -84,6 +84,44 @@ impl Output {
         }
     }
 
+    pub const fn kind(self) -> OutputKind {
+        match self {
+            Self::Hdr(_) => OutputKind::Hdr,
+            Self::Sdr(_) => OutputKind::Sdr,
+            Self::Both(..) => OutputKind::Both,
+        }
+    }
+
+    /// `self` making `kind`, keeping its formats and taking the default
+    /// for a format it doesn't have.
+    pub fn with_kind(self, kind: OutputKind) -> Self {
+        let (hdr, sdr) = (
+            self.hdr().unwrap_or_default(),
+            self.sdr().unwrap_or_default(),
+        );
+        match kind {
+            OutputKind::Hdr => Self::Hdr(hdr),
+            OutputKind::Sdr => Self::Sdr(sdr),
+            OutputKind::Both => Self::Both(hdr, sdr),
+        }
+    }
+
+    /// The HDR format, for changing it in place; `None` without one.
+    pub const fn hdr_mut(&mut self) -> Option<&mut HdrFormat> {
+        match self {
+            Self::Hdr(hdr) | Self::Both(hdr, _) => Some(hdr),
+            Self::Sdr(_) => None,
+        }
+    }
+
+    /// The SDR format, for changing it in place; `None` without one.
+    pub const fn sdr_mut(&mut self) -> Option<&mut SdrFormat> {
+        match self {
+            Self::Sdr(sdr) | Self::Both(_, sdr) => Some(sdr),
+            Self::Hdr(_) => None,
+        }
+    }
+
     /// What it makes, e.g. "HDR PNG + SDR JPEG".
     pub fn label(self) -> String {
         let hdr = self.hdr().map(HdrFormat::label);
@@ -94,6 +132,14 @@ impl Output {
             .collect::<Vec<_>>()
             .join(" + ")
     }
+}
+
+/// Which images an [`Output`] makes, without their formats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputKind {
+    Hdr,
+    Sdr,
+    Both,
 }
 
 /// How many bits of PQ precision HDR PNG and JPEG XL files keep.
