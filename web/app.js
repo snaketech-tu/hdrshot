@@ -189,6 +189,7 @@ async function finish(slot, data) {
   item.width = data.width;
   item.height = data.height;
   item.hdrInput = data.hdrInput;
+  item.black = data.black;
   if (!item.thumb) item.thumb = await thumbnail(data.thumb);
   if (job.convert) {
     const hdrKind = HDR_KINDS[job.settings.hdr_format];
@@ -385,7 +386,9 @@ function renderRow(item) {
   } else if (item.status === "done") {
     const parts = item.outputs.map((o) => `${o.kind.name} ${megabytes(o.size)}`);
     if (!item.hdrInput) parts.push("the original is SDR");
+    if (item.black) parts.push("the image is only black");
     meta.textContent = parts.join(" · ");
+    meta.classList.toggle("warn", !!item.black);
   } else {
     meta.textContent = [item.width && `${item.width} × ${item.height}`, extension(item.name).toUpperCase(), megabytes(item.size)]
       .filter(Boolean)
@@ -630,6 +633,7 @@ function plural(n, word) {
 }
 
 function megabytes(bytes) {
+  if (bytes < 1e5) return `${Math.ceil(bytes / 1e3)} KB`;
   return `${(bytes / 1e6).toFixed(1)} MB`;
 }
 

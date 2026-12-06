@@ -194,6 +194,7 @@ impl App {
     pub(crate) fn poll_job(&mut self, ctx: &egui::Context) {
         let Some(job) = self.job.take() else { return };
         let mut done = false;
+        let mut copied_message = None;
         let now = ctx.input(|i| i.time);
         while let Ok(event) = job.events.try_recv() {
             match event {
@@ -205,6 +206,7 @@ impl App {
                             let (saved, bytes) = saved_summary(&outputs);
                             entry.saved = saved;
                             self.batch.bytes += bytes;
+                            self.batch.results.push((entry.path.clone(), outputs.clone()));
                             if outputs.hdr.is_none() && outputs.sdr.is_none() {
                                 self.batch.skipped += 1;
                             } else {
@@ -233,7 +235,15 @@ impl App {
                     done = true;
                     if let Some(copied) = copied {
                         self.shot_copied_note(&copied, ctx);
-                        self.copied_ui(copied, ctx);
+                        // A screenshot's note names the copy with its files.
+                        let named = self.batch.screenshots
+                            && copied.too_big.is_none()
+                            && self.batch.outcome() == Outcome::Done;
+                        if named {
+                            copied_message = Some(copied.message);
+                        } else {
+                            self.copied_ui(copied, ctx);
+                        }
                     }
                 }
             }
@@ -260,6 +270,9 @@ impl App {
             self.banner = true;
             if !quiet {
                 self.notify_batch(ctx);
+                self.forget_screenshot_notes();
+            } else if !self.batch.stopped {
+                self.screenshot_files_note(copied_message, ctx);
             }
             self.start_deferred(ctx);
         } else {
@@ -400,6 +413,9 @@ pub(crate) struct Batch {
     pub(crate) last_output: Option<PathBuf>,
     /// Whether the batch puts its last image on the clipboard.
     pub(crate) copies: bool,
+    /// Each original converted and the files made from it, to name them
+    /// once a screenshot is saved.
+    pub(crate) results: Vec<(PathBuf, Outputs)>,
 }
 
 /// How a batch went, for the banner's icon.

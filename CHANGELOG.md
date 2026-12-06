@@ -2,7 +2,22 @@
 
 ## [Unreleased]
 
+### Added
+
+- After a screenshot is converted, its notification names every file
+  written, with its type and size, and says that the JPEG XR original is
+  kept to convert it again later. In the background this is one
+  notification instead of two.
+- An image whose pixels are all black is now flagged instead of reported
+  as a plain success: its row says "the image is only black" (app and
+  browser version), the screenshot note warns, and the command line prints
+  a warning and adds `"black"` to `--json` output.
+
 ### Fixed
+
+- After saving, each file is checked to be on disk and not empty before
+  it is reported as saved.
+- Files under 0.1 MB showed as "0.0 MB"; they now show in KB.
 
 - Screenshots could now and then come out completely black, when Windows
   gave a picture with every pixel zero. hdrshot now tries again for up to

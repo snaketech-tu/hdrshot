@@ -585,12 +585,18 @@ pub(crate) fn saved_summary(outputs: &Outputs) -> (String, u64) {
     if outputs.sdr_input {
         parts.push("the original is SDR".to_owned());
     }
+    if outputs.black {
+        parts.push(BLACK_IMAGE.to_owned());
+    }
     (parts.join(" · "), total)
 }
 
+/// What a row and a toast say about an image that is only black.
+pub(crate) const BLACK_IMAGE: &str = "the image is only black";
+
 /// "HDR PNG", "Ultra HDR JPEG", "HDR JPEG XL", "SDR JPEG" and so on, from the file's
 /// extension.
-fn output_kind(path: &Path, hdr: bool) -> String {
+pub(crate) fn output_kind(path: &Path, hdr: bool) -> String {
     let ext = path
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
@@ -832,8 +838,16 @@ pub(crate) fn status_icon(ui: &mut egui::Ui, status: &Status) {
                 tooltip =
                     format!("This is an SDR image, so only the SDR image was made.\n\n{tooltip}");
             }
+            if outputs.black {
+                tooltip = format!(
+                    "Every pixel of this image is black, so the files made from it are \
+                     black too.\n\n{tooltip}"
+                );
+            }
             if saved.is_empty() {
                 icons::skipped(painter, center, radius, weak);
+            } else if outputs.black {
+                icons::done(painter, center, radius, ui.visuals().warn_fg_color);
             } else {
                 icons::done(painter, center, radius, ok_color(ui));
             }

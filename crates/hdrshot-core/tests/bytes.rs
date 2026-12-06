@@ -38,6 +38,7 @@ fn both_ways(fixture: &str, name: &str, options: ConvertOptions) -> (Converted, 
         hdr: read(outputs.hdr),
         sdr: read(outputs.sdr),
         sdr_input: outputs.sdr_input,
+        black: outputs.black,
     };
     (converted, written)
 }

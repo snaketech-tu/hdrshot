@@ -90,6 +90,7 @@ body.dragging .rows { outline: 2px dashed var(--accent); outline-offset: 4px; bo
 .row .name { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .meta { color: var(--weak); font-size: 13px; }
 .row .meta.error { color: var(--error); }
+.row .meta.warn { color: var(--warn, #d9a441); }
 .row .remove { background: transparent; padding: 4px; line-height: 0; color: var(--weak); visibility: hidden; }
 .row:hover .remove, .row:focus-within .remove { visibility: visible; }
 .row .remove:hover { background: var(--hovered); }

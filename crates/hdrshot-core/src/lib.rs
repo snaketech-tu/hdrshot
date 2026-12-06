@@ -300,6 +300,10 @@ pub struct Outputs {
     /// The input is an 8-bit SDR JPEG XR, so no HDR PNG was made even if one
     /// was asked for: it would only be the SDR picture in an HDR file.
     pub sdr_input: bool,
+    /// Every pixel of the image is black, so the files hold only black.
+    /// They are still written, as some images are meant to be black, but
+    /// callers say so instead of reporting a plain success.
+    pub black: bool,
 }
 
 impl Outputs {
@@ -556,6 +560,8 @@ pub struct Converted {
     /// The input is 8-bit SDR, so the SDR image was made in place of the
     /// HDR one, as [`Outputs::sdr_input`].
     pub sdr_input: bool,
+    /// Every pixel is black, as [`Outputs::black`].
+    pub black: bool,
 }
 
 /// Converts the image file in `bytes` as [`convert_file`] does, returning
@@ -576,6 +582,7 @@ pub fn convert_image(image: ScRgbImage, options: &ConvertOptions) -> Result<Conv
     let levels = light_levels(&image);
     let mut converted = Converted {
         sdr_input,
+        black: is_black(&levels),
         ..Converted::default()
     };
     if make_hdr {
@@ -707,6 +714,7 @@ fn convert(
     }
     let image = scale_down(image, options);
     let levels = light_levels(&image);
+    outputs.black = is_black(&levels);
     for path in [&outputs.hdr, &outputs.sdr].into_iter().flatten() {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -718,6 +726,9 @@ fn convert(
     if let Some(path) = &outputs.sdr {
         write_file(path, modified, |w| write_sdr(&image, &levels, options, w))?;
     }
+    for path in [&outputs.hdr, &outputs.sdr].into_iter().flatten() {
+        check_written(path)?;
+    }
     let discord = if discord_png && outputs.hdr.is_some() {
         let mut png = Vec::new();
         write_hdr_png(&image, &levels, &options.hdr, &options.sdr, &mut png)?;
@@ -726,6 +737,26 @@ fn convert(
         None
     };
     Ok((outputs, discord))
+}
+
+/// Whether an image with `levels` is only black.
+fn is_black(levels: &LightLevels) -> bool {
+    levels.max <= 0.0
+}
+
+/// Checks that a file just written is there and not empty, so a success is
+/// never reported for a file that didn't end up on disk (a full disk, an
+/// antivirus removing it).
+fn check_written(path: &Path) -> Result<()> {
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.len() > 0 => Ok(()),
+        Ok(_) => Err(std::io::Error::other(format!("{} was saved empty", path.display())).into()),
+        Err(e) => Err(std::io::Error::new(
+            e.kind(),
+            format!("{} is missing after saving: {e}", path.display()),
+        )
+        .into()),
+    }
 }
 
 /// Whether `a` and `b` name the same file, also when only one exists yet.
@@ -739,6 +770,21 @@ fn same_file(a: &Path, b: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn black_images_are_flagged() {
+        let image = |value: f32| ScRgbImage {
+            width: 2,
+            height: 1,
+            pixels: vec![[0.0, 0.0, 0.0], [value, 0.0, 0.0]],
+            alpha: None,
+            hdr: true,
+            sdr_white: None,
+        };
+        let options = ConvertOptions::default();
+        assert!(convert_image(image(0.0), &options).unwrap().black);
+        assert!(!convert_image(image(0.5), &options).unwrap().black);
+    }
 
     #[test]
     fn complete_only_when_everything_was_written() {

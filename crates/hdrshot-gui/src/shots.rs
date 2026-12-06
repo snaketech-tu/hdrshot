@@ -20,6 +20,10 @@ const HDR_OFF: &str = "HDR is off on this screen, so the screenshot is SDR. Turn
 /// How long the toast saying a screenshot was saved stays up.
 const SAVED_TOAST_SECONDS: f64 = 2.5;
 
+/// How long the toast naming the files made from a screenshot stays up,
+/// long enough to read the names.
+const FILES_TOAST_SECONDS: f64 = 5.0;
+
 /// How long a toast explaining what Ctrl+V did stays up.
 const PASTE_TOAST_SECONDS: f64 = 7.0;
 
@@ -55,6 +59,9 @@ pub(crate) struct Shots {
     /// Whether the window was minimized for a screenshot and comes back
     /// once it's taken.
     restore: bool,
+    /// What to call each screenshot waiting to be converted, such as
+    /// "Saved a screenshot of Elden Ring", for the note naming its files.
+    titles: std::collections::HashMap<PathBuf, String>,
 }
 
 impl Default for Shots {
@@ -73,6 +80,7 @@ impl Default for Shots {
             options: Default::default(),
             taken: channel(),
             restore: false,
+            titles: Default::default(),
         }
     }
 }
@@ -198,12 +206,16 @@ impl App {
             let in_front = restored || (!self.hidden && ctx.input(|i| i.focused));
             match outcome {
                 Ok(shot) => {
-                    let note = saved_note(
-                        &shot,
-                        self.settings.after_screenshot(),
-                        !self.settings.save_folder_missing(),
-                    );
-                    self.screenshot_note(note, in_front, ctx);
+                    let convert = !self.settings.save_folder_missing();
+                    let note = saved_note(&shot, self.settings.after_screenshot(), convert);
+                    self.shots.titles.insert(shot.path.clone(), note.title.clone());
+                    // Once converted, a note names the files made. In the
+                    // background, one notification then says it all; in
+                    // front, the toast says it's saved right away.
+                    let later = convert && !note.warning && !in_front && self.tray.is_some();
+                    if !later {
+                        self.screenshot_note(note, in_front, ctx);
+                    }
                     // A watch folder that holds it reports it already: the
                     // watch includes subfolders, such as a game's.
                     let watched = self
@@ -277,6 +289,8 @@ impl App {
             _ => {
                 let seconds = if note.warning {
                     PASTE_TOAST_SECONDS
+                } else if note.toast.contains('\n') {
+                    FILES_TOAST_SECONDS
                 } else {
                     SAVED_TOAST_SECONDS
                 };
@@ -287,6 +301,48 @@ impl App {
                     ));
                 }
             }
+        }
+    }
+
+    /// Once screenshots are converted, names every file written for them
+    /// (and the JPEG XR original kept), so nobody is surprised by the files
+    /// in the folder; with `copied`, says what went on the clipboard too.
+    pub(crate) fn screenshot_files_note(&mut self, copied: Option<String>, ctx: &egui::Context) {
+        let results = std::mem::take(&mut self.batch.results);
+        if results.is_empty() {
+            return;
+        }
+        let title = match results.as_slice() {
+            [(path, _)] => self.shots.titles.remove(path),
+            _ => None,
+        };
+        for (path, _) in &results {
+            self.shots.titles.remove(path);
+        }
+        let title = title.unwrap_or_else(|| match results.len() {
+            1 => "Saved a screenshot".to_owned(),
+            n => format!("Saved {n} screenshots"),
+        });
+        let (files, warning) = files_note(&results);
+        let mut text = files;
+        if let Some(copied) = copied {
+            text = format!("{text}\n{copied}");
+        }
+        let in_front = !self.hidden && ctx.input(|i| i.focused);
+        let note = Note {
+            toast: format!("{title}\n{text}"),
+            title,
+            text,
+            warning,
+        };
+        self.screenshot_note(note, in_front, ctx);
+    }
+
+    /// Drops the titles kept for screenshots whose batch went wrong, which
+    /// the batch's own note reports.
+    pub(crate) fn forget_screenshot_notes(&mut self) {
+        for (path, _) in &self.batch.results {
+            self.shots.titles.remove(path);
         }
     }
 
@@ -718,6 +774,44 @@ struct Note {
     warning: bool,
 }
 
+/// The files written for screenshots, one per line, such as "Elden Ring
+/// 2026-12-06 00-45-28_hdr.jxl (HDR JPEG XL, 4.2 MB)", and that the JPEG
+/// XR originals are kept. Also whether something needs attention: an image
+/// that is only black.
+fn files_note(results: &[(PathBuf, hdrshot_core::Outputs)]) -> (String, bool) {
+    let mut lines = Vec::new();
+    let mut black = false;
+    for (_, outputs) in results {
+        black |= outputs.black;
+        for (path, hdr) in [(&outputs.hdr, true), (&outputs.sdr, false)] {
+            let Some(path) = path else { continue };
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let kind = files::output_kind(path, hdr);
+            match std::fs::metadata(path) {
+                Ok(meta) => lines.push(format!(
+                    "{name} ({kind}, {})",
+                    hdrshot_core::share::megabytes(meta.len())
+                )),
+                Err(_) => lines.push(format!("{name} ({kind})")),
+            }
+        }
+    }
+    if results.len() > 3 {
+        // Only the count, so the note stays short.
+        let files = lines.len();
+        lines = vec![format!("{files} files made from {} screenshots", results.len())];
+    }
+    lines.push(if results.len() == 1 {
+        "The original JPEG XR is kept, to convert it again later.".to_owned()
+    } else {
+        "The original JPEG XR files are kept, to convert them again later.".to_owned()
+    });
+    if black {
+        lines.push(format!("Warning: {}.", files::BLACK_IMAGE));
+    }
+    (lines.join("\n"), black)
+}
+
 /// What to say about `shot` once saved; `after` is what happens once it
 /// is converted, and `convert` whether it can be converted right away.
 fn saved_note(shot: &screenshot::Shot, after: AfterShot, convert: bool) -> Note {
@@ -818,6 +912,34 @@ mod tests {
             note.text,
             "Choose a folder to save converted images in, then click Convert."
         );
+    }
+
+    #[test]
+    fn files_note_names_every_file_and_the_original() {
+        let dir = std::env::temp_dir().join(format!("hdrshot-files-note-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let hdr = dir.join("Game 2026-12-06 00-45-28_hdr.jxl");
+        std::fs::write(&hdr, vec![0; 4_200_000]).unwrap();
+        let outputs = hdrshot_core::Outputs {
+            hdr: Some(hdr.clone()),
+            ..Default::default()
+        };
+        let input = dir.join("Game 2026-12-06 00-45-28.jxr");
+        let (text, warning) = files_note(&[(input.clone(), outputs.clone())]);
+        assert_eq!(
+            text,
+            "Game 2026-12-06 00-45-28_hdr.jxl (HDR JPEG XL, 4.2 MB)\n\
+             The original JPEG XR is kept, to convert it again later."
+        );
+        assert!(!warning);
+        let black = hdrshot_core::Outputs {
+            black: true,
+            ..outputs
+        };
+        let (text, warning) = files_note(&[(input, black)]);
+        assert!(text.ends_with("Warning: the image is only black."), "{text}");
+        assert!(warning);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

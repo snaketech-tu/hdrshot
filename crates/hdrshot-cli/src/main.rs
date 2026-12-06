@@ -1048,11 +1048,12 @@ impl<'a> Report<'a> {
                 format!("[{}]", items.join(","))
             };
             println!(
-                "{{\"input\":{},\"written\":{},\"skipped\":{},\"sdr_input\":{}}}",
+                "{{\"input\":{},\"written\":{},\"skipped\":{},\"sdr_input\":{},\"black\":{}}}",
                 json(&input.display().to_string()),
                 list(&mut written.into_iter()),
                 list(&mut outputs.skipped.iter()),
-                outputs.sdr_input
+                outputs.sdr_input,
+                outputs.black
             );
         } else if !self.args.quiet {
             if outputs.sdr_input && !(self.args.sdr && !self.args.hdr) {
@@ -1063,6 +1064,12 @@ impl<'a> Report<'a> {
             }
             for path in written {
                 println!("{} -> {}", input.display(), path.display());
+            }
+            if outputs.black {
+                eprintln!(
+                    "warning: {}: the image is only black, so the files made from it are too",
+                    input.display()
+                );
             }
             for path in &outputs.skipped {
                 println!(

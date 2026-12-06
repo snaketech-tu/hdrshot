@@ -92,9 +92,14 @@ fn smaller_png_at(
     Ok(None)
 }
 
-/// File size in megabytes, as Discord counts them, e.g. "14.2 MB".
+/// File size in megabytes, as Discord counts them, e.g. "14.2 MB"; under
+/// 0.1 MB in kilobytes, e.g. "48 KB", so small files don't read "0.0 MB".
 pub fn megabytes(bytes: u64) -> String {
-    format!("{:.1} MB", bytes as f64 / 1_000_000.0)
+    if bytes < 100_000 {
+        format!("{} KB", bytes.div_ceil(1000))
+    } else {
+        format!("{:.1} MB", bytes as f64 / 1_000_000.0)
+    }
 }
 
 #[cfg(test)]
@@ -163,5 +168,8 @@ mod tests {
     fn megabytes_are_decimal() {
         assert_eq!(megabytes(14_230_000), "14.2 MB");
         assert_eq!(megabytes(DISCORD_LIMIT), "10.0 MB");
+        assert_eq!(megabytes(100_000), "0.1 MB");
+        assert_eq!(megabytes(48_200), "49 KB");
+        assert_eq!(megabytes(0), "0 KB");
     }
 }

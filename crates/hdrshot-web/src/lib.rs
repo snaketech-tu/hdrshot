@@ -133,6 +133,7 @@ pub struct Processed {
     thumb: Vec<u8>,
     hdr: Option<Vec<u8>>,
     sdr: Option<Vec<u8>>,
+    black: bool,
 }
 
 #[wasm_bindgen]
@@ -158,6 +159,12 @@ impl Processed {
     #[wasm_bindgen(getter)]
     pub fn hdr_input(&self) -> bool {
         self.hdr_input
+    }
+
+    /// Whether every pixel is black, so the files made are only black.
+    #[wasm_bindgen(getter)]
+    pub fn black(&self) -> bool {
+        self.black
     }
 
     #[wasm_bindgen(getter)]
@@ -213,11 +220,13 @@ pub fn process(
         thumb,
         hdr: None,
         sdr: None,
+        black: false,
     };
     if convert {
         let converted = convert_image(image, &options).map_err(error)?;
         processed.hdr = converted.hdr;
         processed.sdr = converted.sdr;
+        processed.black = converted.black;
     }
     Ok(processed)
 }
