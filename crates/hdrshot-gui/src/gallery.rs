@@ -301,15 +301,6 @@ fn split_type(stem: &str) -> (&str, Option<ImageKind>) {
     (name, kind)
 }
 
-/// Whether `path` is an image made from a screenshot: one whose name,
-/// less its type, holds the time it was taken.
-pub(crate) fn is_screenshot_image(path: &Path) -> bool {
-    let extension = path.extension().and_then(|e| e.to_str());
-    let stem = path.file_stem().and_then(|s| s.to_str());
-    extension.is_some_and(|e| IMAGE_EXTENSIONS.iter().any(|i| e.eq_ignore_ascii_case(i)))
-        && stem.is_some_and(|s| parse_stem(split_type(s).0).taken.is_some())
-}
-
 /// What `image` is, by `named` (its name's ending), else the folder it is
 /// in, else its format: AVIF and JPEG XL are only made in HDR, and a JPEG
 /// is HDR with a gain map (Ultra HDR).

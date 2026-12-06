@@ -206,17 +206,72 @@ impl Drop for Hotkey {
 
 /// Whether `path` is a screenshot hdrshot took: a JPEG XR file in `dir`,
 /// the screenshot folder, or a game's folder in it, however either is
-/// spelled.
+/// spelled. Called each frame, so `path` is only read, not looked up, and
+/// `dir`'s links are resolved once.
 pub fn is_screenshot_in(path: &std::path::Path, dir: Option<&std::path::Path>) -> bool {
-    dir.is_some_and(|dir| comparable(path).starts_with(comparable(dir)))
-        && path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("jxr"))
+    let jxr = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("jxr"));
+    jxr && dir.is_some_and(|dir| {
+        let path = lexical(path);
+        path.starts_with(lexical(dir)) || resolved(dir).is_some_and(|dir| path.starts_with(dir))
+    })
+}
+
+/// `dir` with its links resolved, looked up once, as [`lexical`] spells it.
+fn resolved(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    static RESOLVED: std::sync::Mutex<Option<HashMap<PathBuf, Option<PathBuf>>>> =
+        std::sync::Mutex::new(None);
+    let mut resolved = RESOLVED.lock().unwrap_or_else(|e| e.into_inner());
+    let resolved = resolved.get_or_insert_with(HashMap::new);
+    if let Some(found) = resolved.get(dir) {
+        return found.clone();
+    }
+    #[cfg(test)]
+    tests_paths::LOOKED_UP.with(|n| n.set(n.get() + 1));
+    let found = std::fs::canonicalize(dir).ok().map(|full| {
+        // Windows spells it `\?\C:\…` or `\?\UNC\server\…`.
+        let text = full.to_string_lossy();
+        let plain = match text.strip_prefix(r"\?\") {
+            Some(rest) => match rest.strip_prefix(r"UNC\") {
+                Some(share) => PathBuf::from(format!(r"\{share}")),
+                None => PathBuf::from(rest),
+            },
+            None => full.clone(),
+        };
+        lexical(&plain)
+    });
+    resolved.insert(dir.to_path_buf(), found.clone());
+    found
+}
+
+/// `path` spelled so that two spellings of one file are equal, from its
+/// text alone: absolute, without `.` and `..`, and on Windows, where names
+/// are the same in any case, in lower case.
+pub fn lexical(path: &std::path::Path) -> std::path::PathBuf {
+    use std::path::{Component, PathBuf};
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut clean = PathBuf::new();
+    for part in absolute.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                clean.pop();
+            }
+            part => clean.push(part),
+        }
+    }
+    #[cfg(windows)]
+    let clean = PathBuf::from(clean.to_string_lossy().to_lowercase());
+    clean
 }
 
 /// `path` spelled so that two spellings of one file are equal: absolute,
 /// with links and `..` resolved as far as it exists, and on Windows, where
-/// names are the same in any case, in lower case.
+/// names are the same in any case, in lower case. It looks the path up:
+/// not for the window's thread.
 pub fn comparable(path: &std::path::Path) -> std::path::PathBuf {
     fn full(path: &std::path::Path) -> std::path::PathBuf {
         if let Ok(full) = std::fs::canonicalize(path) {
@@ -232,6 +287,39 @@ pub fn comparable(path: &std::path::Path) -> std::path::PathBuf {
     #[cfg(windows)]
     let full = std::path::PathBuf::from(full.to_string_lossy().to_lowercase());
     full
+}
+
+#[cfg(test)]
+mod tests_paths {
+    use super::*;
+    use std::path::Path;
+
+    thread_local! {
+        /// Folders looked up for their links, on this thread.
+        pub(super) static LOOKED_UP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn screenshots_are_known_however_spelled_from_the_name_alone() {
+        let dir = std::env::temp_dir().join(format!("hdrshot-spelled-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Game")).unwrap();
+        // Not made yet, through a `..`, and on Windows in other case.
+        let shot = dir.join("Game").join("..").join("Game").join("Shot.jxr");
+        #[cfg(windows)]
+        let shot = std::path::PathBuf::from(shot.to_string_lossy().to_uppercase());
+        LOOKED_UP.with(|n| n.set(0));
+        for _ in 0..100 {
+            assert!(is_screenshot_in(&shot, Some(&dir)));
+            assert!(!is_screenshot_in(
+                &dir.join("..").join("Shot.jxr"),
+                Some(&dir)
+            ));
+        }
+        // The folder's links are looked up once at most, the file never.
+        assert!(LOOKED_UP.with(std::cell::Cell::get) <= 1);
+        assert_eq!(lexical(Path::new("a/./b/../c")), lexical(Path::new("a/c")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 /// Why screenshots can't be taken here.

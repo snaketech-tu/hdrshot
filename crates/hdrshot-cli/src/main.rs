@@ -1087,7 +1087,10 @@ impl Run<'_> {
         let result = hdrshot_core::convert_file(input, options).map_err(|e| e.to_string());
         let outputs = result.as_ref().ok().cloned();
         Report::new(self.args, 1).file(input, result);
-        let Some(outputs) = outputs else { return false };
+        let Some(outputs) = outputs else {
+            (self.captures.borrow_mut()).failed(&capture::comparable(input));
+            return false;
+        };
         let mut ok = true;
         if (self.args.copy || self.args.copy_small || self.args.copy_file)
             && let Some((png, hdr)) = clipboard::pick(input, &outputs, options)
@@ -1117,6 +1120,7 @@ impl Run<'_> {
             show_in_folder(&output);
         }
         if !outputs.complete() {
+            (self.captures.borrow_mut()).failed(&capture::comparable(input));
             return ok;
         }
         // The JPEG XR of a screenshot just taken goes once converted,
@@ -1298,8 +1302,19 @@ fn given_options(args: impl IntoIterator<Item = std::ffi::OsString>) -> String {
     // Whether the word before was an option whose value follows, and if
     // that is a path.
     let mut value_next: Option<bool> = None;
+    // After a bare `--`, all are inputs.
+    let mut inputs_only = false;
     for arg in args {
         let arg = arg.to_string_lossy().into_owned();
+        if inputs_only {
+            words.push(name_of(&arg));
+            continue;
+        }
+        if arg == "--" && value_next.is_none() {
+            words.push(arg);
+            inputs_only = true;
+            continue;
+        }
         if let Some(path) = value_next.take() {
             words.push(if path { name_of(&arg) } else { arg });
             continue;
@@ -1376,17 +1391,17 @@ fn given_options(args: impl IntoIterator<Item = std::ffi::OsString>) -> String {
 /// goes.
 #[derive(Default)]
 struct Captures {
-    /// Taken and not converted yet.
-    taken: HashSet<PathBuf>,
+    /// Taken and not converted yet, and when.
+    taken: std::collections::HashMap<PathBuf, Instant>,
     /// Files converted, not known to be taken by this run yet, and when.
-    /// Kept for [`Captures::RACE`] only, so a long `--watch` holds few, and
-    /// a later screenshot of the same name isn't taken for one of them.
     converted: std::collections::HashMap<PathBuf, Instant>,
 }
 
 impl Captures {
-    /// How long after a file is converted its screenshot event may still
-    /// come: the events before it in line are converted first.
+    /// How long the other event of a screenshot may still come: the events
+    /// before it in line are converted first. Both are kept that long only,
+    /// so a long `--watch` holds few, and a later screenshot of the same
+    /// name isn't taken for an old one.
     const RACE: Duration = Duration::from_secs(5 * 60);
 
     /// This run took the screenshot at `path`; whether it was converted
@@ -1394,7 +1409,7 @@ impl Captures {
     fn taken(&mut self, path: PathBuf, now: Instant) -> bool {
         self.forget_before(now);
         self.converted.remove(&path).is_some() || {
-            self.taken.insert(path);
+            self.taken.insert(path, now);
             false
         }
     }
@@ -1403,14 +1418,23 @@ impl Captures {
     /// screenshot, so its original goes now.
     fn converted(&mut self, path: PathBuf, now: Instant) -> bool {
         self.forget_before(now);
-        self.taken.remove(&path) || {
+        self.taken.remove(&path).is_some() || {
             self.converted.insert(path, now);
             false
         }
     }
 
+    /// The file at `path` wasn't converted: if this run took it, its
+    /// original stays.
+    fn failed(&mut self, path: &Path) {
+        self.taken.remove(path);
+    }
+
     fn forget_before(&mut self, now: Instant) {
-        (self.converted).retain(|_, at| now.saturating_duration_since(*at) < Self::RACE);
+        let recent =
+            |_: &PathBuf, at: &mut Instant| now.saturating_duration_since(*at) < Self::RACE;
+        self.taken.retain(recent);
+        self.converted.retain(recent);
     }
 }
 
@@ -1778,6 +1802,17 @@ mod tests {
             captures.converted.len()
         );
         assert!(captures.converted(shot, later));
+        // Taken long ago: waiting no more.
+        let old = PathBuf::from("watched/old.jxr");
+        assert!(!captures.taken(old.clone(), start));
+        assert!(!captures.converted(PathBuf::from("watched/x.jxr"), later + Captures::RACE));
+        assert!(captures.taken.is_empty(), "{:?}", captures.taken);
+        // Not converted: its original stays when the watch folder converts
+        // it later.
+        let failed = PathBuf::from("watched/failed.jxr");
+        assert!(!captures.taken(failed.clone(), later));
+        captures.failed(&failed);
+        assert!(!captures.converted(failed, later));
     }
 
     #[test]
@@ -1820,6 +1855,38 @@ mod tests {
             ]),
             "--name {game}/{name} -ox a.jxr --watch=shots --screenshot-dir Pictures \
              --name={game}/{name}_{type} --both"
+        );
+        // Short options together, the last with its value.
+        assert_eq!(
+            given(&[
+                "-roC:\\Users\\me\\out",
+                "-rq",
+                "-o=C:\\x\\y",
+                "-ro",
+                "D:\\z\\w",
+            ]),
+            "-roout -rq -o=y -ro w"
+        );
+        // Not known: anything that may be a path goes by its name.
+        assert_eq!(
+            given(&[
+                "--bogus=C:\\Users\\me\\a",
+                "-zC:\\Users\\me\\b",
+                "--bogus",
+                "/home/me/c",
+            ]),
+            "--bogus=a -zb --bogus c"
+        );
+        // After `--`, inputs alone, whatever they start with.
+        assert_eq!(
+            given(&[
+                "-q",
+                "--",
+                "-oC:\\x\\y.jxr",
+                "--watch=/a/b.jxr",
+                "C:\\in\\c.jxr",
+            ]),
+            "-q -- y.jxr b.jxr c.jxr"
         );
     }
 

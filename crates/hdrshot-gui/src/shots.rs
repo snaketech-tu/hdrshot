@@ -65,6 +65,8 @@ pub(crate) struct Shots {
     /// The JPEG XR files of screenshots taken since hdrshot started that
     /// no batch has converted yet: the only originals it deletes.
     captured: std::collections::HashSet<PathBuf>,
+    /// The screenshot taken last since hdrshot started, for Ctrl+V.
+    last: Option<watching::Capture>,
 }
 
 impl Default for Shots {
@@ -85,6 +87,7 @@ impl Default for Shots {
             restore: false,
             titles: Default::default(),
             captured: Default::default(),
+            last: None,
         }
     }
 }
@@ -228,6 +231,11 @@ impl App {
                         .titles
                         .insert(shot.path.clone(), note.title.clone());
                     self.shots.captured.insert(shot.path.clone());
+                    // When its JPEG XR was saved, as a copy kept in an
+                    // originals folder says.
+                    let saved = std::fs::metadata(&shot.path).and_then(|m| m.modified());
+                    let saved = saved.unwrap_or_else(|_| std::time::SystemTime::now());
+                    self.shots.last = Some((saved, shot.path.clone()));
                     // Once converted, a note names the files made. In the
                     // background, one notification then says it all; in
                     // front, the toast says it's saved right away.
@@ -470,23 +478,27 @@ impl App {
                 .to_string_lossy()
                 .into_owned()
         };
-        match watching::recent_capture(own.as_deref(), RECENT_CAPTURE) {
+        let text = match watching::recent_capture(
+            own.as_deref(),
+            self.shots.last.as_ref(),
+            RECENT_CAPTURE,
+        ) {
             Some(watching::Recent::Jxr(path)) => {
                 let text = format!("Added your latest HDR screenshot, {}", name(&path));
                 self.add_paths([path]);
-                self.settings_open = false;
-                self.long_toast(text, ctx);
-                return;
+                Some(text)
             }
-            Some(watching::Recent::Converted(path)) => {
-                let text = format!(
-                    "Your latest HDR screenshot is converted already: {}",
-                    name(&path)
-                );
-                self.long_toast(text, ctx);
-                return;
-            }
-            None => {}
+            // A picture copied is likelier meant than a screenshot.
+            Some(watching::Recent::Converted(path)) if !picture => Some(format!(
+                "Your latest HDR screenshot is converted already: {}",
+                name(&path)
+            )),
+            _ => None,
+        };
+        if let Some(text) = text {
+            self.settings_open = false;
+            self.long_toast(text, ctx);
+            return;
         }
         let take = match self.shortcut_name() {
             Some(keys) => format!("press {keys} or Win+Alt+PrtScn (Game Bar)"),
