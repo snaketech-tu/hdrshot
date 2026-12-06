@@ -16,6 +16,8 @@ const GATHER_SECONDS: f64 = 0.4;
 /// The folder being watched and its watch.
 pub(crate) struct Watching {
     pub(crate) dir: PathBuf,
+    /// `dir`, looked up once.
+    pub(crate) folder: hdrshot_core::capture::Folder,
     _watch: FolderWatch,
 }
 
@@ -39,7 +41,14 @@ impl App {
             let _ = sender.send(path);
             repaint.request_repaint();
         }) {
-            Ok(watch) => self.watching = Some(Watching { dir, _watch: watch }),
+            Ok(watch) => {
+                let folder = hdrshot_core::capture::Folder::new(&dir);
+                self.watching = Some(Watching {
+                    dir,
+                    folder,
+                    _watch: watch,
+                });
+            }
             Err(e) => {
                 self.settings.watch = false;
                 self.show_toast(format!("Can't watch {}: {e}", dir.display()), ctx);
@@ -66,7 +75,7 @@ impl App {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(GATHER_SECONDS - quiet));
             return;
         }
-        let paths = std::mem::take(&mut self.waiting);
+        let paths = once_each(std::mem::take(&mut self.waiting));
         for path in &paths {
             self.add_file(path.clone());
         }
@@ -76,7 +85,7 @@ impl App {
         }
         let indices = paths
             .iter()
-            .filter_map(|p| self.files.iter().position(|e| &e.path == p))
+            .filter_map(|p| self.files.iter().position(|e| same_file(&e.path, p)))
             .collect();
         self.start_some(indices, ctx);
     }
@@ -252,6 +261,21 @@ fn capture_folders_in(videos: &Path) -> Vec<CaptureFolder> {
     found.into_iter().map(|(_, folder)| folder).collect()
 }
 
+/// Whether `a` and `b` are the same file by their text, however reported.
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
+    a == b || hdrshot_core::capture::lexical(a) == hdrshot_core::capture::lexical(b)
+}
+
+/// `paths` with each file once, however reported: a screenshot can come
+/// both from hdrshot and from a watch folder that holds it.
+fn once_each(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut seen = std::collections::HashSet::new();
+    paths
+        .into_iter()
+        .filter(|p| seen.insert(hdrshot_core::capture::lexical(p)))
+        .collect()
+}
+
 /// The screenshot saved last, for Ctrl+V.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Recent {
@@ -261,8 +285,27 @@ pub(crate) enum Recent {
     Converted(PathBuf),
 }
 
-/// A screenshot: when its JPEG XR was saved, and a file of it.
+/// A JPEG XR screenshot: when it was saved, and where.
 pub(crate) type Capture = (SystemTime, PathBuf);
+
+/// When hdrshot's own screenshot was taken.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Taken {
+    /// As its JPEG XR's time says.
+    At(SystemTime),
+    /// In the second its name holds, starting then.
+    InSecond(SystemTime),
+}
+
+impl Taken {
+    /// The latest it may have been.
+    fn latest(self) -> SystemTime {
+        match self {
+            Self::At(time) => time,
+            Self::InSecond(start) => start + std::time::Duration::from_secs(1),
+        }
+    }
+}
 
 /// The screenshot saved last, in the last `max_age`: the newest `.jxr` in
 /// the screenshot folders on this computer or in `own`, hdrshot's, as deep
@@ -270,7 +313,7 @@ pub(crate) type Capture = (SystemTime, PathBuf);
 /// own latest, `converted` to the image given, is newer.
 pub(crate) fn recent_capture(
     own: Option<&Path>,
-    converted: Option<Capture>,
+    converted: Option<(Taken, PathBuf)>,
     max_age: std::time::Duration,
 ) -> Option<Recent> {
     let jxr = capture_folders()
@@ -285,11 +328,11 @@ pub(crate) fn recent_capture(
 /// screenshot `converted`, at `now`.
 fn latest(
     jxr: Option<Capture>,
-    converted: Option<Capture>,
+    converted: Option<(Taken, PathBuf)>,
     now: SystemTime,
     max_age: std::time::Duration,
 ) -> Option<Recent> {
-    let recent = |(time, _): &Capture| now.duration_since(*time).unwrap_or_default() <= max_age;
+    let recent = |time: SystemTime| now.duration_since(time).unwrap_or_default() <= max_age;
     // A JPEG XR kept of hdrshot's own: its name is the image's, less its
     // type.
     let same = |jxr: &Path, made: &Path| {
@@ -297,17 +340,16 @@ fn latest(
         let made = stem(made).map(|s| crate::gallery::split_type(&s).0.to_owned());
         made.is_some() && stem(jxr) == made
     };
-    // A name holds the time to the second: one in the same second counts
-    // as newer.
-    let second = std::time::Duration::from_secs(1);
-    match (jxr.filter(recent), converted.filter(recent)) {
-        (Some((saved, jxr)), Some((taken, path)))
-            if taken + second > saved && !same(&jxr, &path) =>
+    let jxr = jxr.filter(|(saved, _)| recent(*saved));
+    let converted = converted.filter(|(taken, _)| recent(taken.latest()));
+    match (jxr, converted) {
+        (Some((saved, jxr)), Some((taken, made)))
+            if taken.latest() > saved && !same(&jxr, &made) =>
         {
-            Some(Recent::Converted(path))
+            Some(Recent::Converted(made))
         }
         (Some((_, path)), _) => Some(Recent::Jxr(path)),
-        (None, Some((_, path))) => Some(Recent::Converted(path)),
+        (None, Some((_, made))) => Some(Recent::Converted(made)),
         (None, None) => None,
     }
 }
@@ -377,53 +419,54 @@ mod tests {
         let ago = |secs| now - Duration::from_secs(secs);
         let max = Duration::from_secs(300);
         let game_bar = (ago(30), PathBuf::from("Captures/Game Bar.jxr"));
-        let ours = (ago(5), PathBuf::from("hdrshot/Ours.jxr"));
+        let image = PathBuf::from("hdrshot/Ours_hdr.png");
+        let ours = |taken| Some((taken, image.clone()));
         let jxr = |c: &Capture| Some(Recent::Jxr(c.1.clone()));
-        let converted = |c: &Capture| Some(Recent::Converted(c.1.clone()));
+        let converted = Some(Recent::Converted(image.clone()));
         // hdrshot's own, newer and converted: not Game Bar's instead.
-        let found = latest(Some(game_bar.clone()), Some(ours.clone()), now, max);
-        assert_eq!(found, converted(&ours));
+        let found = latest(Some(game_bar.clone()), ours(Taken::At(ago(5))), now, max);
+        assert_eq!(found, converted);
         // Game Bar's, newer than hdrshot's converted one.
-        let older = (ago(60), ours.1.clone());
-        let found = latest(Some(game_bar.clone()), Some(older), now, max);
+        let found = latest(Some(game_bar.clone()), ours(Taken::At(ago(60))), now, max);
         assert_eq!(found, jxr(&game_bar));
-        // Kept as an originals folder's JPEG XR, saved when it was taken:
-        // the kept one is added.
-        let kept = (ours.0, PathBuf::from("hdrshot/originals/Ours.jxr"));
-        assert_eq!(
-            latest(Some(kept.clone()), Some(ours.clone()), now, max),
-            jxr(&kept)
-        );
         // Only the last minutes count.
         assert_eq!(
             latest(Some((ago(600), game_bar.1.clone())), None, now, max),
             None
         );
+        assert_eq!(latest(None, ours(Taken::At(ago(600))), now, max), None);
+        // Its JPEG XR kept in an originals folder, saved when it was taken:
+        // the kept one is added.
+        let kept = (ago(20), PathBuf::from("hdrshot/originals/Ours.jxr"));
+        let found = latest(Some(kept.clone()), ours(Taken::At(ago(20))), now, max);
+        assert_eq!(found, jxr(&kept));
+        // Game Bar's in the same second: by an exact time, it is newer.
+        let same_second = (ago(20) + Duration::from_millis(400), game_bar.1.clone());
         let found = latest(
-            Some((ago(600), game_bar.1.clone())),
-            Some(ours.clone()),
+            Some(same_second.clone()),
+            ours(Taken::At(ago(20))),
             now,
             max,
         );
-        assert_eq!(found, converted(&ours));
-        assert_eq!(
-            latest(None, Some((ago(600), ours.1.clone())), now, max),
-            None
-        );
-        // Since hdrshot started again, its own by the time in the image's
-        // name, to the second: a JPEG XR kept of it was saved after, and
-        // is added; Game Bar's, older or in the same second, isn't.
-        let named = (ago(20), PathBuf::from("hdrshot/Ours_hdr.png"));
-        let same_second = (ago(20) + Duration::from_millis(400), game_bar.1.clone());
-        let found = latest(Some(same_second), Some(named.clone()), now, max);
-        assert_eq!(found, converted(&named));
+        assert_eq!(found, jxr(&same_second));
+        // By a name's time, to the second, it may not be: hdrshot's counts.
+        let found = latest(Some(same_second), ours(Taken::InSecond(ago(20))), now, max);
+        assert_eq!(found, converted);
+        // Still, a JPEG XR kept of it is its own, and added.
         let kept = (ago(20) + Duration::from_millis(400), kept.1);
-        assert_eq!(
-            latest(Some(kept.clone()), Some(named.clone()), now, max),
-            jxr(&kept)
-        );
-        let found = latest(Some(game_bar.clone()), Some(named.clone()), now, max);
-        assert_eq!(found, converted(&named));
+        let found = latest(Some(kept.clone()), ours(Taken::InSecond(ago(20))), now, max);
+        assert_eq!(found, jxr(&kept));
+    }
+
+    #[test]
+    fn a_file_reported_twice_is_converted_once() {
+        let shot = PathBuf::from("shots/Game 2026-11-28 09-05-02.jxr");
+        let reported = PathBuf::from("shots/./Game/../Game 2026-11-28 09-05-02.jxr");
+        let other = PathBuf::from("shots/Game 2026-11-28 09-05-03.jxr");
+        let paths = once_each(vec![shot.clone(), other.clone(), reported.clone()]);
+        assert_eq!(paths, [shot.clone(), other.clone()]);
+        assert!(same_file(&shot, &reported));
+        assert!(!same_file(&shot, &other));
     }
 
     #[test]

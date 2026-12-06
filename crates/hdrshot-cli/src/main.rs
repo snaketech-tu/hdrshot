@@ -649,9 +649,7 @@ fn main() -> ExitCode {
         match taken {
             Ok(shot) => {
                 run.saved(&shot);
-                run.captures
-                    .borrow_mut()
-                    .taken(capture::comparable(&shot.path), Instant::now());
+                run.captures.borrow_mut().taken(&shot.path, Instant::now());
                 capture_failed = !run.handle(&shot.path);
             }
             Err(e) => {
@@ -932,6 +930,8 @@ fn unused_options(matches: &clap::ArgMatches, outputs: &[&ConvertOptions]) -> Ve
 struct Shots {
     /// The screenshot folder; `None` off Windows.
     dir: Option<PathBuf>,
+    /// The screenshot folder, looked up once.
+    folder: Option<capture::Folder>,
     game_folders: bool,
     month_folders: bool,
     keep_originals: bool,
@@ -960,8 +960,10 @@ impl Shots {
         if let Some(format) = args.screenshot_sdr_format {
             convert.sdr_format = sdr_format(format, args.jpeg_quality);
         }
+        let dir = args.screenshot_dir.clone().or_else(capture::default_folder);
         Self {
-            dir: args.screenshot_dir.clone().or_else(capture::default_folder),
+            folder: dir.as_deref().map(capture::Folder::new),
+            dir,
             game_folders: !args.no_game_folders,
             month_folders: args.month_folders,
             keep_originals: args.keep_originals,
@@ -1015,7 +1017,7 @@ impl Shots {
     /// Whether `path` is a screenshot hdrshot took, which gets the
     /// screenshot output and is never moved to the Recycle Bin.
     fn contains(&self, path: &Path) -> bool {
-        capture::is_screenshot_at(path, self.dir.as_deref())
+        (self.folder.as_ref()).is_some_and(|f| f.holds_screenshot(path))
     }
 
     /// The options to convert `input` with.
@@ -1088,7 +1090,7 @@ impl Run<'_> {
         let outputs = result.as_ref().ok().cloned();
         Report::new(self.args, 1).file(input, result);
         let Some(outputs) = outputs else {
-            (self.captures.borrow_mut()).failed(&capture::comparable(input));
+            (self.captures.borrow_mut()).failed(input);
             return false;
         };
         let mut ok = true;
@@ -1120,14 +1122,13 @@ impl Run<'_> {
             show_in_folder(&output);
         }
         if !outputs.complete() {
-            (self.captures.borrow_mut()).failed(&capture::comparable(input));
+            (self.captures.borrow_mut()).failed(input);
             return ok;
         }
         // The JPEG XR of a screenshot just taken goes once converted,
         // unless kept; other originals with --trash-originals, except
         // screenshots converted again.
-        let taken =
-            (self.captures.borrow_mut()).converted(capture::comparable(input), Instant::now());
+        let taken = (self.captures.borrow_mut()).converted(input, Instant::now());
         let goes = if taken {
             !self.shots.keep_originals
         } else {
@@ -1248,8 +1249,8 @@ impl Run<'_> {
             }
             eprintln!("Press Ctrl+C to stop.");
         }
-        // Compared as full paths: `--watch .` holds screenshots too.
-        let watched = self.args.watch.as_deref().map(capture::comparable);
+        // Looked up once: `--watch .` holds screenshots too.
+        let watched = self.args.watch.as_deref().map(capture::Folder::new);
         for event in rx {
             match event {
                 Event::File(input) => {
@@ -1259,17 +1260,13 @@ impl Run<'_> {
                     self.saved(&shot);
                     // The watch folder may have reported and converted it
                     // already: its original goes now.
-                    let converted = (self.captures.borrow_mut())
-                        .taken(capture::comparable(&shot.path), Instant::now());
+                    let converted = (self.captures.borrow_mut()).taken(&shot.path, Instant::now());
                     if converted && !self.shots.keep_originals {
                         trash_original(&shot.path);
                     }
                     // The watch folder reports it too, as it includes
                     // subfolders, such as a game's.
-                    if !watched
-                        .as_deref()
-                        .is_some_and(|dir| capture::comparable(&shot.path).starts_with(dir))
-                    {
+                    if !watched.as_ref().is_some_and(|dir| dir.holds(&shot.path)) {
                         self.handle(&shot.path);
                     }
                 }
@@ -1385,16 +1382,15 @@ fn given_options(args: impl IntoIterator<Item = std::ffi::OsString>) -> String {
     words.join(" ")
 }
 
-/// Screenshots a run took and files it converted, as comparable paths. A
-/// watch folder that holds screenshots may report one before the
-/// screenshot's own event comes, or after: whichever comes second says it
-/// goes.
+/// Screenshots a run took and files it converted, by their exact
+/// [`capture::lexical`] path: another spelling isn't sure to be the same
+/// file, and its original stays. A watch folder that holds screenshots may
+/// report one before the screenshot's own event comes, or after: whichever
+/// comes second says it goes.
 #[derive(Default)]
 struct Captures {
-    /// Taken and not converted yet, and when: kept until it is converted
-    /// or fails, or for [`Captures::WAIT`], as one deleted before the watch
-    /// folder reports it never is.
-    taken: std::collections::HashMap<PathBuf, Instant>,
+    /// Taken and not converted yet, while there.
+    taken: HashSet<PathBuf>,
     /// Files converted, not known to be taken by this run yet, and when.
     converted: std::collections::HashMap<PathBuf, Instant>,
 }
@@ -1406,25 +1402,23 @@ impl Captures {
     /// few, and a later screenshot of the same name isn't taken for one.
     const RACE: Duration = Duration::from_secs(5 * 60);
 
-    /// How long a screenshot taken may wait for the watch folder to
-    /// convert it, behind however many others.
-    const WAIT: Duration = Duration::from_secs(60 * 60);
-
     /// This run took the screenshot at `path`; whether it was converted
     /// already, so its original goes now.
-    fn taken(&mut self, path: PathBuf, now: Instant) -> bool {
-        self.forget_before(now);
+    fn taken(&mut self, path: &Path, now: Instant) -> bool {
+        self.forget(now);
+        let path = capture::lexical(path);
         self.converted.remove(&path).is_some() || {
-            self.taken.insert(path, now);
+            self.taken.insert(path);
             false
         }
     }
 
     /// The file at `path` was converted; whether this run took it as a
     /// screenshot, so its original goes now.
-    fn converted(&mut self, path: PathBuf, now: Instant) -> bool {
-        self.forget_before(now);
-        self.taken.remove(&path).is_some() || {
+    fn converted(&mut self, path: &Path, now: Instant) -> bool {
+        self.forget(now);
+        let path = capture::lexical(path);
+        self.taken.remove(&path) || {
             self.converted.insert(path, now);
             false
         }
@@ -1433,14 +1427,14 @@ impl Captures {
     /// The file at `path` wasn't converted: if this run took it, its
     /// original stays.
     fn failed(&mut self, path: &Path) {
-        self.taken.remove(path);
+        self.taken.remove(&capture::lexical(path));
     }
 
-    fn forget_before(&mut self, now: Instant) {
-        let within =
-            |limit| move |_: &PathBuf, at: &mut Instant| now.saturating_duration_since(*at) < limit;
-        self.converted.retain(within(Self::RACE));
-        self.taken.retain(within(Self::WAIT));
+    /// Forgets files converted long ago, and screenshots taken that were
+    /// deleted before the watch folder converted them.
+    fn forget(&mut self, now: Instant) {
+        (self.converted).retain(|_, at| now.saturating_duration_since(*at) < Self::RACE);
+        self.taken.retain(|path| path.exists());
     }
 }
 
@@ -1772,87 +1766,66 @@ mod tests {
 
     #[test]
     fn a_screenshot_goes_whichever_event_comes_first() {
-        let shot = PathBuf::from("shots/Game 2026-11-29 10-00-00.jxr");
-        // The screenshot's event, then the watch folder's.
+        let dir = std::env::temp_dir().join(format!("hdrshot-captures-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let shot = dir.join("Game 2026-11-29 10-00-00.jxr");
+        std::fs::write(&shot, b"").unwrap();
         let now = Instant::now();
+        // The screenshot's event, then the watch folder's, however late.
         let mut captures = Captures::default();
-        assert!(!captures.taken(shot.clone(), now));
-        assert!(captures.converted(shot.clone(), now));
+        assert!(!captures.taken(&shot, now));
+        assert!(captures.converted(&shot, now + Captures::RACE * 20));
         // The watch folder's first.
         let mut captures = Captures::default();
-        assert!(!captures.converted(shot.clone(), now));
-        assert!(captures.taken(shot.clone(), now));
+        assert!(!captures.converted(&shot, now));
+        assert!(captures.taken(&shot, now));
         // Each only once: converted again, it stays.
-        assert!(!captures.converted(shot.clone(), now));
+        assert!(!captures.converted(&shot, now));
+        // Not sure it's the same file: it stays.
+        let mut captures = Captures::default();
+        assert!(!captures.taken(&shot, now));
+        assert!(!captures.converted(&dir.join("other.jxr"), now));
+        // Spelled with a `..`, it is the same text once read.
+        let spelled = dir
+            .join("Game")
+            .join("..")
+            .join("Game 2026-11-29 10-00-00.jxr");
+        assert!(captures.converted(&spelled, now));
         // A screenshot this run didn't take stays.
         let mut captures = Captures::default();
-        assert!(!captures.converted(shot, now));
+        assert!(!captures.converted(&shot, now));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn a_long_watch_forgets_what_it_converted() {
+    fn a_long_watch_forgets_files_converted_and_screenshots_gone() {
         let start = Instant::now();
         let mut captures = Captures::default();
         for i in 0..1000 {
-            let file = PathBuf::from(format!("watched/{i}.jxr"));
-            assert!(!captures.converted(file, start));
+            assert!(!captures.converted(Path::new(&format!("watched/{i}.jxr")), start));
         }
         let later = start + Captures::RACE;
-        let shot = PathBuf::from("watched/0.jxr");
         // A screenshot saved later under a name converted long ago is new:
         // it waits for its own conversion.
-        assert!(!captures.taken(shot.clone(), later));
+        let shot = Path::new("watched/0.jxr");
+        assert!(!captures.taken(shot, later));
         assert!(
             captures.converted.is_empty(),
             "{}",
             captures.converted.len()
         );
-        assert!(captures.converted(shot, later));
-        // Taken, its watch folder event behind many others in line: still
-        // known once converted, however late.
-        let slow = PathBuf::from("watched/slow.jxr");
-        assert!(!captures.taken(slow.clone(), start));
-        let much_later = later + Captures::RACE * 10;
-        assert!(!captures.converted(PathBuf::from("watched/x.jxr"), much_later));
-        assert!(captures.converted(slow, much_later));
-        // Deleted before the watch folder reported it: forgotten in time.
-        let deleted = PathBuf::from("watched/deleted.jxr");
-        assert!(!captures.taken(deleted.clone(), much_later));
-        let next_day = much_later + Captures::WAIT;
-        assert!(!captures.converted(PathBuf::from("watched/y.jxr"), next_day));
-        assert!(
-            !captures.taken.contains_key(&deleted),
-            "{:?}",
-            captures.taken
-        );
+        // Deleted before the watch folder converted it: forgotten.
+        assert!(!captures.converted(Path::new("watched/x.jxr"), later));
+        assert!(captures.taken.is_empty(), "{:?}", captures.taken);
         // Not converted: its original stays when the watch folder converts
         // it later.
-        let failed = PathBuf::from("watched/failed.jxr");
-        assert!(!captures.taken(failed.clone(), later));
+        let dir = std::env::temp_dir().join(format!("hdrshot-failed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let failed = dir.join("failed.jxr");
+        std::fs::write(&failed, b"").unwrap();
+        assert!(!captures.taken(&failed, later));
         captures.failed(&failed);
-        assert!(!captures.converted(failed, later));
-    }
-
-    #[test]
-    fn a_screenshot_goes_however_the_watch_folder_spells_it() {
-        let dir = std::env::temp_dir().join(format!("hdrshot-spelling-{}", std::process::id()));
-        let game = dir.join("Game");
-        std::fs::create_dir_all(&game).unwrap();
-        let shot = game.join("Game 2026-11-29 10-00-00.jxr");
-        std::fs::write(&shot, b"").unwrap();
-        // Reported through a `..`, and on Windows in other case.
-        let reported = dir
-            .join("Game")
-            .join("..")
-            .join("Game")
-            .join("Game 2026-11-29 10-00-00.jxr");
-        #[cfg(windows)]
-        let reported = PathBuf::from(reported.to_string_lossy().to_uppercase());
-        assert!(capture::is_screenshot_at(&reported, Some(&dir)));
-        let now = Instant::now();
-        let mut captures = Captures::default();
-        assert!(!captures.taken(capture::comparable(&shot), now));
-        assert!(captures.converted(capture::comparable(&reported), now));
+        assert!(!captures.converted(&failed, later));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

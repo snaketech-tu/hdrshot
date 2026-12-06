@@ -86,7 +86,7 @@ impl App {
     }
 
     pub(crate) fn add_file(&mut self, path: PathBuf) {
-        if !self.files.iter().any(|e| e.path == path) {
+        if !(self.files.iter()).any(|e| crate::watching::same_file(&e.path, &path)) {
             let size = hdrshot_core::input::dimensions(&path).ok();
             let bytes = std::fs::metadata(&path).ok().map(|m| m.len());
             self.previews.request(&path);

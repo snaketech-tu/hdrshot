@@ -88,6 +88,13 @@ impl Stamp {
     fn date(self) -> (u16, u8, u8) {
         (self.year, self.month, self.day)
     }
+
+    /// When it starts, on Windows, which names screenshots so.
+    pub(crate) fn start(self) -> Option<std::time::SystemTime> {
+        let [month, day, hour, minute, second] =
+            [self.month, self.day, self.hour, self.minute, self.second].map(u16::from);
+        hdrshot_core::capture::local_time([self.year, month, day, hour, minute, second])
+    }
 }
 
 /// What a screenshot's file name says: "Game 2026-11-28 13-45-02", with
@@ -286,55 +293,15 @@ const TYPE_ENDINGS: [(&str, ImageKind); 3] = [
     ("_sdr", ImageKind::Sdr),
 ];
 
-/// The newest image made of a screenshot in `dir`, hdrshot's folder, or
-/// the output folder of `options`, by the time in its name, not when it was
-/// written, as converting an old one again writes it anew; and that time.
-pub(crate) fn newest_made(
-    dir: &Path,
-    options: &ConvertOptions,
-) -> Option<(std::time::SystemTime, PathBuf)> {
-    let (stamp, image) = newest_by_name(images_made(dir, options))?;
-    let time = [
-        stamp.year,
-        stamp.month.into(),
-        stamp.day.into(),
-        stamp.hour.into(),
-        stamp.minute.into(),
-        stamp.second.into(),
-    ];
-    Some((hdrshot_core::capture::local_time(time)?, image))
-}
-
-/// The images in `dir`, as deep as screenshots are saved, and in the
-/// output folder of `options` if elsewhere, as [`scan`] finds them.
-fn images_made(dir: &Path, options: &ConvertOptions) -> Vec<PathBuf> {
-    let mut images = Vec::new();
-    walk(dir, MAX_DEPTH, &mut Vec::new(), &mut images);
-    if let Some(out) = options.output_dir.as_deref()
-        && !out.starts_with(dir)
-    {
-        let mut elsewhere = Vec::new();
-        walk(out, 1, &mut Vec::new(), &mut elsewhere);
-        images.extend(
-            elsewhere
-                .into_iter()
-                .filter(|image| !image.starts_with(dir)),
-        );
-    }
-    images
-}
-
-/// Of `images`, the one of the screenshot taken last, by their names.
-fn newest_by_name(images: impl IntoIterator<Item = PathBuf>) -> Option<(Stamp, PathBuf)> {
-    images
-        .into_iter()
-        .filter_map(|image| {
-            let stem = image.file_stem()?.to_str()?;
-            let name = parse_stem(split_type(stem).0);
-            Some(((name.taken?, name.number), image))
-        })
+/// Of `shots`, the newest whose image was made, by the time in its name,
+/// not when it was written, as converting an old one again writes it anew;
+/// and the image.
+fn newest_made(shots: &[Shot]) -> Option<(Stamp, PathBuf)> {
+    shots
+        .iter()
+        .filter_map(|shot| Some(((shot.taken?, shot.number), shot.images.first()?.1.clone())))
         .max_by(|(a, _), (b, _)| a.cmp(b))
-        .map(|((stamp, _), image)| (stamp, image))
+        .map(|((taken, _), image)| (taken, image))
 }
 
 /// The name of the screenshot an image named `stem` was made from, and
@@ -723,6 +690,13 @@ impl Default for Gallery {
 }
 
 impl Gallery {
+    /// The newest image made of a screenshot that the last scan found, by
+    /// the time in its name, and when that second starts.
+    pub(crate) fn newest_made(&self) -> Option<(std::time::SystemTime, PathBuf)> {
+        let (taken, image) = newest_made(&self.shots)?;
+        Some((taken.start()?, image))
+    }
+
     /// Frees the thumbnails and stops decoding them; the list stays, to
     /// show right away the next time.
     pub(crate) fn close(&mut self) {
@@ -1979,36 +1953,27 @@ mod tests {
     }
 
     #[test]
-    fn the_newest_image_is_the_one_taken_last_by_its_name() {
-        let images = [
-            "shots/Game 2026-11-28 09-05-02_hdr.png",
-            // Converted again later: written last, taken first.
-            "shots/Game 2026-11-27 23-00-00_hdr.avif",
-            "shots/Game 2026-11-28 09-05-02 (2)_sdr.jpg",
-            "shots/holiday.png",
-        ]
-        .map(PathBuf::from);
-        let (stamp, image) = newest_by_name(images.clone()).unwrap();
-        assert_eq!(image, images[2]);
-        assert_eq!((stamp.day, stamp.hour, stamp.second), (28, 9, 2));
-        assert_eq!(newest_by_name([images[3].clone()]), None);
-    }
-
-    #[test]
-    fn images_made_are_also_in_an_output_folder_elsewhere() {
+    fn the_newest_image_made_is_by_its_name_also_in_an_output_folder_elsewhere() {
         let dir = test_dir("gallery-made");
         let out = test_dir("gallery-made-out");
-        let own = dir.join("Game 2026-11-27 10-00-00_hdr.png");
-        let away = out.join("hdr").join("Game 2026-11-28 09-05-02_hdr.png");
-        std::fs::create_dir_all(away.parent().unwrap()).unwrap();
-        std::fs::write(&own, b"").unwrap();
-        std::fs::write(&away, b"").unwrap();
+        let save = |path: PathBuf| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"").unwrap();
+            path
+        };
+        save(dir.join("Game 2026-11-28 09-05-02.jxr"));
+        save(dir.join("Game 2026-11-27 10-00-00_hdr.png"));
+        let away = save(out.join("hdr").join("Game 2026-11-28 09-05-02 (2)_hdr.png"));
+        // Converted again last: written last, taken first.
+        save(out.join("Game 2026-11-26 10-00-00_hdr.avif"));
+        save(dir.join("holiday.png"));
         let options = ConvertOptions {
             output_dir: Some(out.clone()),
             ..Default::default()
         };
-        let (_, newest) = newest_by_name(images_made(&dir, &options)).unwrap();
-        assert_eq!(newest, away);
+        let (taken, image) = newest_made(&scan(&dir, &options)).unwrap();
+        assert_eq!(image, away);
+        assert_eq!((taken.day, taken.hour, taken.second), (28, 9, 2));
         std::fs::remove_dir_all(&dir).unwrap();
         std::fs::remove_dir_all(&out).unwrap();
     }

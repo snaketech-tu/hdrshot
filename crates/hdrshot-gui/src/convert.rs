@@ -58,22 +58,22 @@ impl Originals {
     /// `screenshots`, those in `captured`, the screenshots hdrshot just
     /// took, go unless kept, and leave `captured`: each is only in one
     /// batch, so converted again, even after a stopped batch, it stays.
-    /// Files are told by their text alone, not looked up.
+    /// They are told by their exact [`hdrshot_core::capture::lexical`]
+    /// path: when unsure, the original stays.
     /// Other originals all go when `trash`.
     pub fn of<'a>(
         files: impl IntoIterator<Item = &'a PathBuf>,
         screenshots: bool,
         keep: bool,
         trash: bool,
-        captured: &mut Vec<hdrshot_core::capture::Place>,
+        captured: &mut std::collections::HashSet<PathBuf>,
     ) -> Self {
         if !screenshots {
             return if trash { Self::Trash } else { Self::Keep };
         }
         let mut these = std::collections::HashSet::new();
         for file in files {
-            if let Some(at) = captured.iter().position(|shot| shot.is(file)) {
-                captured.swap_remove(at);
+            if captured.remove(&hdrshot_core::capture::lexical(file)) {
                 these.insert(file.clone());
             }
         }

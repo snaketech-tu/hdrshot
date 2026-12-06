@@ -726,8 +726,8 @@ mod tests {
         let taken = PathBuf::from("shots/Game 2026-11-28 09-05-02.jxr");
         let there_before = PathBuf::from("shots/Game 2026-11-27 10-00-00.jxr");
         let batch = [taken.clone(), there_before.clone()];
-        let place = hdrshot_core::capture::Place::new;
-        let mut captured = vec![place(&taken)];
+        let place = hdrshot_core::capture::lexical;
+        let mut captured = [place(&taken)].into();
         let originals = Originals::of(&batch, true, false, false, &mut captured);
         assert!(originals.goes(&taken));
         // Another screenshot in the folder, or one of another app, stays.
@@ -738,20 +738,26 @@ mod tests {
         assert!(!again.goes(&taken));
         // Spelled otherwise by the watch folder that added it.
         let watched = PathBuf::from("shots/./Game 2026-11-28 09-05-02.jxr");
-        let mut captured = vec![place(&taken)];
+        let mut captured = [place(&taken)].into();
         let originals = Originals::of([&watched], true, false, false, &mut captured);
         assert!(originals.goes(&watched));
+        // Spelled so it may be another file, as through a link: not sure,
+        // so it stays.
+        let linked = PathBuf::from("linked/Game 2026-11-28 09-05-02.jxr");
+        let mut captured = [place(&taken)].into();
+        let originals = Originals::of([&linked], true, false, false, &mut captured);
+        assert!(!originals.goes(&linked));
         // Keep the JPEG XR originals.
-        let mut captured = vec![place(&taken)];
+        let mut captured = [place(&taken)].into();
         let kept = Originals::of(&batch, true, true, false, &mut captured);
         assert!(!kept.goes(&taken));
         assert!(captured.is_empty());
         // Move originals to the Recycle Bin is for other files only.
-        let shots = Originals::of(&batch, true, false, true, &mut Vec::new());
+        let shots = Originals::of(&batch, true, false, true, &mut Default::default());
         assert!(!shots.goes(&there_before));
-        let files = Originals::of(&batch, false, false, true, &mut Vec::new());
+        let files = Originals::of(&batch, false, false, true, &mut Default::default());
         assert!(files.goes(&there_before));
-        let none = Originals::of(&batch, false, false, false, &mut Vec::new());
+        let none = Originals::of(&batch, false, false, false, &mut Default::default());
         assert!(!none.goes(&there_before));
     }
 
