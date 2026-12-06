@@ -262,6 +262,12 @@ struct Args {
     #[arg(long, help_heading = SCREENSHOTS)]
     month_folders: bool,
 
+    /// Keep screenshots' JPEG XR files in an "originals" subfolder of the
+    /// folder their converted images go to, so that folder holds only the
+    /// images made.
+    #[arg(long, help_heading = SCREENSHOTS)]
+    originals_folder: bool,
+
     /// What screenshots are converted to: both, hdr or sdr. By default the
     /// same as other images.
     #[arg(long, value_enum, value_name = "OUTPUT", help_heading = SCREENSHOTS)]
@@ -685,6 +691,7 @@ fn convert_options(args: &Args) -> ConvertOptions {
             Existing::Skip
         },
         keep_date: !args.no_keep_date,
+        originals_folder: false,
     }
 }
 
@@ -909,6 +916,7 @@ struct Shots {
     dir: Option<PathBuf>,
     game_folders: bool,
     month_folders: bool,
+    originals_folder: bool,
     delay: std::time::Duration,
     /// The options for converting screenshots: those for other images,
     /// with the screenshot output, if one is given.
@@ -918,6 +926,9 @@ struct Shots {
 impl Shots {
     fn new(args: &Args, options: &ConvertOptions) -> Self {
         let mut convert = options.clone();
+        // Screenshots in an originals folder write their images above it,
+        // also those kept there by an earlier run.
+        convert.originals_folder = true;
         if let Some(output) = args.screenshot_output {
             convert.mode = match output {
                 OutputKind::Both => OutputMode::Both,
@@ -935,6 +946,7 @@ impl Shots {
             dir: args.screenshot_dir.clone().or_else(capture::default_folder),
             game_folders: !args.no_game_folders,
             month_folders: args.month_folders,
+            originals_folder: args.originals_folder,
             delay: std::time::Duration::from_secs_f64(args.delay),
             convert,
         }
@@ -1004,6 +1016,7 @@ impl Shots {
             area,
             game_folders: self.game_folders,
             month_folders: self.month_folders,
+            originals_folder: self.originals_folder,
             delay: self.delay,
         }
     }

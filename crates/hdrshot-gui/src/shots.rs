@@ -108,6 +108,7 @@ impl App {
             area: self.settings.screenshot_area,
             game_folders: self.settings.screenshot_game_folders,
             month_folders: self.settings.screenshot_month_folders,
+            originals_folder: self.settings.screenshot_originals_folder,
             delay: Duration::from_secs(self.settings.screenshot_delay.min(60).into()),
         })
     }
@@ -638,6 +639,20 @@ impl App {
             );
             ui.end_row();
 
+            ui.label("");
+            theme::checkbox(
+                ui,
+                &mut self.settings.screenshot_originals_folder,
+                "Keep the JPEG XR originals in an \"originals\" folder",
+            )
+            .on_hover_text(
+                "hdrshot keeps each screenshot's JPEG XR file, the full HDR data, to \
+                 convert it again later and for the Screenshots view. On: they go in a \
+                 folder named originals, so the folder you open holds only the images \
+                 made. Off: they stay next to the images.",
+            );
+            ui.end_row();
+
             self.screenshot_output_rows(ui);
         });
         self.what_gets_saved_ui(ui, OutputFor::Screenshots);
@@ -807,10 +822,21 @@ fn files_note(results: &[(PathBuf, hdrshot_core::Outputs)]) -> (String, bool) {
             results.len()
         )];
     }
-    lines.push(if results.len() == 1 {
-        "The original JPEG XR is kept, to convert it again later.".to_owned()
+    let in_originals = results.iter().all(|(input, _)| {
+        input
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|n| n == hdrshot_core::ORIGINALS_FOLDER)
+    });
+    let place = if in_originals {
+        format!(" in the {} folder", hdrshot_core::ORIGINALS_FOLDER)
     } else {
-        "The original JPEG XR files are kept, to convert them again later.".to_owned()
+        String::new()
+    };
+    lines.push(if results.len() == 1 {
+        format!("The original JPEG XR is kept{place}, to convert it again later.")
+    } else {
+        format!("The original JPEG XR files are kept{place}, to convert them again later.")
     });
     if black {
         lines.push(format!("Warning: {}.", files::BLACK_IMAGE));

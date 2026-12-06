@@ -63,6 +63,7 @@ feature lives when it isn't a saved setting.
 | Screenshot folder | `--screenshot-dir` | `screenshot_dir` |
 | A folder per game | `--no-game-folders` | `screenshot_game_folders` |
 | A folder per month | `--month-folders` | `screenshot_month_folders` |
+| JPEG XR originals in an "originals" subfolder (app: on for new installs; command line: off unless given) | `--originals-folder` | `screenshot_originals_folder` |
 | Screenshot output | `--screenshot-output` | `screenshot_mode` |
 | Screenshot HDR format | `--screenshot-format` | `screenshot_hdr_format` |
 | Screenshot SDR format | `--screenshot-sdr-format` | `screenshot_sdr_format` |

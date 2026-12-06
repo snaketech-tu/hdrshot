@@ -31,6 +31,7 @@ impl App {
             max_height: self.max_height,
             existing,
             keep_date: self.settings.keep_date,
+            originals_folder: false,
         }
     }
 

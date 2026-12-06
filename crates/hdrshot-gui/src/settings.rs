@@ -486,11 +486,25 @@ impl App {
                 } else {
                     dir
                 };
-                let input = dir.join(format!("{SAMPLE_GAME} {SAMPLE_TIME}.jxr"));
+                let originals = self.settings.screenshot_originals_folder;
+                let jxr_dir = if originals {
+                    dir.join(hdrshot_core::ORIGINALS_FOLDER)
+                } else {
+                    dir
+                };
+                let input = jxr_dir.join(format!("{SAMPLE_GAME} {SAMPLE_TIME}.jxr"));
                 let options = self.batch_options(Existing::Skip, true);
-                let original = "The original JPEG XR stays next to them, to convert it again \
-                                later."
-                    .to_owned();
+                let original = if originals {
+                    format!(
+                        "The original JPEG XR is kept in the {} folder, to convert it \
+                         again later.",
+                        hdrshot_core::ORIGINALS_FOLDER
+                    )
+                } else {
+                    "The original JPEG XR is kept next to them, to convert it again \
+                     later."
+                        .to_owned()
+                };
                 (input.clone(), saved_names(&input, &options), original)
             }
         };
@@ -1045,6 +1059,10 @@ pub(crate) struct Settings {
     pub(crate) screenshot_game_folders: bool,
     /// Save screenshots in a subfolder per month, inside the game's.
     pub(crate) screenshot_month_folders: bool,
+    /// Keep screenshots' JPEG XR files in an `originals` subfolder. On for
+    /// new installs; settings from before it was added keep the old way.
+    #[serde(default)]
+    pub(crate) screenshot_originals_folder: bool,
     /// Seconds to wait before taking a screenshot, 0 for none.
     pub(crate) screenshot_delay: u8,
     /// The buttons on a game controller that take a screenshot (Windows).
@@ -1144,6 +1162,9 @@ impl Settings {
     /// took: their own mode and formats, if chosen. Where and how files
     /// are saved, the tuning and the size stay the same.
     pub(crate) fn screenshot_options(&self, mut options: ConvertOptions) -> ConvertOptions {
+        // Screenshots in an originals folder write their images above it,
+        // also those kept there before the setting was turned off.
+        options.originals_folder = true;
         let Some(mode) = self.screenshot_mode else {
             return options;
         };
@@ -1308,6 +1329,7 @@ impl Default for Settings {
             screenshot_area: screenshot::Area::Window,
             screenshot_game_folders: true,
             screenshot_month_folders: false,
+            screenshot_originals_folder: true,
             screenshot_delay: 0,
             controller_shortcut: screenshot::Buttons::DEFAULT,
             hdr_png_16bit: false,

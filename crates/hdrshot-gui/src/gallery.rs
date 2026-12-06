@@ -42,7 +42,8 @@ const CACHE: usize = 160;
 /// (about 100 MB for 4K) while it works.
 const DECODERS: usize = 2;
 /// How deep into subfolders the scan looks. Screenshots are in the folder
-/// itself or a folder per game; deeper ones are someone else's files.
+/// itself or a folder per game, maybe with a month's and an originals
+/// folder in it; deeper ones are someone else's files.
 const MAX_DEPTH: usize = 3;
 
 /// The month names for the day headings.
@@ -173,7 +174,9 @@ pub(crate) fn describe(relative: &Path) -> (String, Option<Stamp>, u32) {
         .into_iter()
         .flat_map(Path::components)
         .map(|part| part.as_os_str().to_string_lossy().into_owned())
-        .find(|name| !hdrshot_core::capture::is_month_folder(name));
+        .find(|name| {
+            !hdrshot_core::capture::is_month_folder(name) && name != hdrshot_core::ORIGINALS_FOLDER
+        });
     let game = match (folder, name.taken) {
         (Some(folder), _) => folder,
         (None, Some(_)) if !name.game.is_empty() => name.game.to_owned(),
@@ -1347,6 +1350,12 @@ mod tests {
             describe(Path::new("2026-11-28 09-05-02.jxr")).0,
             "Screenshot"
         );
+        // The originals folder isn't a game.
+        let kept = Path::new("Some Game")
+            .join("2026-11")
+            .join("originals")
+            .join("Some Game 2026-11-28 09-05-02.jxr");
+        assert_eq!(describe(&kept), ("Some Game".into(), time, 1));
     }
 
     #[test]

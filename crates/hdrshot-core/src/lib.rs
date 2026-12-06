@@ -285,7 +285,17 @@ pub struct ConvertOptions {
     /// Give the PNGs the modified time of the JXR, so folders sorted by
     /// date stay in capture order. On by default.
     pub keep_date: bool,
+    /// Inputs in a folder named [`ORIGINALS_FOLDER`] write their files to
+    /// the folder above it, when there is no `output_dir`: hdrshot's own
+    /// screenshots keep their JPEG XR there, so the folder users open holds
+    /// only the images they asked for. Off by default.
+    pub originals_folder: bool,
 }
+
+/// The folder screenshots keep their JPEG XR originals in, inside the
+/// folder their converted images go to, with
+/// [`ConvertOptions::originals_folder`].
+pub const ORIGINALS_FOLDER: &str = "originals";
 
 impl Default for ConvertOptions {
     fn default() -> Self {
@@ -300,6 +310,7 @@ impl Default for ConvertOptions {
             max_height: None,
             existing: Existing::default(),
             keep_date: true,
+            originals_folder: false,
         }
     }
 }
@@ -404,7 +415,15 @@ pub fn output_paths(input: &Path, options: &ConvertOptions) -> Outputs {
     let dir = options
         .output_dir
         .clone()
-        .or_else(|| input.parent().map(Path::to_path_buf))
+        .or_else(|| {
+            let parent = input.parent()?;
+            let originals = options.originals_folder
+                && parent.file_name().is_some_and(|n| n == ORIGINALS_FOLDER);
+            match parent.parent() {
+                Some(above) if originals => Some(above.to_path_buf()),
+                _ => Some(parent.to_path_buf()),
+            }
+        })
         .unwrap_or_default();
     let stem = input.file_stem().unwrap_or_default().to_string_lossy();
     let naming = &options.naming;
@@ -874,6 +893,31 @@ mod tests {
         let out = output_paths(Path::new("shots/game.jxr"), &opts);
         assert_eq!(out.hdr, Some(PathBuf::from("shots/game_hdr.png")));
         assert_eq!(out.sdr, Some(PathBuf::from("shots/game_sdr.png")));
+    }
+
+    #[test]
+    fn originals_folder_writes_next_to_it() {
+        let input = Path::new("shots/Game/originals/shot.jxr");
+        let mut options = ConvertOptions::default();
+        assert_eq!(
+            output_paths(input, &options).hdr,
+            Some(PathBuf::from("shots/Game/originals/shot_hdr.png"))
+        );
+        options.originals_folder = true;
+        assert_eq!(
+            output_paths(input, &options).hdr,
+            Some(PathBuf::from("shots/Game/shot_hdr.png"))
+        );
+        // Other folders, and a chosen output folder, are as before.
+        assert_eq!(
+            output_paths(Path::new("shots/Game/shot.jxr"), &options).hdr,
+            Some(PathBuf::from("shots/Game/shot_hdr.png"))
+        );
+        options.output_dir = Some("out".into());
+        assert_eq!(
+            output_paths(input, &options).hdr,
+            Some(PathBuf::from("out/shot_hdr.png"))
+        );
     }
 
     #[test]

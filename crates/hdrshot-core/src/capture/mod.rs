@@ -113,6 +113,10 @@ pub struct Options {
     /// How long to wait before taking a screenshot, e.g. to open a menu
     /// first. A region screenshot waits before the screen freezes.
     pub delay: std::time::Duration,
+    /// Keep the JPEG XR files in an `originals` folder inside the folder
+    /// the screenshot's images go to (see
+    /// [`crate::ConvertOptions::originals_folder`]).
+    pub originals_folder: bool,
 }
 
 /// Refuses to take a screenshot without a folder for it, as the
@@ -521,6 +525,9 @@ pub fn shot_folder(options: &Options, game: &str, (year, month): (u16, u16)) -> 
     }
     if options.month_folders {
         folder.push(month_folder(year, month));
+    }
+    if options.originals_folder {
+        folder.push(crate::ORIGINALS_FOLDER);
     }
     folder
 }

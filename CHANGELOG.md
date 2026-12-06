@@ -36,6 +36,13 @@
   screenshots went (including black captures taken again). Report a
   problem copies them too, and the bug form asks for them and for the file
   with the problem. On the command line, `--diagnostics` prints the same.
+- **Keep the JPEG XR originals in an "originals" folder**, under
+  Screenshots in Settings: each screenshot's JPEG XR file, which hdrshot
+  keeps to convert it again and for the Screenshots view, goes in an
+  `originals` subfolder, so the folder you open holds only the images made.
+  On for new installs; earlier installs keep the old way until they turn it
+  on. On the command line, `--originals-folder` with `--capture` or
+  `--shortcuts`.
 - The Screenshots view says what new screenshots are saved as, with a link
   to change it.
 
