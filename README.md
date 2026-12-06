@@ -91,8 +91,8 @@ On Windows 10 and 11, the desktop app takes the screenshots itself, in the
   colors that keep their hue.
 - **No settings needed.** Brightness, peak and white level come from the
   image itself. Drop files or folders, pick HDR, SDR or both, press Convert.
-  On first start, the app asks where you look at your images and picks a
-  format that shows in HDR there.
+  On first start, a short setup asks what Copy gives (a PNG for Discord or
+  the saved file) and which screenshot folder to watch, if any.
 - **No surprises.** Settings show the exact files an image becomes, and
   only the settings of the formats made. The large preview (and `hdrshot
   --info`) says whether a file is HDR and how bright it gets, and where

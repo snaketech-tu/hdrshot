@@ -56,11 +56,12 @@
   On for new installs; earlier installs keep the old way until they turn it
   on. On the command line, `--originals-folder` with `--capture` or
   `--shortcuts`.
-- On a new install, the empty window first asks where the images will be
-  looked at or shared: Discord and chats, Windows Photos and browsers, or
-  an HDR image viewer. The answer picks the HDR format (PNG or JPEG XL)
-  and what happens after a screenshot, and a note says what was set.
-  **Not now** keeps the defaults. Existing installs aren't asked.
+- A first-run setup in the empty window of a new install: first what Copy
+  gives (the PNG for Discord or the saved file), then which folder to
+  watch for new screenshots: a Game Bar or NVIDIA app folder found on the
+  computer, another folder, or none (the default). **Skip setup** keeps
+  the defaults. Existing installs aren't asked. On the command line,
+  `--copy`, `--copy-file` and `--watch` do the same.
 - The Screenshots view says what new screenshots are saved as, with a link
   to change it.
 

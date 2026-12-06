@@ -1067,11 +1067,11 @@ pub(crate) struct Settings {
     pub(crate) notify: bool,
     /// Whether the note that hdrshot keeps running in the tray showed.
     pub(crate) tray_note_shown: bool,
-    /// Whether the empty window still asks where images will be looked at
-    /// (see `Goal`). On for new installs only: settings saved before it
-    /// was added don't have it, and keep their choices.
+    /// The step of the first-run setup the empty window shows. New
+    /// installs start at the first; settings saved before the setup
+    /// existed have none, and keep their choices.
     #[serde(default)]
-    pub(crate) ask_goal: bool,
+    pub(crate) setup: Option<SetupStep>,
     /// The shortcut that takes an HDR screenshot (Windows).
     pub(crate) screenshot_shortcut: screenshot::Shortcut,
     /// The shortcut that takes a region screenshot (Windows); see
@@ -1356,7 +1356,7 @@ impl Default for Settings {
             start_with_windows: false,
             notify: true,
             tray_note_shown: false,
-            ask_goal: true,
+            setup: Some(SetupStep::Copy),
             screenshot_shortcut: screenshot::Shortcut::CtrlShiftPrintScreen,
             region_shortcut: None,
             screenshot_dir: None,
@@ -1381,6 +1381,16 @@ impl Default for Settings {
             name_pattern: Naming::DEFAULT_PATTERN.to_owned(),
         }
     }
+}
+
+/// A step of the first-run setup, which a new install shows once, in the
+/// empty window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum SetupStep {
+    /// What Copy gives.
+    Copy,
+    /// Which folder to watch, if any.
+    Watch,
 }
 
 /// What copying puts on the clipboard: the Copy buttons (whose arrow
@@ -1575,6 +1585,13 @@ pub(crate) fn output_size(files: &[Entry], max_height: Option<u32>) -> OutputSiz
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_new_installs_get_the_setup() {
+        assert_eq!(Settings::default().setup, Some(SetupStep::Copy));
+        let saved: Settings = serde_json::from_str(r#"{"copy_to_clipboard": true}"#).unwrap();
+        assert_eq!(saved.setup, None);
+    }
 
     fn entry(size: Option<(u32, u32)>) -> Entry {
         Entry {
