@@ -301,6 +301,15 @@ fn split_type(stem: &str) -> (&str, Option<ImageKind>) {
     (name, kind)
 }
 
+/// Whether `path` is an image made from a screenshot: one whose name,
+/// less its type, holds the time it was taken.
+pub(crate) fn is_screenshot_image(path: &Path) -> bool {
+    let extension = path.extension().and_then(|e| e.to_str());
+    let stem = path.file_stem().and_then(|s| s.to_str());
+    extension.is_some_and(|e| IMAGE_EXTENSIONS.iter().any(|i| e.eq_ignore_ascii_case(i)))
+        && stem.is_some_and(|s| parse_stem(split_type(s).0).taken.is_some())
+}
+
 /// What `image` is, by `named` (its name's ending), else the folder it is
 /// in, else its format: AVIF and JPEG XL are only made in HDR, and a JPEG
 /// is HDR with a gain map (Ultra HDR).
@@ -321,11 +330,16 @@ fn kind_of(image: &Path, named: Option<ImageKind>) -> ImageKind {
             _ => None,
         })
         .unwrap_or_else(|| match extension.as_deref() {
-            Some("jpg" | "jpeg") if !hdrshot_core::input::is_ultra_hdr_jpeg(image) => {
-                ImageKind::Sdr
-            }
+            Some("jpg" | "jpeg") if !is_ultra_hdr_jpeg(image) => ImageKind::Sdr,
             _ => ImageKind::Hdr,
         })
+}
+
+/// Whether the JPEG `image` has a gain map, read from the file.
+fn is_ultra_hdr_jpeg(image: &Path) -> bool {
+    #[cfg(test)]
+    tests::JPEGS_READ.with(|read| read.set(read.get() + 1));
+    hdrshot_core::input::is_ultra_hdr_jpeg(image)
 }
 
 /// The folder a screenshot's file belongs to: its own, or the one above
@@ -430,16 +444,21 @@ fn scan(dir: &Path, options: &ConvertOptions) -> Vec<Shot> {
                 (key_of(&source), kind)
             })
             .filter(|(key, _)| found.contains_key(key));
-        let (key, kind) = by_options.unwrap_or_else(|| {
-            let key = away
-                .then(|| by_name.get(name).cloned())
-                .flatten()
-                .unwrap_or_else(|| (home(&image), name.to_owned()));
-            (key, kind_of(&image, named))
-        });
-        if !found.contains_key(&key) && parse_stem(&key.1).taken.is_none() {
-            continue;
-        }
+        let (key, kind) = match by_options {
+            Some(by_options) => by_options,
+            None => {
+                let key = away
+                    .then(|| by_name.get(name).cloned())
+                    .flatten()
+                    .unwrap_or_else(|| (home(&image), name.to_owned()));
+                // Other images aren't looked into: an output folder such as
+                // Pictures may hold thousands.
+                if !found.contains_key(&key) && parse_stem(&key.1).taken.is_none() {
+                    continue;
+                }
+                (key, kind_of(&image, named))
+            }
+        };
         found.entry(key).or_default().images.push((kind, image));
     }
     let mut shots: Vec<Shot> = found
@@ -1888,6 +1907,32 @@ mod tests {
             files,
             [vec![gone_hdr.clone()], vec![kept.clone(), kept_hdr.clone()]]
         );
+        std::fs::remove_dir_all(&out).unwrap();
+    }
+
+    thread_local! {
+        /// JPEGs read to tell whether they are HDR, on this thread.
+        pub(super) static JPEGS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn reads_only_the_jpegs_of_screenshots() {
+        let dir = test_dir("gallery-sniff");
+        let out = test_dir("gallery-sniff-out");
+        for i in 0..20 {
+            std::fs::write(out.join(format!("holiday {i}.jpg")), b"").unwrap();
+            std::fs::write(dir.join(format!("photo {i}.jpg")), b"").unwrap();
+        }
+        std::fs::write(out.join("Game 2026-11-28 09-05-02.jpg"), b"").unwrap();
+        let options = ConvertOptions {
+            output_dir: Some(out.clone()),
+            ..Default::default()
+        };
+        JPEGS_READ.with(|read| read.set(0));
+        let shots = scan(&dir, &options);
+        assert_eq!(shots.len(), 1);
+        assert_eq!(JPEGS_READ.with(std::cell::Cell::get), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
         std::fs::remove_dir_all(&out).unwrap();
     }
 

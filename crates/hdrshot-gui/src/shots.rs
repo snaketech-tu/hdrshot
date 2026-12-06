@@ -464,16 +464,29 @@ impl App {
             window::Pasted::Nothing => false,
         };
         let own = self.screenshot_dir();
-        if let Some(path) = watching::recent_capture(own.as_deref(), RECENT_CAPTURE) {
-            let name = path
-                .file_name()
+        let name = |path: &Path| {
+            path.file_name()
                 .unwrap_or_default()
                 .to_string_lossy()
-                .into_owned();
-            self.add_paths([path]);
-            self.settings_open = false;
-            self.long_toast(format!("Added your latest HDR screenshot, {name}"), ctx);
-            return;
+                .into_owned()
+        };
+        match watching::recent_capture(own.as_deref(), RECENT_CAPTURE) {
+            Some(watching::Recent::Jxr(path)) => {
+                let text = format!("Added your latest HDR screenshot, {}", name(&path));
+                self.add_paths([path]);
+                self.settings_open = false;
+                self.long_toast(text, ctx);
+                return;
+            }
+            Some(watching::Recent::Converted(path)) => {
+                let text = format!(
+                    "Your latest HDR screenshot is converted already: {}",
+                    name(&path)
+                );
+                self.long_toast(text, ctx);
+                return;
+            }
+            None => {}
         }
         let take = match self.shortcut_name() {
             Some(keys) => format!("press {keys} or Win+Alt+PrtScn (Game Bar)"),

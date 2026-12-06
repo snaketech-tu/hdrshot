@@ -3,6 +3,7 @@ use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use clap::{CommandFactory, Parser};
 use hdrshot_core::capture;
@@ -648,7 +649,9 @@ fn main() -> ExitCode {
         match taken {
             Ok(shot) => {
                 run.saved(&shot);
-                run.captures.borrow_mut().taken(full_path(&shot.path));
+                run.captures
+                    .borrow_mut()
+                    .taken(capture::comparable(&shot.path), Instant::now());
                 capture_failed = !run.handle(&shot.path);
             }
             Err(e) => {
@@ -1119,11 +1122,12 @@ impl Run<'_> {
         // The JPEG XR of a screenshot just taken goes once converted,
         // unless kept; other originals with --trash-originals, except
         // screenshots converted again.
-        let goes = if self.shots.contains(input) {
-            let taken = self.captures.borrow_mut().converted(full_path(input));
-            taken && !self.shots.keep_originals
+        let taken =
+            (self.captures.borrow_mut()).converted(capture::comparable(input), Instant::now());
+        let goes = if taken {
+            !self.shots.keep_originals
         } else {
-            self.args.trash_originals
+            self.args.trash_originals && !self.shots.contains(input)
         };
         if goes {
             ok &= trash_original(input);
@@ -1241,7 +1245,7 @@ impl Run<'_> {
             eprintln!("Press Ctrl+C to stop.");
         }
         // Compared as full paths: `--watch .` holds screenshots too.
-        let watched = self.args.watch.as_deref().map(full_path);
+        let watched = self.args.watch.as_deref().map(capture::comparable);
         for event in rx {
             match event {
                 Event::File(input) => {
@@ -1251,7 +1255,8 @@ impl Run<'_> {
                     self.saved(&shot);
                     // The watch folder may have reported and converted it
                     // already: its original goes now.
-                    let converted = self.captures.borrow_mut().taken(full_path(&shot.path));
+                    let converted = (self.captures.borrow_mut())
+                        .taken(capture::comparable(&shot.path), Instant::now());
                     if converted && !self.shots.keep_originals {
                         trash_original(&shot.path);
                     }
@@ -1259,7 +1264,7 @@ impl Run<'_> {
                     // subfolders, such as a game's.
                     if !watched
                         .as_deref()
-                        .is_some_and(|dir| full_path(&shot.path).starts_with(dir))
+                        .is_some_and(|dir| capture::comparable(&shot.path).starts_with(dir))
                     {
                         self.handle(&shot.path);
                     }
@@ -1280,18 +1285,6 @@ fn given_options(args: impl IntoIterator<Item = std::ffi::OsString>) -> String {
     // Fills in how many values each option takes.
     command.build();
     let path_parser = clap::builder::ValueParser::path_buf().type_id();
-    // The option `flag` names, as `--output` or `-o`.
-    let option = |flag: &str| {
-        command
-            .get_arguments()
-            .find(|a| match flag.strip_prefix("--") {
-                Some(long) => a.get_long() == Some(long),
-                None => flag
-                    .chars()
-                    .nth(1)
-                    .is_some_and(|c| a.get_short() == Some(c)),
-            })
-    };
     let takes_value = |a: &clap::Arg| a.get_num_args().is_some_and(|n| n.takes_values());
     let is_path = |a: &clap::Arg| a.get_value_parser().type_id() == path_parser;
     let name_of = |value: &str| {
@@ -1316,67 +1309,108 @@ fn given_options(args: impl IntoIterator<Item = std::ffi::OsString>) -> String {
             words.push(name_of(&arg));
             continue;
         }
-        let long = arg.starts_with("--");
-        let (flag, attached) = match arg.split_once('=') {
-            Some((flag, value)) if long => (flag, Some(value)),
-            // "-oFOLDER": a short option with its value attached.
-            _ if !long && arg.len() > 2 && arg.is_char_boundary(2) => {
-                let (flag, value) = arg.split_at(2);
-                (flag, Some(value))
+        if let Some(long) = arg.strip_prefix("--") {
+            let (name, attached) = match long.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (long, None),
+            };
+            let option = command
+                .get_arguments()
+                .find(|a| a.get_long() == Some(name))
+                .filter(|o| takes_value(o));
+            match (option, attached) {
+                (Some(option), None) => {
+                    words.push(arg.clone());
+                    value_next = Some(is_path(option));
+                }
+                // Not known to hold anything but a path: by its name.
+                (option, Some(value)) => {
+                    let path = option.is_none_or(is_path);
+                    let value = if path {
+                        name_of(value)
+                    } else {
+                        value.to_owned()
+                    };
+                    words.push(format!("--{name}={value}"));
+                }
+                (None, None) => words.push(arg.clone()),
             }
-            _ => (arg.as_str(), None),
-        };
-        let Some(option) = option(flag).filter(|o| takes_value(o)) else {
-            words.push(arg.clone());
             continue;
-        };
-        match attached {
-            Some(value) => {
-                let value = if is_path(option) {
-                    name_of(value)
-                } else {
-                    value.to_owned()
-                };
-                let joint = if long { "=" } else { "" };
-                words.push(format!("{flag}{joint}{value}"));
-            }
-            None => {
-                words.push(arg.clone());
-                value_next = Some(is_path(option));
-            }
         }
+        // "-rq", "-oFOLDER", "-o=FOLDER", "-roFOLDER": short options, the
+        // last maybe with its value attached.
+        let mut word = String::from("-");
+        for (at, c) in arg.char_indices().skip(1) {
+            word.push(c);
+            let rest = &arg[at + c.len_utf8()..];
+            let option = command.get_arguments().find(|a| a.get_short() == Some(c));
+            let path = match option {
+                Some(option) if takes_value(option) => is_path(option),
+                Some(_) => continue,
+                // Not known: the rest may be anything.
+                None => true,
+            };
+            if rest.is_empty() && option.is_some() {
+                value_next = Some(path);
+            }
+            let (equals, value) = match rest.strip_prefix('=') {
+                Some(value) => ("=", value),
+                None => ("", rest),
+            };
+            word.push_str(equals);
+            word.push_str(&if path {
+                name_of(value)
+            } else {
+                value.to_owned()
+            });
+            break;
+        }
+        words.push(word);
     }
     words.join(" ")
 }
 
-/// Screenshots a run took and files it converted, as full paths. A watch
-/// folder that holds screenshots may report one before the screenshot's
-/// own event comes, or after: whichever comes second says it goes.
+/// Screenshots a run took and files it converted, as comparable paths. A
+/// watch folder that holds screenshots may report one before the
+/// screenshot's own event comes, or after: whichever comes second says it
+/// goes.
 #[derive(Default)]
 struct Captures {
     /// Taken and not converted yet.
-    taken: std::collections::HashSet<PathBuf>,
-    /// Screenshots converted, not known to be taken by this run yet.
-    converted: std::collections::HashSet<PathBuf>,
+    taken: HashSet<PathBuf>,
+    /// Files converted, not known to be taken by this run yet, and when.
+    /// Kept for [`Captures::RACE`] only, so a long `--watch` holds few, and
+    /// a later screenshot of the same name isn't taken for one of them.
+    converted: std::collections::HashMap<PathBuf, Instant>,
 }
 
 impl Captures {
+    /// How long after a file is converted its screenshot event may still
+    /// come: the events before it in line are converted first.
+    const RACE: Duration = Duration::from_secs(5 * 60);
+
     /// This run took the screenshot at `path`; whether it was converted
     /// already, so its original goes now.
-    fn taken(&mut self, path: PathBuf) -> bool {
-        self.converted.remove(&path) || {
+    fn taken(&mut self, path: PathBuf, now: Instant) -> bool {
+        self.forget_before(now);
+        self.converted.remove(&path).is_some() || {
             self.taken.insert(path);
             false
         }
     }
 
-    /// The screenshot at `path` was converted; whether this run took it,
-    /// so its original goes now.
-    fn converted(&mut self, path: PathBuf) -> bool {
+    /// The file at `path` was converted; whether this run took it as a
+    /// screenshot, so its original goes now.
+    fn converted(&mut self, path: PathBuf, now: Instant) -> bool {
+        self.forget_before(now);
         self.taken.remove(&path) || {
-            self.converted.insert(path);
+            self.converted.insert(path, now);
             false
         }
+    }
+
+    fn forget_before(&mut self, now: Instant) {
+        (self.converted).retain(|_, at| now.saturating_duration_since(*at) < Self::RACE);
     }
 }
 
@@ -1393,11 +1427,6 @@ fn trash_original(input: &Path) -> bool {
             false
         }
     }
-}
-
-/// `path` with links and `..` resolved, or as given when it can't be.
-fn full_path(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Shows `file` selected in its folder, in Explorer, Finder or the file
@@ -1715,18 +1744,63 @@ mod tests {
     fn a_screenshot_goes_whichever_event_comes_first() {
         let shot = PathBuf::from("shots/Game 2026-11-29 10-00-00.jxr");
         // The screenshot's event, then the watch folder's.
+        let now = Instant::now();
         let mut captures = Captures::default();
-        assert!(!captures.taken(shot.clone()));
-        assert!(captures.converted(shot.clone()));
+        assert!(!captures.taken(shot.clone(), now));
+        assert!(captures.converted(shot.clone(), now));
         // The watch folder's first.
         let mut captures = Captures::default();
-        assert!(!captures.converted(shot.clone()));
-        assert!(captures.taken(shot.clone()));
+        assert!(!captures.converted(shot.clone(), now));
+        assert!(captures.taken(shot.clone(), now));
         // Each only once: converted again, it stays.
-        assert!(!captures.converted(shot.clone()));
+        assert!(!captures.converted(shot.clone(), now));
         // A screenshot this run didn't take stays.
         let mut captures = Captures::default();
-        assert!(!captures.converted(shot));
+        assert!(!captures.converted(shot, now));
+    }
+
+    #[test]
+    fn a_long_watch_forgets_what_it_converted() {
+        let start = Instant::now();
+        let mut captures = Captures::default();
+        for i in 0..1000 {
+            let file = PathBuf::from(format!("watched/{i}.jxr"));
+            assert!(!captures.converted(file, start));
+        }
+        let later = start + Captures::RACE;
+        let shot = PathBuf::from("watched/0.jxr");
+        // A screenshot saved later under a name converted long ago is new:
+        // it waits for its own conversion.
+        assert!(!captures.taken(shot.clone(), later));
+        assert!(
+            captures.converted.is_empty(),
+            "{}",
+            captures.converted.len()
+        );
+        assert!(captures.converted(shot, later));
+    }
+
+    #[test]
+    fn a_screenshot_goes_however_the_watch_folder_spells_it() {
+        let dir = std::env::temp_dir().join(format!("hdrshot-spelling-{}", std::process::id()));
+        let game = dir.join("Game");
+        std::fs::create_dir_all(&game).unwrap();
+        let shot = game.join("Game 2026-11-29 10-00-00.jxr");
+        std::fs::write(&shot, b"").unwrap();
+        // Reported through a `..`, and on Windows in other case.
+        let reported = dir
+            .join("Game")
+            .join("..")
+            .join("Game")
+            .join("Game 2026-11-29 10-00-00.jxr");
+        #[cfg(windows)]
+        let reported = PathBuf::from(reported.to_string_lossy().to_uppercase());
+        assert!(capture::is_screenshot_in(&reported, Some(&dir)));
+        let now = Instant::now();
+        let mut captures = Captures::default();
+        assert!(!captures.taken(capture::comparable(&shot), now));
+        assert!(captures.converted(capture::comparable(&reported), now));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

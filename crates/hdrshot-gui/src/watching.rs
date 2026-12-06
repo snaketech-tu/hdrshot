@@ -243,7 +243,7 @@ fn capture_folders_in(videos: &Path) -> Vec<CaptureFolder> {
         .map(|(app, name, depth)| (app, videos.join(name), depth))
         .filter(|(_, dir, _)| dir.is_dir())
         .map(|(app, dir, depth)| {
-            let newest = newest_jxr(&dir, depth).map(|(time, _)| time);
+            let newest = newest_jxr(&dir, depth, false).map(|(time, _)| time);
             (newest, CaptureFolder { app, dir, depth })
         })
         .collect();
@@ -252,23 +252,50 @@ fn capture_folders_in(videos: &Path) -> Vec<CaptureFolder> {
     found.into_iter().map(|(_, folder)| folder).collect()
 }
 
-/// The newest `.jxr` screenshot saved in the last `max_age` in the
-/// screenshot folders on this computer or in `own`, hdrshot's, as deep as
-/// it saves them (game, month and originals folders). A screenshot whose
-/// JPEG XR went once converted isn't one to add: it is converted already.
-pub(crate) fn recent_capture(own: Option<&Path>, max_age: std::time::Duration) -> Option<PathBuf> {
-    let folders = capture_folders().iter().map(|f| (f.dir.as_path(), f.depth));
-    let (time, path) = folders
-        .chain(own.map(|dir| (dir, crate::gallery::MAX_DEPTH)))
-        .filter_map(|(dir, depth)| newest_jxr(dir, depth))
-        .max()?;
+/// The screenshot saved last, for Ctrl+V.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Recent {
+    /// Its JPEG XR, to add.
+    Jxr(PathBuf),
+    /// An image hdrshot made of its own screenshot, whose JPEG XR went once
+    /// converted: nothing to add.
+    Converted(PathBuf),
+}
+
+/// The screenshot saved last, in the last `max_age`, in the screenshot
+/// folders on this computer or in `own`, hdrshot's, as deep as it saves
+/// them (game, month and originals folders). One of hdrshot's own may be
+/// converted already, its JPEG XR gone; an older one isn't the latest then.
+pub(crate) fn recent_capture(own: Option<&Path>, max_age: std::time::Duration) -> Option<Recent> {
+    latest(capture_folders(), own, max_age)
+}
+
+/// [`recent_capture`] in the capture folders `others`.
+fn latest(
+    others: &[CaptureFolder],
+    own: Option<&Path>,
+    max_age: std::time::Duration,
+) -> Option<Recent> {
+    let others = others
+        .iter()
+        .filter_map(|f| newest_jxr(&f.dir, f.depth, false));
+    let own = own.and_then(|dir| newest_jxr(dir, crate::gallery::MAX_DEPTH, true));
+    let (time, path) = others.chain(own).max()?;
     let age = SystemTime::now().duration_since(time).unwrap_or_default();
-    (age <= max_age).then_some(path)
+    let jxr = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("jxr"));
+    (age <= max_age).then_some(if jxr {
+        Recent::Jxr(path)
+    } else {
+        Recent::Converted(path)
+    })
 }
 
 /// The newest `.jxr` file in `dir`, or in its subfolders down to `depth`
-/// levels, and when it was saved.
-fn newest_jxr(dir: &Path, depth: usize) -> Option<(SystemTime, PathBuf)> {
+/// levels, and when it was saved; with `made`, also images made from
+/// screenshots.
+fn newest_jxr(dir: &Path, depth: usize, made: bool) -> Option<(SystemTime, PathBuf)> {
     let mut newest = None;
     for entry in std::fs::read_dir(dir).ok()?.flatten() {
         let Ok(kind) = entry.file_type() else {
@@ -277,11 +304,12 @@ fn newest_jxr(dir: &Path, depth: usize) -> Option<(SystemTime, PathBuf)> {
         let path = entry.path();
         if kind.is_dir() {
             if depth > 0 {
-                newest = newest.max(newest_jxr(&path, depth - 1));
+                newest = newest.max(newest_jxr(&path, depth - 1, made));
             }
         } else if path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("jxr"))
+            || made && crate::gallery::is_screenshot_image(&path)
         {
             let modified = entry.metadata().ok().and_then(|m| m.modified().ok());
             newest = newest.max(modified.map(|time| (time, path)));
@@ -338,22 +366,32 @@ mod tests {
             path
         };
         let minutes = Duration::from_secs(300);
-        let newest = || newest_jxr(&dir, crate::gallery::MAX_DEPTH).map(|(_, path)| path);
+        let newest = || newest_jxr(&dir, crate::gallery::MAX_DEPTH, true).map(|(_, path)| path);
         let old = save("Game 2026-11-27 10-00-00.jxr", 3600);
         assert_eq!(newest(), Some(old));
         // Kept in a game's folder, a month's and an originals folder.
         let kept = save("Game/2026-11/originals/Game 2026-11-28 09-00-00.jxr", 60);
         assert_eq!(newest(), Some(kept.clone()));
-        // Converted and its JPEG XR gone: converted already, not one to
-        // add again, as its image would be converted once more.
-        save("Game/2026-11/Game 2026-11-28 09-05-00_hdr.png", 5);
+        // Other images aren't screenshots.
         save("holiday.png", 0);
         assert_eq!(newest(), Some(kept.clone()));
-        // Other systems' capture folders may hold something newer.
-        if capture_folders().is_empty() {
-            assert_eq!(recent_capture(Some(&dir), minutes), Some(kept));
-            assert_eq!(recent_capture(Some(&dir), Duration::from_secs(1)), None);
-        }
+        assert_eq!(latest(&[], Some(&dir), minutes), Some(Recent::Jxr(kept)));
+        assert_eq!(latest(&[], Some(&dir), Duration::from_secs(1)), None);
+        // Game Bar's, newer.
+        let game_bar = save("Captures/Game 2026-11-28 09-02-00.jxr", 30);
+        let others = [CaptureFolder {
+            app: "Game Bar",
+            dir: dir.join("Captures"),
+            depth: 0,
+        }];
+        let found = latest(&others, Some(&dir), minutes);
+        assert_eq!(found, Some(Recent::Jxr(game_bar)));
+        // hdrshot's own, taken later, converted and its JPEG XR gone: the
+        // latest is converted already, and Game Bar's isn't added instead.
+        let made = save("Game/2026-11/Game 2026-11-28 09-05-00_hdr.png", 5);
+        assert_eq!(newest(), Some(made.clone()));
+        let found = latest(&others, Some(&dir), minutes);
+        assert_eq!(found, Some(Recent::Converted(made)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

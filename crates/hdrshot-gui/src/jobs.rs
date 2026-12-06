@@ -449,7 +449,6 @@ pub(crate) enum Outcome {
 }
 
 impl Batch {
-    /// Files written, at least partly.
     /// Notes that the original at `path` went to the Recycle Bin, as `why`
     /// says, or why it couldn't; whether it went. Only originals moved
     /// because asked to count in the summary.
@@ -487,6 +486,7 @@ impl Batch {
         }
     }
 
+    /// Files written, at least partly.
     pub(crate) fn written(&self) -> usize {
         self.done - self.failed - self.skipped
     }

@@ -205,12 +205,33 @@ impl Drop for Hotkey {
 }
 
 /// Whether `path` is a screenshot hdrshot took: a JPEG XR file in `dir`,
-/// the screenshot folder, or a game's folder in it.
+/// the screenshot folder, or a game's folder in it, however either is
+/// spelled.
 pub fn is_screenshot_in(path: &std::path::Path, dir: Option<&std::path::Path>) -> bool {
-    dir.is_some_and(|dir| path.starts_with(dir))
+    dir.is_some_and(|dir| comparable(path).starts_with(comparable(dir)))
         && path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("jxr"))
+}
+
+/// `path` spelled so that two spellings of one file are equal: absolute,
+/// with links and `..` resolved as far as it exists, and on Windows, where
+/// names are the same in any case, in lower case.
+pub fn comparable(path: &std::path::Path) -> std::path::PathBuf {
+    fn full(path: &std::path::Path) -> std::path::PathBuf {
+        if let Ok(full) = std::fs::canonicalize(path) {
+            return full;
+        }
+        // Gone or not made yet: its folder, resolved, and its name.
+        match (path.parent(), path.file_name()) {
+            (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => full(parent).join(name),
+            _ => std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
+        }
+    }
+    let full = full(path);
+    #[cfg(windows)]
+    let full = std::path::PathBuf::from(full.to_string_lossy().to_lowercase());
+    full
 }
 
 /// Why screenshots can't be taken here.
