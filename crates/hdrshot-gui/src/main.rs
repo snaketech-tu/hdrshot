@@ -45,7 +45,7 @@ use hdrshot_core::{
 use serde::{Deserialize, Serialize};
 
 use adding::drop_overlay;
-use convert::{Copied, Event, Job, SharedClipboard, TooBig};
+use convert::{Copied, Event, Job, Originals, SharedClipboard, TooBig};
 use files::*;
 use gallery::{Gallery, View};
 use jobs::*;

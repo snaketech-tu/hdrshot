@@ -268,11 +268,11 @@ struct Args {
     #[arg(long, help_heading = SCREENSHOTS)]
     month_folders: bool,
 
-    /// Keep screenshots' JPEG XR files in an "originals" subfolder of the
-    /// folder their converted images go to, so that folder holds only the
-    /// images made.
+    /// Keep screenshots' JPEG XR files once converted, in an "originals"
+    /// subfolder of the folder their images go to, to convert them again
+    /// later. By default they are deleted once converted.
     #[arg(long, help_heading = SCREENSHOTS)]
-    originals_folder: bool,
+    keep_originals: bool,
 
     /// What screenshots are converted to: both, hdr or sdr. By default the
     /// same as other images.
@@ -928,7 +928,7 @@ struct Shots {
     dir: Option<PathBuf>,
     game_folders: bool,
     month_folders: bool,
-    originals_folder: bool,
+    keep_originals: bool,
     delay: std::time::Duration,
     /// The options for converting screenshots: those for other images,
     /// with the screenshot output, if one is given.
@@ -958,7 +958,7 @@ impl Shots {
             dir: args.screenshot_dir.clone().or_else(capture::default_folder),
             game_folders: !args.no_game_folders,
             month_folders: args.month_folders,
-            originals_folder: args.originals_folder,
+            keep_originals: args.keep_originals,
             delay: std::time::Duration::from_secs_f64(args.delay),
             convert,
         }
@@ -1028,7 +1028,7 @@ impl Shots {
             area,
             game_folders: self.game_folders,
             month_folders: self.month_folders,
-            originals_folder: self.originals_folder,
+            keep_originals: self.keep_originals,
             delay: self.delay,
         }
     }
@@ -1107,15 +1107,22 @@ impl Run<'_> {
         {
             show_in_folder(&output);
         }
-        if self.args.trash_originals
-            && outputs.complete()
-            && !self.shots.contains(input)
-            && let Err(e) = trash::delete(input)
-        {
-            eprintln!(
-                "{}: could not move to the Recycle Bin: {e}",
-                input.display()
-            );
+        if !outputs.complete() {
+            return ok;
+        }
+        // A screenshot's JPEG XR goes once converted, unless kept; other
+        // originals with --trash-originals.
+        let removed = if self.shots.contains(input) {
+            (!self.shots.keep_originals).then(|| {
+                std::fs::remove_file(input).map_err(|e| format!("could not delete it: {e}"))
+            })
+        } else {
+            self.args.trash_originals.then(|| {
+                trash::delete(input).map_err(|e| format!("could not move to the Recycle Bin: {e}"))
+            })
+        };
+        if let Some(Err(e)) = removed {
+            eprintln!("{}: {e}", input.display());
             ok = false;
         }
         ok

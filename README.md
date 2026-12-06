@@ -58,8 +58,8 @@ On Windows 10 and 11, the desktop app takes the screenshots itself, in the
 - **Ready to share.** Each screenshot is saved in a folder per game (and,
   if you like, per month) under `Pictures\hdrshot`, converted to the formats you choose for screenshots
   (for example HDR AVIF and SDR JPEG), and copied for Discord. A
-  notification names every file written. The JPEG XR original, which
-  holds the full HDR data, is kept in an `originals` folder.
+  notification names every file written. The JPEG XR file Windows
+  captures is deleted once converted, unless you choose to keep it.
 - **Gallery.** The **Screenshots** view lists your screenshots by date and
   game, with a large preview, Copy for Discord and Convert.
 - **Always ready.** The shortcut works while hdrshot runs, so on first

@@ -14,8 +14,8 @@ use crate::settings::CopyKind;
 pub enum Event {
     Started(usize),
     Finished(usize, Result<Outputs, String>),
-    /// The original of a converted file was moved to the Recycle Bin, or
-    /// why it couldn't be.
+    /// The original of a converted file was moved to the Recycle Bin or
+    /// deleted, as [`Originals`] says, or why it couldn't be.
     Trashed(usize, Result<(), String>),
     /// The batch is over; carries the outcome of copying the last image
     /// to the clipboard, if that was asked for.
@@ -33,18 +33,29 @@ pub struct Job {
     thread: thread::JoinHandle<()>,
 }
 
+/// What happens to the originals of a batch once converted.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Originals {
+    Keep,
+    /// Moved to the Recycle Bin.
+    Trash,
+    /// Deleted: the JPEG XR files of hdrshot's own screenshots, unless
+    /// kept.
+    Delete,
+}
+
 impl Job {
     /// Convert `files` one after another (the core already uses every CPU
     /// core per image). Each event carries the file's index in `files`.
     /// With `clipboard`, the last image written is copied to it, as its
-    /// [`CopyKind`] says. With
-    /// `trash`, the originals whose outputs were all written are moved to
-    /// the Recycle Bin at the end, unless the batch was stopped.
+    /// [`CopyKind`] says. Unless [`Originals::Keep`], the originals whose
+    /// outputs were all written go at the end, unless the batch was
+    /// stopped.
     pub fn start(
         files: Vec<(usize, PathBuf)>,
         options: ConvertOptions,
         clipboard: Option<(SharedClipboard, CopyKind)>,
-        trash: bool,
+        originals: Originals,
         ctx: egui::Context,
     ) -> Self {
         let (tx, events) = channel();
@@ -57,7 +68,7 @@ impl Job {
             };
             // The last file converted and its PNGs.
             let mut last = None;
-            // Files whose outputs were all written, for `trash`.
+            // Files whose outputs were all written, for `originals`.
             let mut complete = Vec::new();
             let count = files.len();
             let for_discord = matches!(clipboard, Some((_, CopyKind::Discord)));
@@ -69,9 +80,10 @@ impl Job {
                 // The Discord PNG of an AVIF, Ultra HDR or JPEG XL result is
                 // made from the image already decoded, but only for the last file, the
                 // one copied after the batch. Other rows make theirs when
-                // they are copied, from the original, so with `trash` every
-                // file gets one now.
-                let result = if trash || (for_discord && n + 1 == count) {
+                // they are copied, from the original, so when the originals
+                // go every file gets one now.
+                let goes = originals != Originals::Keep;
+                let result = if goes || (for_discord && n + 1 == count) {
                     hdrshot_core::convert_file_with_discord_png(&path, &options).map(
                         |(outputs, discord)| {
                             if let (Some(hdr), Some(png)) = (&outputs.hdr, discord) {
@@ -102,10 +114,21 @@ impl Job {
                     copy_as(kind, &clipboard, &input, &outputs, &options)
                 });
             // After the copy, which may still read the last original.
-            if trash && !stop.load(Ordering::Relaxed) {
+            if !stop.load(Ordering::Relaxed) {
                 for (index, path) in complete {
-                    let result = ::trash::delete(&path).map_err(|e| e.to_string());
-                    send(&tx, Event::Trashed(index, result));
+                    match originals {
+                        Originals::Keep => {}
+                        Originals::Trash => {
+                            let result = ::trash::delete(&path).map_err(|e| e.to_string());
+                            send(&tx, Event::Trashed(index, result));
+                        }
+                        // Silent unless it fails.
+                        Originals::Delete => {
+                            if let Err(e) = std::fs::remove_file(&path) {
+                                send(&tx, Event::Trashed(index, Err(e.to_string())));
+                            }
+                        }
+                    }
                 }
             }
             send(&tx, Event::Done(copied));

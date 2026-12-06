@@ -112,10 +112,11 @@ pub struct Options {
     /// How long to wait before taking a screenshot, e.g. to open a menu
     /// first. A region screenshot waits before the screen freezes.
     pub delay: std::time::Duration,
-    /// Keep the JPEG XR files in an `originals` folder inside the folder
-    /// the screenshot's images go to (see
-    /// [`crate::ConvertOptions::originals_folder`]).
-    pub originals_folder: bool,
+    /// Keep the JPEG XR files once converted, in an `originals` folder
+    /// inside the folder the screenshot's images go to (see
+    /// [`crate::ConvertOptions::originals_folder`]). Otherwise they are
+    /// saved next to the images and deleted once converted.
+    pub keep_originals: bool,
 }
 
 /// Refuses to take a screenshot without a folder for it, as the
@@ -524,7 +525,7 @@ pub fn shot_folder(options: &Options, game: &str, (year, month): (u16, u16)) -> 
     if options.month_folders {
         folder.push(month_folder(year, month));
     }
-    if options.originals_folder {
+    if options.keep_originals {
         folder.push(crate::ORIGINALS_FOLDER);
     }
     folder
@@ -1705,17 +1706,17 @@ mod tests {
             area: Area::Window,
             game_folders: true,
             month_folders: false,
-            originals_folder: false,
+            keep_originals: false,
             delay: Default::default(),
         };
         let folder = |options: &Options, game: &str| shot_folder(options, game, (2026, 12));
         assert_eq!(folder(&options, "Some Game"), Path::new("shots/Some Game"));
-        options.originals_folder = true;
+        options.keep_originals = true;
         assert_eq!(
             folder(&options, "Some Game"),
             Path::new("shots/Some Game/originals")
         );
-        options.originals_folder = false;
+        options.keep_originals = false;
         assert_eq!(folder(&options, "A/B: C."), Path::new("shots/A B C"));
         assert_eq!(folder(&options, "..."), Path::new("shots/Desktop"));
         assert_eq!(folder(&options, "con"), Path::new("shots/con_"));
@@ -1778,7 +1779,7 @@ mod tests {
             area: Area::Window,
             game_folders: true,
             month_folders: true,
-            originals_folder: false,
+            keep_originals: false,
             delay: Default::default(),
         };
         assert_eq!(

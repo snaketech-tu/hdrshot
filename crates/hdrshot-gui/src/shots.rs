@@ -108,7 +108,7 @@ impl App {
             area: self.settings.screenshot_area,
             game_folders: self.settings.screenshot_game_folders,
             month_folders: self.settings.screenshot_month_folders,
-            originals_folder: self.settings.screenshot_originals_folder,
+            keep_originals: self.settings.keep_originals,
             delay: Duration::from_secs(self.settings.screenshot_delay.min(60).into()),
         })
     }
@@ -684,15 +684,16 @@ impl App {
             theme::row_label(ui, "Originals");
             theme::explained(
                 ui,
-                "hdrshot keeps each screenshot's JPEG XR file, the full HDR data, to \
-                 convert it again later and for the Screenshots view. On: they go in a \
-                 folder named originals, so the folder you open holds only the images \
-                 made. Off: they stay next to the images.",
+                "Windows captures each screenshot as a JPEG XR (.jxr) file, which \
+                 hdrshot converts. Off: it is deleted once converted, to save space; \
+                 the images made stay. On: it is kept in a folder named originals \
+                 next to the images, to convert it again later, to another format, \
+                 without losing quality.",
                 |ui| {
                     theme::checkbox(
                         ui,
-                        &mut self.settings.screenshot_originals_folder,
-                        "Keep the JPEG XR originals in an \"originals\" folder",
+                        &mut self.settings.keep_originals,
+                        "Keep the JPEG XR originals",
                     )
                 },
             );
@@ -875,6 +876,8 @@ fn files_note(results: &[(PathBuf, hdrshot_core::Outputs)]) -> (String, bool) {
             results.len()
         )];
     }
+    // Deleted once converted, unless kept.
+    let kept = results.iter().all(|(input, _)| input.is_file());
     let in_originals = results.iter().all(|(input, _)| {
         input
             .parent()
@@ -886,11 +889,13 @@ fn files_note(results: &[(PathBuf, hdrshot_core::Outputs)]) -> (String, bool) {
     } else {
         String::new()
     };
-    lines.push(if results.len() == 1 {
-        format!("The original JPEG XR is kept{place}, to convert it again later.")
-    } else {
-        format!("The original JPEG XR files are kept{place}, to convert them again later.")
-    });
+    if kept {
+        lines.push(if results.len() == 1 {
+            format!("The original JPEG XR is kept{place}, to convert it again later.")
+        } else {
+            format!("The original JPEG XR files are kept{place}, to convert them again later.")
+        });
+    }
     if black {
         lines.push(format!("Warning: {}.", files::BLACK_IMAGE));
     }
@@ -1016,7 +1021,7 @@ mod tests {
     }
 
     #[test]
-    fn files_note_names_every_file_and_the_original() {
+    fn files_note_names_every_file_and_a_kept_original() {
         let dir = std::env::temp_dir().join(format!("hdrshot-files-note-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let hdr = dir.join("Game 2026-12-06 00-45-28_hdr.jxl");
@@ -1026,6 +1031,14 @@ mod tests {
             ..Default::default()
         };
         let input = dir.join("Game 2026-12-06 00-45-28.jxr");
+        // Deleted once converted: nothing is said about it.
+        let (text, _) = files_note(&[(input.clone(), outputs.clone())]);
+        assert_eq!(
+            text,
+            "Game 2026-12-06 00-45-28_hdr.jxl (HDR JPEG XL, 4.2 MB)"
+        );
+        // Kept.
+        std::fs::write(&input, b"jxr").unwrap();
         let (text, warning) = files_note(&[(input.clone(), outputs.clone())]);
         assert_eq!(
             text,

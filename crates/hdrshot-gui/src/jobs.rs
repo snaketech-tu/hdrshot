@@ -180,14 +180,24 @@ impl App {
         };
         self.batch.copies = copy;
         let clipboard = copy.then(|| (self.clipboard.clone(), self.settings.copy_kind));
-        // The gallery, Ctrl+V and Convert again need the JPEG XR files of
-        // hdrshot's own screenshots, so those are never moved away.
-        let trash = self.settings.trash_originals && !screenshots;
+        // hdrshot's own screenshots keep their JPEG XR files only when
+        // asked to; other originals go to the Recycle Bin when asked to.
+        let originals = if screenshots {
+            if self.settings.keep_originals {
+                Originals::Keep
+            } else {
+                Originals::Delete
+            }
+        } else if self.settings.trash_originals {
+            Originals::Trash
+        } else {
+            Originals::Keep
+        };
         self.job = Some(Job::start(
             files,
             self.batch_options(existing, screenshots),
             clipboard,
-            trash,
+            originals,
             ctx.clone(),
         ));
     }
@@ -540,9 +550,11 @@ impl Batch {
         }
         if let Some(error) = self.trash_errors.first() {
             let originals = plural(self.trash_errors.len(), "original", "originals");
-            parts.push(format!(
-                "Couldn't move {originals} to the {RECYCLE_BIN}: {error}"
-            ));
+            parts.push(if self.screenshots {
+                format!("Couldn't delete {originals}: {error}")
+            } else {
+                format!("Couldn't move {originals} to the {RECYCLE_BIN}: {error}")
+            });
         }
         parts.join(" · ")
     }

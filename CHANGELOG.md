@@ -15,7 +15,6 @@
     moved off the screenshot shortcut or their "Afterwards" choice taken
     from the clipboard setting, and the Afterwards choice is saved under a
     new name, so it starts at **Copy to the clipboard** once.
-  - Settings saved before the originals folder existed now get it on too.
 
 ### Added
 
@@ -67,13 +66,10 @@
   screenshots went (including black captures taken again). Report a
   problem copies them too, and the bug form asks for them and for the file
   with the problem. On the command line, `--diagnostics` prints the same.
-- **Keep the JPEG XR originals in an "originals" folder**, under
-  Screenshots in Settings: each screenshot's JPEG XR file, which hdrshot
-  keeps to convert it again and for the Screenshots view, goes in an
-  `originals` subfolder, so the folder you open holds only the images made.
-  On for new installs; earlier installs keep the old way until they turn it
-  on. On the command line, `--originals-folder` with `--capture` or
-  `--shortcuts`.
+- **Keep the JPEG XR originals**, under Screenshots in Settings (off by
+  default): keeps each screenshot's JPEG XR file once converted, in an
+  `originals` subfolder next to its images, to convert it again later. On
+  the command line, `--keep-originals` with `--capture` or `--shortcuts`.
 - A first-run setup, a dialog a new install shows on start in either
   view: step 1, what Copy gives (the PNG for Discord or the saved file);
   step 2, which folder to watch for new screenshots: a Game Bar or NVIDIA
@@ -111,6 +107,12 @@
 
 ### Changed
 
+- A screenshot's JPEG XR file is now deleted once all its images are
+  written, so only the formats you chose take space; it stays when
+  converting fails, and with **Keep the JPEG XR originals**. The
+  Screenshots view shows a screenshot whose JPEG XR is gone by its image,
+  and Convert, Copy and the Recycle Bin work with that image. The command
+  line does the same for `--capture` and `--shortcuts`.
 - **Open HDR images with hdrshot** in Settings (was "Open JPEG XR (.jxr)
   files with hdrshot") now offers to open OpenEXR (`.exr`) and Radiance
   HDR (`.hdr`) files too, and lists hdrshot under Open with for every

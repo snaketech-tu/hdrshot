@@ -524,7 +524,7 @@ impl App {
                 } else {
                     dir
                 };
-                let originals = self.settings.screenshot_originals_folder;
+                let originals = self.settings.keep_originals;
                 let jxr_dir = if originals {
                     dir.join(hdrshot_core::ORIGINALS_FOLDER)
                 } else {
@@ -539,9 +539,7 @@ impl App {
                         hdrshot_core::ORIGINALS_FOLDER
                     )
                 } else {
-                    "The original JPEG XR is kept next to them, to convert it again \
-                     later."
-                        .to_owned()
+                    "The JPEG XR screenshot is deleted once converted.".to_owned()
                 };
                 (input.clone(), saved_names(&input, &options), original)
             }
@@ -1089,8 +1087,9 @@ pub(crate) struct Settings {
     pub(crate) screenshot_game_folders: bool,
     /// Save screenshots in a subfolder per month, inside the game's.
     pub(crate) screenshot_month_folders: bool,
-    /// Keep screenshots' JPEG XR files in an `originals` subfolder.
-    pub(crate) screenshot_originals_folder: bool,
+    /// Keep screenshots' JPEG XR files once converted, in an `originals`
+    /// subfolder; otherwise they are deleted once converted.
+    pub(crate) keep_originals: bool,
     /// Seconds to wait before taking a screenshot, 0 for none.
     pub(crate) screenshot_delay: u8,
     /// The buttons on a game controller that take a screenshot (Windows).
@@ -1322,7 +1321,7 @@ impl Default for Settings {
             screenshot_area: screenshot::Area::Window,
             screenshot_game_folders: true,
             screenshot_month_folders: false,
-            screenshot_originals_folder: true,
+            keep_originals: false,
             screenshot_delay: 0,
             controller_shortcut: screenshot::Buttons::DEFAULT,
             hdr_png_16bit: false,
