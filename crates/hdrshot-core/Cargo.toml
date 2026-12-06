@@ -45,3 +45,6 @@ serde = ["dep:serde"]
 
 [dev-dependencies]
 jpeg-decoder = "0.3"
+
+[lints]
+workspace = true

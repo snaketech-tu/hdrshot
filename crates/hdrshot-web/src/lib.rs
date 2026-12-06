@@ -7,8 +7,8 @@
 //! desktop app and CLI use.
 
 use hdrshot_core::{
-    AvifOptions, ConvertOptions, HdrFormat, HdrOptions, InputFormat, InputOptions, OutputMode,
-    ScRgbImage, SdrFormat, SdrOptions, convert_image, input, preview_image, sdr_rgb8,
+    AvifOptions, ConvertOptions, HdrFormat, InputFormat, InputOptions, Output, PngOptions,
+    Precision, ScRgbImage, SdrFormat, SdrOptions, convert_image, input, preview_image, sdr_rgb8,
 };
 use wasm_bindgen::prelude::*;
 
@@ -52,13 +52,13 @@ impl Settings {
     pub fn new() -> Self {
         let defaults = ConvertOptions::default();
         Self {
-            hdr: defaults.mode.hdr(),
-            sdr: defaults.mode.sdr(),
+            hdr: defaults.output.hdr().is_some(),
+            sdr: defaults.output.sdr().is_some(),
             hdr_format: 0,
-            avif_quality: defaults.hdr.avif.quality,
-            avif_speed: defaults.hdr.avif.speed,
-            avif_full_color: defaults.hdr.avif.full_color,
-            for_discord: defaults.hdr.for_discord,
+            avif_quality: AvifOptions::DEFAULT.quality,
+            avif_speed: AvifOptions::DEFAULT.speed,
+            avif_full_color: AvifOptions::DEFAULT.full_color,
+            for_discord: false,
             hdr_peak: 0.0,
             sdr_jpeg: false,
             jpeg_quality: SdrFormat::DEFAULT_JPEG_QUALITY,
@@ -79,41 +79,39 @@ impl Default for Settings {
 impl Settings {
     fn options(&self) -> ConvertOptions {
         let set = |v: f32| (v > 0.0).then_some(v);
+        let hdr = match self.hdr_format {
+            1 => HdrFormat::Avif(AvifOptions {
+                quality: self.avif_quality.clamp(1, 100),
+                speed: self.avif_speed.min(10),
+                full_color: self.avif_full_color,
+            }),
+            2 => HdrFormat::UltraHdr,
+            3 => HdrFormat::Jxl(Precision::TenBit),
+            _ => HdrFormat::Png(PngOptions {
+                for_discord: self.for_discord,
+                ..PngOptions::default()
+            }),
+        };
+        let sdr = if self.sdr_jpeg {
+            SdrFormat::Jpeg {
+                quality: self.jpeg_quality.clamp(1, 100),
+            }
+        } else {
+            SdrFormat::Png
+        };
         ConvertOptions {
-            mode: match (self.hdr, self.sdr) {
-                (true, false) => OutputMode::Hdr,
-                (false, true) => OutputMode::Sdr,
-                _ => OutputMode::Both,
+            output: match (self.hdr, self.sdr) {
+                (true, false) => Output::Hdr(hdr),
+                (false, true) => Output::Sdr(sdr),
+                _ => Output::Both(hdr, sdr),
             },
             input: InputOptions {
                 white_nits: set(self.input_white),
             },
-            hdr: HdrOptions {
-                format: match self.hdr_format {
-                    1 => HdrFormat::Avif,
-                    2 => HdrFormat::UltraHdr,
-                    3 => HdrFormat::Jxl,
-                    _ => HdrFormat::Png,
-                },
-                avif: AvifOptions {
-                    quality: self.avif_quality.clamp(1, 100),
-                    speed: self.avif_speed.min(10),
-                    full_color: self.avif_full_color,
-                },
-                peak_nits: set(self.hdr_peak),
-                for_discord: self.for_discord,
-                full_precision: false,
-            },
+            hdr_peak_nits: set(self.hdr_peak),
             sdr: SdrOptions {
                 white_nits: set(self.sdr_white).unwrap_or(SdrOptions::default().white_nits),
                 peak_nits: set(self.sdr_peak),
-            },
-            sdr_format: if self.sdr_jpeg {
-                SdrFormat::Jpeg {
-                    quality: self.jpeg_quality.clamp(1, 100),
-                }
-            } else {
-                SdrFormat::Png
             },
             max_height: (self.max_height > 0).then_some(self.max_height),
             ..ConvertOptions::default()
@@ -266,10 +264,9 @@ mod tests {
     fn default_settings_are_the_core_defaults() {
         let options = Settings::new().options();
         let defaults = ConvertOptions::default();
-        assert_eq!(options.mode, defaults.mode);
-        assert_eq!(options.hdr, defaults.hdr);
+        assert_eq!(options.output, defaults.output);
+        assert_eq!(options.hdr_peak_nits, defaults.hdr_peak_nits);
         assert_eq!(options.sdr, defaults.sdr);
-        assert_eq!(options.sdr_format, defaults.sdr_format);
         assert_eq!(options.max_height, defaults.max_height);
         assert_eq!(options.input, defaults.input);
     }

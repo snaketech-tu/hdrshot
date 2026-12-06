@@ -8,8 +8,8 @@
 use std::path::{Path, PathBuf};
 
 use hdrshot_core::{
-    AvifOptions, ConvertOptions, HdrFormat, HdrOptions, InputFormat, InputOptions, OutputMode,
-    ScRgbImage, find_inputs, input,
+    AvifOptions, ConvertOptions, HdrFormat, InputFormat, InputOptions, Output, ScRgbImage,
+    find_inputs, input,
 };
 
 fn fixture(name: &str) -> PathBuf {
@@ -118,15 +118,10 @@ fn source() -> ScRgbImage {
 
 fn avif_of(image: &ScRgbImage) -> Vec<u8> {
     let options = ConvertOptions {
-        mode: OutputMode::Hdr,
-        hdr: HdrOptions {
-            format: HdrFormat::Avif,
-            avif: AvifOptions {
-                quality: 100,
-                ..Default::default()
-            },
+        output: Output::Hdr(HdrFormat::Avif(AvifOptions {
+            quality: 100,
             ..Default::default()
-        },
+        })),
         ..Default::default()
     };
     hdrshot_core::convert_image(image.clone(), &options)

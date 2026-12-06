@@ -2,7 +2,7 @@
 //!
 //! The same HDR picture as the HDR PNG: pixels go through [`HdrTransform`]
 //! and are stored as PQ code values with the same precision (10 bits, or
-//! 16 with [`HdrOptions::full_precision`]). Encoding uses `zune-jpegxl`,
+//! 16 with [`Precision::Full`]). Encoding uses `zune-jpegxl`,
 //! a pure-Rust lossless (modular) encoder.
 //!
 //! `zune-jpegxl` writes a fixed image header: 8- or 16-bit samples and no
@@ -28,25 +28,26 @@ use zune_jpegxl::JxlSimpleEncoder;
 
 use crate::color::{PQ_MAX_NITS, SCRGB_WHITE_NITS, pq_encode};
 use crate::decode::ScRgbImage;
-use crate::encode::{BT2020_PRIMARIES_XY, HDR_SIGNIFICANT_BITS, HdrTransform};
-use crate::{Error, HdrOptions, Result};
+use crate::encode::{BT2020_PRIMARIES_XY, HdrTransform};
+use crate::{Error, Precision, Result};
 
 /// Bits per sample of the alpha channel, when there is one.
 const ALPHA_BITS: u32 = 16;
 
 /// Writes `image` as a lossless HDR JPEG XL.
-pub fn write_hdr_jxl<W: Write>(image: &ScRgbImage, hdr: &HdrOptions, mut out: W) -> Result<()> {
+pub fn write_hdr_jxl<W: Write>(
+    image: &ScRgbImage,
+    peak_nits: Option<f32>,
+    precision: Precision,
+    mut out: W,
+) -> Result<()> {
     if image.width < 2 || image.height < 2 {
         return Err(encode_error(
             "JPEG XL output needs an image at least 2 pixels wide and tall".into(),
         ));
     }
-    let transform = HdrTransform::new(image, hdr);
-    let bits = if hdr.full_precision {
-        16
-    } else {
-        HDR_SIGNIFICANT_BITS
-    };
+    let transform = HdrTransform::new(image, peak_nits);
+    let bits = precision.bits();
     let max_code = ((1u32 << bits) - 1) as f32;
     let channels = if image.alpha.is_some() { 4 } else { 3 };
     let mut data = vec![0u8; image.pixels.len() * 2 * channels];
@@ -368,9 +369,9 @@ mod tests {
         image
     }
 
-    fn encode(image: &ScRgbImage, hdr: &HdrOptions) -> Vec<u8> {
+    fn encode(image: &ScRgbImage, precision: Precision) -> Vec<u8> {
         let mut out = Vec::new();
-        write_hdr_jxl(image, hdr, &mut out).unwrap();
+        write_hdr_jxl(image, None, precision, &mut out).unwrap();
         out
     }
 
@@ -383,15 +384,16 @@ mod tests {
             (true, true, (4, 3)),
         ] {
             let image = gradient(size.0, size.1, alpha);
-            let hdr = HdrOptions {
-                full_precision,
-                ..Default::default()
+            let precision = if full_precision {
+                Precision::Full
+            } else {
+                Precision::TenBit
             };
-            let bytes = encode(&image, &hdr);
+            let bytes = encode(&image, precision);
             let decoded = decode(&bytes, &InputOptions::default()).unwrap();
             assert!(decoded.hdr);
             assert_eq!((decoded.width, decoded.height), size);
-            let transform = HdrTransform::new(&image, &hdr);
+            let transform = HdrTransform::new(&image, None);
             let bits = if full_precision { 16 } else { 10 };
             let max_code = ((1u32 << bits) - 1) as f32;
             for (i, (a, b)) in image.pixels.iter().zip(&decoded.pixels).enumerate() {
@@ -427,7 +429,7 @@ mod tests {
     fn header_declares_depth_and_peak() {
         let image = gradient(64, 32, false);
         let jxl = jxl_oxide::JxlImage::builder()
-            .read(std::io::Cursor::new(encode(&image, &HdrOptions::default())))
+            .read(std::io::Cursor::new(encode(&image, Precision::TenBit)))
             .unwrap();
         let metadata = &jxl.image_header().metadata;
         assert_eq!(metadata.bit_depth.bits_per_sample(), 10);
@@ -435,12 +437,8 @@ mod tests {
         assert!((4000.0..4010.0).contains(&target), "{target}");
         assert!(jxl.hdr_type().is_some());
 
-        let full = HdrOptions {
-            full_precision: true,
-            ..Default::default()
-        };
         let jxl = jxl_oxide::JxlImage::builder()
-            .read(std::io::Cursor::new(encode(&image, &full)))
+            .read(std::io::Cursor::new(encode(&image, Precision::Full)))
             .unwrap();
         assert_eq!(jxl.image_header().metadata.bit_depth.bits_per_sample(), 16);
     }
@@ -456,7 +454,7 @@ mod tests {
 
     #[test]
     fn container_names_hdrshot_and_holds_the_codestream() {
-        let bytes = encode(&gradient(16, 8, true), &HdrOptions::default());
+        let bytes = encode(&gradient(16, 8, true), Precision::TenBit);
         assert!(bytes.starts_with(CONTAINER_SIGNATURE));
         let mut rest = &bytes[CONTAINER_SIGNATURE.len()..];
         let mut kinds = Vec::new();
@@ -484,7 +482,7 @@ mod tests {
         let image = gradient(1, 5, false);
         let mut out = Vec::new();
         assert!(matches!(
-            write_hdr_jxl(&image, &HdrOptions::default(), &mut out),
+            write_hdr_jxl(&image, None, Precision::TenBit, &mut out),
             Err(Error::EncodeJxl(_))
         ));
     }

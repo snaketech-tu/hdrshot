@@ -236,7 +236,7 @@ fn decode_error(e: impl ToString) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{HdrOptions, SdrOptions, light_levels, write_hdr_png, write_sdr_png};
+    use crate::{PngOptions, SdrOptions, light_levels, write_hdr_png, write_sdr_png};
 
     #[test]
     fn reads_back_our_hdr_png() {
@@ -247,7 +247,8 @@ mod tests {
         write_hdr_png(
             &source,
             &levels,
-            &HdrOptions::default(),
+            PngOptions::default(),
+            None,
             &SdrOptions::default(),
             &mut bytes,
         )

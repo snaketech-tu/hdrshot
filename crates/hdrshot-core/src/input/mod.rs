@@ -461,8 +461,7 @@ mod tests {
             crate::SdrFormat::Jpeg { quality: 90 },
         ] {
             let options = crate::ConvertOptions {
-                mode: crate::OutputMode::Sdr,
-                sdr_format,
+                output: crate::Output::Sdr(sdr_format),
                 ..Default::default()
             };
             let sdr = crate::convert_bytes(shot, &options).unwrap().sdr.unwrap();

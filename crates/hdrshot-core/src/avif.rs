@@ -20,10 +20,11 @@ use crate::decode::ScRgbImage;
 use crate::encode::{
     BT2020_PRIMARIES_XY, HdrTransform, MASTERING_MIN_NITS, to_clli_units, xy_units,
 };
-use crate::{Error, HdrOptions, Result};
+use crate::{Error, Result};
 
 /// Settings for the AVIF output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AvifOptions {
     /// 1 to 100; higher is closer to the original and larger.
     pub quality: u8,
@@ -35,15 +36,19 @@ pub struct AvifOptions {
     pub full_color: bool,
 }
 
+impl AvifOptions {
+    pub const DEFAULT: Self = Self {
+        quality: 90,
+        // Speeds below 8 take much longer for no smaller file on
+        // screenshots; 10 is twice as fast again but 15% larger.
+        speed: 8,
+        full_color: true,
+    };
+}
+
 impl Default for AvifOptions {
     fn default() -> Self {
-        Self {
-            quality: 90,
-            // Speeds below 8 take much longer for no smaller file on
-            // screenshots; 10 is twice as fast again but 15% larger.
-            speed: 8,
-            full_color: true,
-        }
+        Self::DEFAULT
     }
 }
 
@@ -57,12 +62,12 @@ const MAX_CODE: f32 = 1023.0;
 /// Writes `image` as an HDR AVIF.
 pub fn write_hdr_avif<W: Write>(
     image: &ScRgbImage,
-    hdr: &HdrOptions,
+    peak_nits: Option<f32>,
     avif: &AvifOptions,
     mut out: W,
 ) -> Result<()> {
     let (width, height) = (image.width as usize, image.height as usize);
-    let transform = HdrTransform::new(image, hdr);
+    let transform = HdrTransform::new(image, peak_nits);
 
     // Full-resolution Y in 0..1 and Cb, Cr in -0.5..0.5, from the
     // PQ-encoded BT.2020 RGB.
@@ -293,7 +298,7 @@ mod tests {
                 speed: 10,
                 ..Default::default()
             };
-            write_hdr_avif(&image, &HdrOptions::default(), &options, &mut file).unwrap();
+            write_hdr_avif(&image, None, &options, &mut file).unwrap();
             assert_eq!(&file[4..12], b"ftypavif");
             // nclx: primaries 9, transfer 16, matrix 9, full range.
             let colr = find_box(&file, b"colr").unwrap();

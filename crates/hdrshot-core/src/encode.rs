@@ -11,7 +11,7 @@ use crate::color::{
 };
 use crate::decode::ScRgbImage;
 use crate::icc::pq_sdr_fallback_profile;
-use crate::{Error, HdrOptions, Result, SdrOptions};
+use crate::{Error, PngOptions, Result, SdrOptions};
 
 /// Light-level statistics of an image, in nits.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -51,7 +51,7 @@ pub fn light_levels(image: &ScRgbImage) -> LightLevels {
 
 /// Write a 16-bit PNG in BT.2020 primaries with the PQ transfer function.
 ///
-/// Highlights above `hdr.peak_nits` roll off smoothly so the brightest
+/// Highlights above `peak_nits` roll off smoothly so the brightest
 /// pixel lands on that peak. `sdr` sets the tone curve of the embedded ICC
 /// profile, which viewers without HDR support use instead of the `cICP`
 /// chunk.
@@ -59,21 +59,18 @@ pub fn light_levels(image: &ScRgbImage) -> LightLevels {
 /// HDR is signalled both by a PNG `cICP` chunk, which Windows Photos and
 /// HDR image viewers need, and by the profile's `cicp` tag. Discord's
 /// image service mishandles the chunk (see [`for_discord`]), so with
-/// [`HdrOptions::for_discord`] it is left out, and `mDCV` with it.
+/// [`PngOptions::for_discord`] it is left out, and `mDCV` with it.
 pub fn write_hdr_png<W: Write>(
     image: &ScRgbImage,
     levels: &LightLevels,
-    hdr: &HdrOptions,
+    png: PngOptions,
+    peak_nits: Option<f32>,
     sdr: &SdrOptions,
     out: W,
 ) -> Result<()> {
     let sdr = &sdr.for_image(image);
-    let transform = HdrTransform::new(image, hdr);
-    let bits = if hdr.full_precision {
-        16
-    } else {
-        HDR_SIGNIFICANT_BITS
-    };
+    let transform = HdrTransform::new(image, peak_nits);
+    let bits = png.precision.bits();
     let channels = if image.alpha.is_some() { 4 } else { 3 };
     let mut data = vec![0u8; image.pixels.len() * 2 * channels];
     let brightest: Vec<f32> = data
@@ -116,7 +113,7 @@ pub fn write_hdr_png<W: Write>(
     let mut writer = encoder.write_header()?;
 
     // cICP: BT.2020 primaries, PQ transfer, RGB (identity matrix), full range.
-    if !hdr.for_discord {
+    if !png.for_discord {
         writer.write_chunk(png::chunk::ChunkType(*b"cICP"), &[9, 16, 0, 1])?;
     }
     // sBIT: the samples carry only this many significant bits.
@@ -134,7 +131,7 @@ pub fn write_hdr_png<W: Write>(
     mdcv.extend_from_slice(&to_clli_units(stats.mastering_peak).to_be_bytes());
     mdcv.extend_from_slice(&to_clli_units(MASTERING_MIN_NITS).to_be_bytes());
     // The PNG specification only allows mDCV together with cICP.
-    if !hdr.for_discord {
+    if !png.for_discord {
         writer.write_chunk(png::chunk::ChunkType(*b"mDCV"), &mdcv)?;
     }
     // cLLI: MaxCLL and MaxFALL in units of 0.0001 nits.
@@ -163,7 +160,7 @@ pub(crate) fn xy_units(xy: f64) -> u16 {
 }
 
 /// Turns scRGB pixels into the BT.2020 nits that the HDR outputs store,
-/// with the optional highlight roll-off of [`HdrOptions::peak_nits`].
+/// with the optional highlight roll-off of `peak_nits`.
 pub(crate) struct HdrTransform {
     roll_off: Option<(f32, ToneCurve)>,
 }
@@ -179,7 +176,7 @@ pub(crate) struct HdrStats {
 }
 
 impl HdrTransform {
-    pub fn new(image: &ScRgbImage, hdr: &HdrOptions) -> Self {
+    pub fn new(image: &ScRgbImage, peak_nits: Option<f32>) -> Self {
         // Take each pixel's brightest channel for the roll-off so hue is
         // kept, as in the SDR path.
         let source_peak = image
@@ -187,8 +184,7 @@ impl HdrTransform {
             .par_iter()
             .map(|&p| Self::to_nits(p).into_iter().fold(0.0, f32::max))
             .reduce(|| 0.0, f32::max);
-        let roll_off = hdr
-            .peak_nits
+        let roll_off = peak_nits
             .filter(|&peak| source_peak > peak)
             .map(|peak| (peak, ToneCurve::new(source_peak / peak)));
         Self { roll_off }
@@ -443,7 +439,8 @@ mod tests {
         write_hdr_png(
             &img,
             &levels,
-            &HdrOptions::default(),
+            PngOptions::default(),
+            None,
             &SdrOptions::default(),
             &mut bytes,
         )
@@ -480,10 +477,11 @@ mod tests {
         write_hdr_png(
             &img,
             &levels,
-            &HdrOptions {
+            PngOptions {
                 for_discord: true,
                 ..Default::default()
             },
+            None,
             &SdrOptions::default(),
             &mut for_discord_png,
         )
@@ -528,10 +526,11 @@ mod tests {
         write_hdr_png(
             &img,
             &levels,
-            &HdrOptions {
-                full_precision: true,
+            PngOptions {
+                precision: crate::Precision::Full,
                 ..Default::default()
             },
+            None,
             &SdrOptions::default(),
             &mut bytes,
         )
@@ -552,10 +551,8 @@ mod tests {
         write_hdr_png(
             &img,
             &levels,
-            &HdrOptions {
-                peak_nits: Some(1000.0),
-                ..Default::default()
-            },
+            PngOptions::default(),
+            Some(1000.0),
             &SdrOptions::default(),
             &mut bytes,
         )

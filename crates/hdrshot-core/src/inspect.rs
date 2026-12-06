@@ -9,7 +9,7 @@ use rayon::prelude::*;
 
 use crate::encode::HdrTransform;
 use crate::input::{InputFormat, InputOptions, decode, header_dimensions};
-use crate::{Error, HdrOptions, Result};
+use crate::{Error, Result};
 
 /// What [`inspect`] found.
 #[derive(Debug, Clone, PartialEq)]
@@ -111,7 +111,7 @@ pub fn inspect_bytes(bytes: &[u8]) -> Result<FileInfo> {
         _ => "SDR".to_owned(),
     };
     let peak_nits = image.as_ref().filter(|i| i.hdr).map(|image| {
-        let transform = HdrTransform::new(image, &HdrOptions::default());
+        let transform = HdrTransform::new(image, None);
         let brightest = image
             .pixels
             .par_iter()
@@ -177,7 +177,7 @@ fn png_chunks(bytes: &[u8]) -> PngChunks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ConvertOptions, HdrFormat, OutputMode, convert_bytes};
+    use crate::{ConvertOptions, HdrFormat, Output, convert_bytes};
 
     const FIXTURE: &[u8] = include_bytes!("../tests/fixtures/hdr64.jxr");
 
@@ -210,7 +210,10 @@ mod tests {
     #[test]
     fn discord_png_warns_about_viewers() {
         let mut options = ConvertOptions::default();
-        options.hdr.for_discord = true;
+        options.output = Output::Hdr(HdrFormat::Png(crate::PngOptions {
+            for_discord: true,
+            ..Default::default()
+        }));
         let info = inspect_bytes(&converted(options).hdr.unwrap()).unwrap();
         assert!(info.hdr);
         assert_eq!(info.warnings.len(), 1);
@@ -220,7 +223,7 @@ mod tests {
     fn every_hdr_format_reads_as_hdr() {
         for format in HdrFormat::ALL {
             let mut options = ConvertOptions::default();
-            options.hdr.format = format;
+            options.output = Output::Hdr(format);
             let info = inspect_bytes(&converted(options).hdr.unwrap()).unwrap();
             assert!(info.hdr, "{format:?}: {info:?}");
             assert!(info.peak_nits.is_some(), "{format:?}");
@@ -269,8 +272,7 @@ mod tests {
             crate::SdrFormat::Jpeg { quality: 90 },
         ] {
             let options = ConvertOptions {
-                mode: OutputMode::Sdr,
-                sdr_format,
+                output: Output::Sdr(sdr_format),
                 ..Default::default()
             };
             let info = inspect_bytes(&converted(options).sdr.unwrap()).unwrap();

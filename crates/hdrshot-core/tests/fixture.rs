@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use hdrshot_core::{
-    ConvertOptions, InputOptions, OutputMode, Outputs, ScRgbImage, SdrFormat, SdrOptions,
+    ConvertOptions, HdrFormat, InputOptions, Output, Outputs, ScRgbImage, SdrFormat, SdrOptions,
     convert_file, decode, for_discord, preview, sdr_rgb8,
 };
 
@@ -65,7 +65,7 @@ fn convert(name: &str) -> Outputs {
     convert_file(
         Path::new(FIXTURE),
         &ConvertOptions {
-            mode: OutputMode::Both,
+            output: Output::Both(HdrFormat::default(), SdrFormat::Png),
             output_dir: Some(out_dir(name)),
             ..Default::default()
         },
@@ -222,8 +222,7 @@ fn sdr_jpeg_pixels_and_date() {
     let path = convert_file(
         Path::new(FIXTURE),
         &ConvertOptions {
-            mode: OutputMode::Sdr,
-            sdr_format: SdrFormat::Jpeg { quality: 90 },
+            output: Output::Sdr(SdrFormat::Jpeg { quality: 90 }),
             output_dir: Some(out_dir("sdr-jpeg")),
             ..Default::default()
         },
@@ -279,7 +278,7 @@ fn preview_is_small_and_tone_maps_like_the_png() {
 
     let dir = out_dir("preview");
     let options = ConvertOptions {
-        mode: hdrshot_core::OutputMode::Sdr,
+        output: Output::Sdr(SdrFormat::Png),
         output_dir: Some(dir),
         ..Default::default()
     };
