@@ -12,7 +12,7 @@ pub struct Taskbar {
 }
 
 impl Taskbar {
-    #[cfg_attr(not(windows), allow(unused_variables, clippy::unused_self))]
+    #[cfg_attr(not(windows), expect(unused_variables, clippy::unused_self))]
     pub fn set_progress(&mut self, window: &Window, progress: Option<f32>) {
         #[cfg(windows)]
         {
@@ -79,7 +79,7 @@ mod imp {
                     std::ptr::null_mut(),
                     CLSCTX_INPROC_SERVER,
                     &IID_ITASKBARLIST3,
-                    &mut list,
+                    &raw mut list,
                 )
             };
             if created < 0 || list.is_null() {

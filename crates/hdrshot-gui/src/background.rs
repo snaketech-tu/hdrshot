@@ -4,7 +4,7 @@
 
 use tray::{Tray, TrayEvent, WatchItem};
 
-use super::*;
+use super::{App, Outcome, folder_name, startup, theme, tray};
 
 impl App {
     /// Adds or removes the tray icon to match the settings, keeps its

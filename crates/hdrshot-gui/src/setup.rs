@@ -2,7 +2,7 @@
 //! view, that asks what Copy gives and which folder to watch, if any.
 //! `--setup` on the command line shows it again.
 
-use super::*;
+use super::{App, CopyKind, Path, RichText, SetupStep, adding, theme, watching};
 
 /// Shows the setup again when hdrshot starts with it.
 pub(crate) const SETUP_FLAG: &str = "--setup";

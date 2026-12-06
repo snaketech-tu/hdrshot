@@ -10,7 +10,7 @@ pub(crate) const SUPPORTED: bool = cfg!(windows);
 pub(crate) const TRAY_FLAG: &str = "--tray";
 
 /// Starts hdrshot at sign-in from now on, or stops that.
-#[cfg_attr(not(windows), allow(unused_variables))]
+#[cfg_attr(not(windows), expect(unused_variables))]
 pub(crate) fn set(on: bool) -> Result<(), String> {
     #[cfg(windows)]
     return imp::set(on).map_err(|e| format!("Couldn't change Start with Windows: {e}"));

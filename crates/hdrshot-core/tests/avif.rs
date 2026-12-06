@@ -93,7 +93,7 @@ fn rotation_turns_the_picture() {
     // a quarter turn anticlockwise.
     let clli = b"\0\0\0\x0cclli";
     let at = bytes.windows(clli.len()).position(|w| w == clli).unwrap();
-    let mut turned = bytes.clone();
+    let mut turned = bytes;
     turned[at..at + 12].copy_from_slice(b"\0\0\0\x0cirot\x01\0\0\0");
     let image = input::decode(&turned, &InputOptions::default()).unwrap();
     let w = upright.width as usize;

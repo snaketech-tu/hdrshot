@@ -46,14 +46,20 @@ use serde::{Deserialize, Serialize};
 
 use adding::drop_overlay;
 use convert::{Copied, Event, Job, Moved, Originals, SharedClipboard, TooBig};
-use files::*;
+use files::{
+    BLACK_IMAGE, COPY_FILE_HINT, Entry, Removed, Shown, Status, copy_menu_open, cover_uv,
+    dashed_outline, input_info, ok_color, output_kind, reveal, saved_summary, show_in_folder,
+};
 use gallery::{Gallery, View};
-use jobs::*;
+use jobs::{Asking, Batch, Outcome, RECYCLE_BIN, folder_name, images};
 use previews::{Previews, THUMB_SIZE, Thumb};
 use selection::Selection;
-use settings::*;
-use toasts::*;
-use update_ui::*;
+use settings::{
+    AfterShot, CopyKind, OutputFor, Settings, SetupStep, ThemeChoice, Tuning, output_rows,
+    settings_grid,
+};
+use toasts::{TOAST_SECONDS, Toast};
+use update_ui::{Update, UpdateMessage};
 use viewer::Viewer;
 use watching::Watching;
 
@@ -645,7 +651,7 @@ fn credit(ui: &mut egui::Ui, button_width: f32) -> egui::Rect {
     let center = egui::pos2(x + heart_size / 2.0, rect.center().y);
     paint_heart(painter, center, heart_size, Color32::from_rgb(220, 70, 90));
     x += heart_size + gap;
-    painter.galley_with_override_text_color(egui::pos2(x, rect.top()), after.clone(), ink);
+    painter.galley_with_override_text_color(egui::pos2(x, rect.top()), after, ink);
     if response.clicked() {
         ui.ctx().open_url(egui::OpenUrl::new_tab(KOFI_URL));
     }

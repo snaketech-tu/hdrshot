@@ -5,7 +5,10 @@
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use super::*;
+use super::{
+    App, Color32, Existing, InputOptions, Path, PathBuf, SdrOptions, Sense, Status, Thumb, Vec2,
+    icons, previews, theme,
+};
 
 /// Largest preview made, in pixels.
 const MAX_SIZE: (u32, u32) = (3840, 2160);

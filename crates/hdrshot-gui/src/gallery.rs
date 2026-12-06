@@ -14,7 +14,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::SystemTime;
 
-use super::*;
+use super::{
+    App, COPY_FILE_HINT, Color32, ConvertOptions, CopyKind, Deserialize, Existing, Outputs, Path,
+    PathBuf, RECYCLE_BIN, Receiver, RichText, SdrOptions, Sender, Sense, Serialize, Stroke, Vec2,
+    channel, convert, copy_menu_open, cover_uv, icons, previews, reveal, screenshot, theme, viewer,
+};
 use viewer::Source;
 
 /// The two views under the header.
@@ -90,7 +94,7 @@ impl Stamp {
     }
 
     /// When it starts, on Windows, which names screenshots so.
-    pub(crate) fn start(self) -> Option<std::time::SystemTime> {
+    pub(crate) fn start(self) -> Option<SystemTime> {
         let [month, day, hour, minute, second] =
             [self.month, self.day, self.hour, self.minute, self.second].map(u16::from);
         hdrshot_core::capture::local_time([self.year, month, day, hour, minute, second])
@@ -299,14 +303,14 @@ const TYPE_ENDINGS: [(&str, ImageKind); 3] = [
 pub(crate) fn newest_made_in(
     dir: &Path,
     options: &ConvertOptions,
-) -> Option<(std::time::SystemTime, PathBuf)> {
+) -> Option<(SystemTime, PathBuf)> {
     let (taken, image) = newest_made(&scan(dir, options))?;
     Some((taken.start()?, image))
 }
 
 /// When the second the name of `image`, made of a screenshot, holds
 /// starts.
-pub(crate) fn taken_from_name(image: &Path) -> Option<std::time::SystemTime> {
+pub(crate) fn taken_from_name(image: &Path) -> Option<SystemTime> {
     let stem = image.file_stem()?.to_str()?;
     parse_stem(split_type(stem).0).taken?.start()
 }
@@ -471,20 +475,19 @@ fn scan(dir: &Path, options: &ConvertOptions) -> Vec<Shot> {
                 (key_of(&source), kind)
             })
             .filter(|(key, _)| found.contains_key(key));
-        let (key, kind) = match by_options {
-            Some(by_options) => by_options,
-            None => {
-                let key = away
-                    .then(|| by_name.get(name).cloned())
-                    .flatten()
-                    .unwrap_or_else(|| (home(&image), name.to_owned()));
-                // Other images aren't looked into: an output folder such as
-                // Pictures may hold thousands.
-                if !found.contains_key(&key) && parse_stem(&key.1).taken.is_none() {
-                    continue;
-                }
-                (key, kind_of(&image, named))
+        let (key, kind) = if let Some(by_options) = by_options {
+            by_options
+        } else {
+            let key = away
+                .then(|| by_name.get(name).cloned())
+                .flatten()
+                .unwrap_or_else(|| (home(&image), name.to_owned()));
+            // Other images aren't looked into: an output folder such as
+            // Pictures may hold thousands.
+            if !found.contains_key(&key) && parse_stem(&key.1).taken.is_none() {
+                continue;
             }
+            (key, kind_of(&image, named))
         };
         found.entry(key).or_default().images.push((kind, image));
     }
@@ -592,9 +595,13 @@ impl Loader {
                 let (lock, wake) = &*queue;
                 loop {
                     let path = {
-                        let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        let mut q = lock
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
                         while q.wanted.is_empty() && !q.closed {
-                            q = wake.wait(q).unwrap_or_else(|e| e.into_inner());
+                            q = wake
+                                .wait(q)
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
                         }
                         if q.closed {
                             return;
@@ -624,7 +631,11 @@ impl Loader {
     fn take_done(&self) -> Vec<Decoded> {
         let done: Vec<Decoded> = self.done.try_iter().collect();
         if !done.is_empty() {
-            let mut q = self.queue.0.lock().unwrap_or_else(|e| e.into_inner());
+            let mut q = self
+                .queue
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             for (path, _) in &done {
                 q.busy.remove(path);
             }
@@ -635,7 +646,9 @@ impl Loader {
     /// Decodes `paths` next, in order, in place of those asked for before.
     fn want(&self, paths: Vec<PathBuf>) {
         let (lock, wake) = &*self.queue;
-        let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut q = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let busy = &q.busy;
         let wanted: Vec<PathBuf> = paths.into_iter().filter(|p| !busy.contains(p)).collect();
         if wanted != q.wanted {
@@ -648,7 +661,9 @@ impl Loader {
 impl Drop for Loader {
     fn drop(&mut self) {
         let (lock, wake) = &*self.queue;
-        let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut q = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         q.closed = true;
         q.wanted.clear();
         wake.notify_all();
@@ -1508,7 +1523,7 @@ fn shot_menu(ui: &mut egui::Ui, shot: &Shot, place: usize) -> Option<ShotAction>
         .add_enabled(outputs.sdr.is_some(), egui::Button::new("Open SDR image"))
         .clicked()
     {
-        action = outputs.sdr.clone().map(ShotAction::Open);
+        action = outputs.sdr.map(ShotAction::Open);
     }
     if ui.button("Preview").clicked() {
         action = Some(ShotAction::View(place));
@@ -1659,6 +1674,7 @@ fn copy_pill(ui: &mut egui::Ui, at: egui::Pos2, kind: CopyKind, id: egui::Id) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hdrshot_core::{HdrFormat, Output, SdrFormat};
 
     fn stamp(time: [u16; 6]) -> Stamp {
         let [year, month, day, hour, minute, second] = time;
@@ -1833,10 +1849,10 @@ mod tests {
         // JPEG XR.
         assert_eq!(found, [(&Some(kept.clone()), &kept), (&None, &hdr)]);
         assert!(!shots[1].original());
-        assert_eq!(shots[1].files(), [hdr.clone(), sdr.clone()]);
+        assert_eq!(shots[1].files(), [hdr, sdr]);
         // The kept one's image goes to the Recycle Bin with it, so it
         // doesn't come back as a tile of its own.
-        assert_eq!(shots[0].files(), [kept.clone(), kept_sdr.clone()]);
+        assert_eq!(shots[0].files(), [kept, kept_sdr]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1866,16 +1882,16 @@ mod tests {
             [
                 (
                     kept.clone(),
-                    vec![kept.clone(), kept_hdr.clone(), discord.clone()],
+                    vec![kept.clone(), kept_hdr.clone(), discord],
                     "Game"
                 ),
-                (plain.clone(), vec![plain.clone()], "Game"),
+                (plain.clone(), vec![plain], "Game"),
                 (avif.clone(), vec![avif.clone(), jpeg.clone()], "Game"),
             ]
         );
         assert_eq!(shots[2].outputs().hdr, Some(avif.clone()));
-        assert_eq!(shots[2].outputs().sdr, Some(jpeg.clone()));
-        assert_eq!(shots[0].outputs().hdr, Some(kept_hdr.clone()));
+        assert_eq!(shots[2].outputs().sdr, Some(jpeg));
+        assert_eq!(shots[0].outputs().hdr, Some(kept_hdr));
         // A preview open on its image or JPEG XR finds it.
         let mut gallery = Gallery {
             shots,
@@ -1908,8 +1924,8 @@ mod tests {
         assert_eq!(
             found,
             [
-                (gone_hdr.clone(), vec![gone_hdr.clone()], "Other"),
-                (kept.clone(), vec![kept.clone(), kept_hdr.clone()], "Game"),
+                (gone_hdr.clone(), vec![gone_hdr], "Other"),
+                (kept.clone(), vec![kept, kept_hdr], "Game"),
             ]
         );
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1930,10 +1946,7 @@ mod tests {
             ..ConvertOptions::default()
         };
         let files: Vec<_> = scan(&dir, &options).iter().map(Shot::files).collect();
-        assert_eq!(
-            files,
-            [vec![gone_hdr.clone()], vec![kept.clone(), kept_hdr.clone()]]
-        );
+        assert_eq!(files, [vec![gone_hdr], vec![kept, kept_hdr]]);
         std::fs::remove_dir_all(&out).unwrap();
     }
 

@@ -1,6 +1,9 @@
 //! Starting and following a batch of conversions.
 
-use super::*;
+use super::{
+    AfterShot, App, ConvertOptions, Event, Existing, InputOptions, Job, Moved, Originals, Outputs,
+    Path, PathBuf, RichText, SdrOptions, Status, saved_summary, show_in_folder,
+};
 
 impl App {
     pub(crate) fn convert_options(&self, existing: Existing) -> ConvertOptions {
@@ -659,6 +662,7 @@ pub(crate) fn existing_outputs<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hdrshot_core::{Output, SdrFormat};
 
     #[test]
     fn own_screenshots_go_to_the_recycle_bin_without_a_word() {
@@ -840,7 +844,10 @@ mod tests {
             output: Output::Sdr(SdrFormat::Png),
             ..Default::default()
         };
-        assert!(existing_outputs(inputs.iter(), &sdr_only).is_empty());
+        assert_eq!(
+            existing_outputs(inputs.iter(), &sdr_only),
+            [] as [PathBuf; 0]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

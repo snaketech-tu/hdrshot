@@ -169,7 +169,7 @@ mod tests {
         let file = std::path::absolute("shot.jxr").unwrap();
         let round_trip =
             |files: &[PathBuf], launch| parse(message(files, launch).lines().map(str::to_owned));
-        let files = vec![file.clone()];
+        let files = vec![file];
         assert_eq!(
             round_trip(&files, Launch::Open),
             (Launch::Open, files.clone())

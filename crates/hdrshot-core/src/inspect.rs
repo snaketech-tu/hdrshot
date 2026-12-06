@@ -199,7 +199,7 @@ mod tests {
         );
         assert!(info.peak_nits.unwrap() > 100.0);
         assert!(info.stated_peak_nits.is_some());
-        assert!(info.warnings.is_empty());
+        assert_eq!(info.warnings, [] as [String; 0]);
         assert!(
             info.summary().starts_with("HDR · PNG · PQ"),
             "{}",

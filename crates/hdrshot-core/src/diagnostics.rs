@@ -63,7 +63,7 @@ fn windows_version() -> Option<String> {
     let key = w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
     let text = |name: &str| -> Option<String> {
         let mut buffer = [0u16; 256];
-        let mut size = std::mem::size_of_val(&buffer) as u32;
+        let mut size = size_of_val(&buffer) as u32;
         // SAFETY: the buffer and its size in bytes are passed together.
         let result = unsafe {
             RegGetValueW(
@@ -73,7 +73,7 @@ fn windows_version() -> Option<String> {
                 RRF_RT_REG_SZ,
                 None,
                 Some(buffer.as_mut_ptr().cast()),
-                Some(&mut size),
+                Some(&raw mut size),
             )
         };
         if result.is_err() {
@@ -93,8 +93,8 @@ fn windows_version() -> Option<String> {
                 &HSTRING::from(name),
                 RRF_RT_REG_DWORD,
                 None,
-                Some((&mut value as *mut u32).cast()),
-                Some(&mut size),
+                Some((&raw mut value).cast()),
+                Some(&raw mut size),
             )
         };
         result.is_ok().then_some(value)

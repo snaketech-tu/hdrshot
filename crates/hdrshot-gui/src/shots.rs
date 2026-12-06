@@ -8,10 +8,14 @@ use std::time::Duration;
 
 use screenshot::{Area, Shortcut, Taken, Target};
 
-use super::*;
+use super::{
+    AfterShot, App, BLACK_IMAGE, Copied, CopyKind, OutputFor, Outputs, Path, PathBuf, Receiver,
+    RichText, Sender, channel, gallery, icons, output_kind, output_rows, region, reveal,
+    screenshot, settings_grid, sound, theme, watching, window,
+};
 
 /// How recent a screenshot Ctrl+V adds when no files were copied.
-const RECENT_CAPTURE: Duration = Duration::from_secs(5 * 60);
+const RECENT_CAPTURE: Duration = Duration::from_mins(5);
 
 /// What to say when a screenshot was taken while Windows had HDR off.
 const HDR_OFF: &str = "HDR is off on this screen, so the screenshot is SDR. Turn on HDR in \
@@ -29,31 +33,31 @@ const PASTE_TOAST_SECONDS: f64 = 7.0;
 
 /// The screenshot state the app keeps.
 pub(crate) struct Shots {
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), expect(dead_code))]
     hotkey: Option<screenshot::Hotkey>,
     /// The shortcut last registered or tried, `None` before the first try.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), expect(dead_code))]
     registered: Option<Shortcut>,
     /// Why the shortcut couldn't be registered.
     pub(crate) error: Option<String>,
     /// The same for the region shortcut, registered for the region and
     /// screenshot shortcuts last tried.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), expect(dead_code))]
     region_hotkey: Option<screenshot::Hotkey>,
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), expect(dead_code))]
     region_registered: Option<(Shortcut, Shortcut)>,
     pub(crate) region_error: Option<String>,
     /// The controller shortcut's listener, for the buttons last started.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), expect(dead_code))]
     controller: Option<screenshot::Controller>,
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), expect(dead_code))]
     controller_started: Option<screenshot::Buttons>,
     /// Learning new buttons for it, on the Settings page.
     recording: Option<screenshot::Recording>,
     /// What recording last said, such as that no buttons were pressed.
     record_note: Option<String>,
     /// Where and how the shortcut saves, shared with its thread.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), expect(dead_code))]
     options: std::sync::Arc<std::sync::Mutex<screenshot::Options>>,
     pub(crate) taken: (Sender<Taken>, Receiver<Taken>),
     /// Whether the window was minimized for a screenshot and comes back
@@ -178,7 +182,7 @@ impl App {
             last.converted(path, made);
         }
         if self.is_screenshot(path)
-            && let Some(start) = crate::gallery::taken_from_name(made)
+            && let Some(start) = gallery::taken_from_name(made)
         {
             newer(&mut self.shots.newest_made, (start, made.to_path_buf()));
         }
@@ -206,7 +210,7 @@ impl App {
         let (sender, receiver) = channel();
         self.shots.newest_scan.1 = Some(receiver);
         std::thread::spawn(move || {
-            let _ = sender.send(crate::gallery::newest_made_in(&dir, &options));
+            let _ = sender.send(gallery::newest_made_in(&dir, &options));
         });
     }
 
@@ -292,7 +296,12 @@ impl App {
                 }
             }
         }
-        if let Some(done) = self.shots.recording.as_ref().and_then(|r| r.done()) {
+        if let Some(done) = self
+            .shots
+            .recording
+            .as_ref()
+            .and_then(screenshot::Recording::done)
+        {
             self.shots.recording = None;
             match done {
                 Some(buttons) => {
@@ -984,7 +993,7 @@ struct Note {
 /// 2026-12-06 00-45-28_hdr.jxl (HDR JPEG XL, 4.2 MB)", and that the JPEG
 /// XR originals are kept. Also whether something needs attention: an image
 /// that is only black.
-fn files_note(results: &[(PathBuf, hdrshot_core::Outputs)]) -> (String, bool) {
+fn files_note(results: &[(PathBuf, Outputs)]) -> (String, bool) {
     let mut lines = Vec::new();
     let mut black = false;
     for (_, outputs) in results {
@@ -992,7 +1001,7 @@ fn files_note(results: &[(PathBuf, hdrshot_core::Outputs)]) -> (String, bool) {
         for (path, hdr) in [(&outputs.hdr, true), (&outputs.sdr, false)] {
             let Some(path) = path else { continue };
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let kind = files::output_kind(path, hdr);
+            let kind = output_kind(path, hdr);
             match std::fs::metadata(path) {
                 Ok(meta) => lines.push(format!(
                     "{name} ({kind}, {})",
@@ -1031,7 +1040,7 @@ fn files_note(results: &[(PathBuf, hdrshot_core::Outputs)]) -> (String, bool) {
         });
     }
     if black {
-        lines.push(format!("Warning: {}.", files::BLACK_IMAGE));
+        lines.push(format!("Warning: {BLACK_IMAGE}."));
     }
     (lines.join("\n"), black)
 }
@@ -1158,8 +1167,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let hdr = dir.join("Game 2026-12-06 00-45-28_hdr.jxl");
         std::fs::write(&hdr, vec![0; 4_200_000]).unwrap();
-        let outputs = hdrshot_core::Outputs {
-            hdr: Some(hdr.clone()),
+        let outputs = Outputs {
+            hdr: Some(hdr),
             ..Default::default()
         };
         let input = dir.join("Game 2026-12-06 00-45-28.jxr");
@@ -1178,7 +1187,7 @@ mod tests {
              The original JPEG XR is kept, to convert it again later."
         );
         assert!(!warning);
-        let black = hdrshot_core::Outputs {
+        let black = Outputs {
             black: true,
             ..outputs
         };
@@ -1211,10 +1220,7 @@ mod tests {
     #[test]
     fn the_newest_image_made_stays_the_newest() {
         let now = std::time::SystemTime::now();
-        let old = (
-            now - std::time::Duration::from_secs(60),
-            PathBuf::from("old_hdr.png"),
-        );
+        let old = (now - Duration::from_secs(60), PathBuf::from("old_hdr.png"));
         let new = (now, PathBuf::from("new_hdr.png"));
         let mut newest = None;
         newer(&mut newest, old.clone());

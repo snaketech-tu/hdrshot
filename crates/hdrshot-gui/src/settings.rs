@@ -1,7 +1,12 @@
 //! The settings: chips under the file list that sum them up, each with a
 //! menu for its choices, and the Settings page holding all of them.
 
-use super::*;
+use super::{
+    App, AvifOptions, COPY_FILE_HINT, ConvertOptions, Deserialize, Entry, Existing, HdrFormat,
+    Naming, NamingError, Output, OutputKind, Path, PathBuf, Precision, RECYCLE_BIN, RichText,
+    SdrFormat, SdrOptions, Serialize, Vec2, View, assoc, discord_copy_hint, folder_name, icons,
+    output_kind, screenshot, theme, tray, watching, window,
+};
 
 /// How many folders saved into before the save menu offers.
 const RECENT_DIRS: usize = 3;
@@ -166,8 +171,8 @@ impl App {
                         theme::subsection(ui, "After a screenshot");
                         theme::card(ui, |ui| {
                             settings_grid(ui, "after screenshot", |ui| {
-                                self.screenshot_after_rows(ui)
-                            })
+                                self.screenshot_after_rows(ui);
+                            });
                         });
                     }
                     theme::section(ui, "Converting files");
@@ -182,7 +187,7 @@ impl App {
                     theme::card(ui, |ui| self.saving_ui(ui));
                     theme::subsection(ui, "After converting");
                     theme::card(ui, |ui| {
-                        settings_grid(ui, "after", |ui| self.after_rows(ui))
+                        settings_grid(ui, "after", |ui| self.after_rows(ui));
                     });
                     theme::section(ui, "Watch folder");
                     theme::card(ui, |ui| self.watch_ui(ui));
@@ -194,7 +199,7 @@ impl App {
                 if tray::SUPPORTED {
                     theme::subsection(ui, "Background");
                     theme::card(ui, |ui| {
-                        settings_grid(ui, "background", |ui| self.background_rows(ui))
+                        settings_grid(ui, "background", |ui| self.background_rows(ui));
                     });
                 }
                 ui.add_enabled_ui(!self.running(), |ui| {
@@ -932,7 +937,7 @@ pub(crate) fn saved_names(input: &Path, options: &ConvertOptions) -> Vec<String>
     let outputs = hdrshot_core::output_paths(input, options);
     let kinds = [(outputs.hdr.as_ref(), true), (outputs.sdr.as_ref(), false)]
         .into_iter()
-        .filter_map(|(path, hdr)| path.map(|p| files::output_kind(p, hdr)));
+        .filter_map(|(path, hdr)| path.map(|p| output_kind(p, hdr)));
     let mut names: Vec<String> = name_preview(input, options)
         .into_iter()
         .zip(kinds)
@@ -1395,6 +1400,7 @@ pub(crate) fn output_size(files: &[Entry], max_height: Option<u32>) -> OutputSiz
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Status, Thumb};
 
     #[test]
     fn only_new_installs_get_the_setup() {

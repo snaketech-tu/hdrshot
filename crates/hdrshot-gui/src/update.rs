@@ -65,7 +65,7 @@ pub enum Installed {
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     Restart(PathBuf),
     /// The disk image is open for the user to install from (macOS).
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(target_os = "macos"), expect(dead_code))]
     Opened,
 }
 
@@ -375,7 +375,7 @@ pub fn clean_up() {
 }
 
 /// A piece of release notes, which are Markdown.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Block {
     Heading(String),
     Item(String),

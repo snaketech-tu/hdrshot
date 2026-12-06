@@ -1,6 +1,6 @@
 //! The update check: its button, dialog and background work.
 
-use super::*;
+use super::{App, Color32, RichText, SETTINGS_KEY, Sense, Stroke, Vec2, storage, theme, update};
 
 /// How long hdrshot waits between the checks it makes by itself, in
 /// seconds: a week.
@@ -61,7 +61,7 @@ impl App {
                 // A check of its own says nothing unless it finds a newer
                 // version, and leaves an open dialog alone.
                 UpdateMessage::Checked(Ok(update::Checked::Newer(releases)), true) => {
-                    if let Update::Idle = self.update {
+                    if matches!(self.update, Update::Idle) {
                         self.update = Update::Found(releases);
                     }
                 }
@@ -82,13 +82,12 @@ impl App {
                     self.show_toast(e, ctx);
                 }
                 UpdateMessage::Installed(Ok(update::Installed::Restart(exe))) => {
-                    match update::restart(&exe) {
-                        Ok(()) => self.quit(),
-                        Err(_) => {
-                            self.update = Update::Idle;
-                            let text = "The update is installed. Start hdrshot again to use it.";
-                            self.show_toast(text.into(), ctx);
-                        }
+                    if matches!(update::restart(&exe), Ok(())) {
+                        self.quit()
+                    } else {
+                        self.update = Update::Idle;
+                        let text = "The update is installed. Start hdrshot again to use it.";
+                        self.show_toast(text.into(), ctx);
                     }
                 }
                 UpdateMessage::Installed(Ok(update::Installed::Opened)) => {
@@ -205,7 +204,7 @@ impl App {
                 if choice.is_none() && modal.should_close() {
                     choice = Some(Choice::Skip);
                 }
-                if let Some(Choice::Page) = choice {
+                if matches!(choice, Some(Choice::Page)) {
                     ctx.open_url(egui::OpenUrl::new_tab(&newest.page));
                 }
             }

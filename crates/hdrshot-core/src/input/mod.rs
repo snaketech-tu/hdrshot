@@ -315,12 +315,11 @@ pub fn dimensions(path: &Path) -> Result<(u32, u32)> {
         Some(InputFormat::Avif) => None,
         None => return Err(Error::UnknownFormat),
     };
-    match size {
-        Some(size) => Ok(size),
-        None => {
-            let image = decode_file(path, &InputOptions::default())?;
-            Ok((image.width, image.height))
-        }
+    if let Some(size) = size {
+        Ok(size)
+    } else {
+        let image = decode_file(path, &InputOptions::default())?;
+        Ok((image.width, image.height))
     }
 }
 

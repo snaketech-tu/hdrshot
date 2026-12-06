@@ -1,6 +1,6 @@
 //! Short messages over the window, and the card for copies too big for Discord.
 
-use super::*;
+use super::{App, Copied, Existing, RichText, Vec2, convert, images};
 
 impl App {
     pub(crate) fn show_toast(&mut self, text: String, ctx: &egui::Context) {

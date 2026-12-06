@@ -122,7 +122,7 @@ pub struct Options {
 /// Refuses to take a screenshot without a folder for it, as the
 /// shortcut's thread has before the app has passed it one, rather than
 /// saving it wherever hdrshot was started.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 pub fn check_folder(options: &Options) -> Result<(), String> {
     if options.folder.as_os_str().is_empty() {
         Err("Choose a folder for screenshots in Settings".to_owned())
@@ -132,7 +132,7 @@ pub fn check_folder(options: &Options) -> Result<(), String> {
 }
 
 /// A screenshot saved.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shot {
     pub path: PathBuf,
@@ -178,7 +178,7 @@ impl Hotkey {
     /// another app has it already, or off Windows. Windows lets the thread
     /// that gets a hotkey bring its windows to the front, as the region
     /// overlay needs, so `press` should take the screenshot itself.
-    #[cfg_attr(not(windows), allow(unused_variables))]
+    #[cfg_attr(not(windows), expect(unused_variables))]
     pub fn register(
         shortcut: Shortcut,
         kind: HotkeyKind,
@@ -208,13 +208,13 @@ impl Drop for Hotkey {
 /// from their text alone, as each frame and each file of a batch asks.
 /// When their text doesn't say, they aren't: a screenshot only goes to the
 /// Recycle Bin when sure.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Folder {
     /// As [`lexical`] spells it.
-    lexical: std::path::PathBuf,
+    lexical: PathBuf,
     /// As the system resolves it, through links, junctions and mapped
     /// drives, if it is there.
-    resolved: Option<std::path::PathBuf>,
+    resolved: Option<PathBuf>,
 }
 
 impl Folder {
@@ -250,7 +250,7 @@ impl Folder {
 /// `path` spelled so that two spellings of one file are equal, from its
 /// text alone: absolute, without `.` and `..`, and on Windows, where names
 /// are the same in any case, in lower case.
-pub fn lexical(path: &std::path::Path) -> std::path::PathBuf {
+pub fn lexical(path: &std::path::Path) -> PathBuf {
     use std::path::{Component, PathBuf};
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let mut clean = PathBuf::new();
@@ -301,8 +301,8 @@ pub fn local_time(time: [u16; 6]) -> Option<std::time::SystemTime> {
         let mut file = FILETIME::default();
         // SAFETY: plain structs, valid for the calls.
         unsafe {
-            TzSpecificLocalTimeToSystemTime(None, &local, &mut utc).ok()?;
-            SystemTimeToFileTime(&utc, &mut file).ok()?;
+            TzSpecificLocalTimeToSystemTime(None, &raw const local, &raw mut utc).ok()?;
+            SystemTimeToFileTime(&raw const utc, &raw mut file).ok()?;
         }
         // 100 ns steps since 1601.
         let ticks = (u64::from(file.dwHighDateTime) << 32) | u64::from(file.dwLowDateTime);
@@ -340,11 +340,11 @@ mod tests_paths {
         // Through a `..`, and on Windows in other case.
         let shot = dir.join("Game").join("..").join("Game").join("Shot.jxr");
         #[cfg(windows)]
-        let shot = std::path::PathBuf::from(shot.to_string_lossy().to_uppercase());
+        let shot = PathBuf::from(shot.to_string_lossy().to_uppercase());
         assert!(folder.holds_screenshot(&shot));
         assert!(!folder.holds_screenshot(&dir.join("..").join("Shot.jxr")));
         assert!(!folder.holds_screenshot(&dir.join("Shot.png")));
-        let other = std::path::PathBuf::from(format!("{}-old", dir.display()));
+        let other = PathBuf::from(format!("{}-old", dir.display()));
         assert!(!folder.holds_screenshot(&other.join("Shot.jxr")));
         assert_eq!(lexical(Path::new("a/./b/../c")), lexical(Path::new("a/c")));
     }
@@ -358,7 +358,7 @@ mod tests_paths {
         std::fs::create_dir_all(dir.join("real")).unwrap();
         // The temporary folder itself can be behind a link (macOS's /var
         // is /private/var), so the real folder is taken as resolved.
-        let real = std::path::PathBuf::from(
+        let real = PathBuf::from(
             without_verbatim(
                 &std::fs::canonicalize(dir.join("real"))
                     .unwrap()
@@ -445,14 +445,14 @@ pub fn screens_report() -> Vec<String> {
 /// Whether every pixel of a screen's picture is black: no color in any
 /// channel, as half floats of either sign. A desktop always shows
 /// something, such as the taskbar.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 fn is_black(pixels: &[[u16; 4]]) -> bool {
     pixels.iter().all(|&[r, g, b, _]| (r | g | b) & 0x7fff == 0)
 }
 
 /// Refuses to save a screenshot that is only black even after the tries in
 /// `imp::capture`, rather than leave a black file behind.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 fn check_not_black(frame: &Frame) -> Result<(), String> {
     if is_black(&frame.pixels) {
         Err(BLACK.to_owned())
@@ -462,13 +462,13 @@ fn check_not_black(frame: &Frame) -> Result<(), String> {
 }
 
 /// What to say when a screenshot came out only black.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 pub const BLACK: &str = "The screenshot came out completely black, so it wasn't saved. \
                          Please try again.";
 
 /// A rectangle on the desktop in physical pixels, as Windows gives the
 /// places of screens and windows. `right` and `bottom` are just outside.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {
     pub left: i32,
@@ -477,7 +477,7 @@ pub struct Rect {
     pub bottom: i32,
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 impl Rect {
     pub fn width(self) -> i32 {
         (self.right - self.left).max(0)
@@ -501,8 +501,8 @@ impl Rect {
 
 /// A screen's picture, or part of one: half floats, red, green, blue and
 /// alpha, turned the way the screen shows them.
-#[cfg_attr(not(windows), allow(dead_code))]
-#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(not(windows), expect(dead_code))]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Frame {
     pub width: usize,
     pub height: usize,
@@ -515,7 +515,7 @@ pub struct Frame {
     pub hdr: bool,
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 impl Frame {
     /// Where the picture is on the desktop.
     pub fn bounds(&self) -> Rect {
@@ -552,7 +552,7 @@ impl Frame {
 }
 
 /// The smallest rectangle that holds all of `rects`; `None` without any.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 pub fn union(rects: impl IntoIterator<Item = Rect>) -> Option<Rect> {
     rects.into_iter().reduce(|a, b| Rect {
         left: a.left.min(b.left),
@@ -565,7 +565,7 @@ pub fn union(rects: impl IntoIterator<Item = Rect>) -> Option<Rect> {
 /// The screens' pictures put together where the screens are on the
 /// desktop, in one picture. Where no screen is, as beside a smaller screen,
 /// it is black. HDR when any screen showed HDR. `None` without any.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 pub fn stitch(frames: Vec<Frame>) -> Option<Frame> {
     if frames.len() <= 1 {
         return frames.into_iter().next();
@@ -606,7 +606,7 @@ const FULL_SCREEN_SLACK: i32 = 8;
 /// The part of `screen` to keep for a screenshot of the window at
 /// `window`, or `None` to keep the whole screen: when the window is tiny,
 /// off the screen, or (nearly) fills it anyway.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 pub fn window_area(window: Rect, screen: Rect) -> Option<Rect> {
     let part = window.intersect(screen)?;
     let tiny = part.width() < MIN_WINDOW || part.height() < MIN_WINDOW;
@@ -617,7 +617,7 @@ pub fn window_area(window: Rect, screen: Rect) -> Option<Rect> {
 
 /// Whether a window of class `class` is part of the Windows shell, such as
 /// the desktop, the taskbar or the Start menu, rather than an app's.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 pub fn is_shell_class(class: &str) -> bool {
     matches!(
         class,
@@ -639,7 +639,7 @@ pub fn is_shell_class(class: &str) -> bool {
 /// says nothing, such as a game engine's name; else the window's `title`;
 /// else "Desktop", as for a screenshot of the desktop. Made fit for file
 /// names.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 pub fn game_name(description: &str, product: &str, title: &str) -> String {
     [description, product]
         .into_iter()
@@ -650,7 +650,7 @@ pub fn game_name(description: &str, product: &str, title: &str) -> String {
 }
 
 /// Whether a program's name says nothing about which game it is.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 fn is_generic(name: &str) -> bool {
     const GENERIC: [&str; 18] = [
         "",
@@ -704,7 +704,7 @@ fn clean_name(text: &str, max: usize) -> String {
 /// The folder a screenshot of `game` taken in `month` (year, month) goes
 /// in: a subfolder named after the game and in it one for the month, such
 /// as `2026-12`, as far as the options say so.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 pub fn shot_folder(options: &Options, game: &str, (year, month): (u16, u16)) -> PathBuf {
     let mut folder = options.folder.clone();
     if options.game_folders {
@@ -755,7 +755,7 @@ fn game_folder(game: &str) -> String {
 /// A file name for a screenshot of `game` (a game's name, usually) taken
 /// at `time` (year, month, day, hour, minute, second), like Game Bar's:
 /// "Game 2026-11-28 13-45-02".
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 pub fn file_stem(game: &str, time: [u16; 6]) -> String {
     let name = clean_name(game, MAX_NAME);
     let name = if name.is_empty() { "Screenshot" } else { &name };
@@ -766,7 +766,7 @@ pub fn file_stem(game: &str, time: [u16; 6]) -> String {
 /// How the desktop image is turned relative to the screen, as DXGI
 /// reports for a monitor in portrait or upside down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 pub enum Rotation {
     None,
     /// The screen shows the image turned 90 degrees clockwise.
@@ -777,7 +777,7 @@ pub enum Rotation {
 
 /// Turns `pixels`, `width` by `height`, the way the screen shows them.
 /// Returns the new width and height.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 pub fn rotate<T: Copy>(
     pixels: &mut Vec<T>,
     width: usize,
@@ -909,7 +909,7 @@ pub mod imp {
                     // Makes the thread's message queue, so a quit message
                     // can't arrive before there is one.
                     let mut msg = MSG::default();
-                    let _ = PeekMessageW(&mut msg, None, WM_USER, WM_USER, PM_NOREMOVE);
+                    let _ = PeekMessageW(&raw mut msg, None, WM_USER, WM_USER, PM_NOREMOVE);
                     let modifiers = HOT_KEY_MODIFIERS(modifiers.0 | MOD_NOREPEAT.0);
                     let result =
                         RegisterHotKey(None, hotkey_id, modifiers, u32::from(VK_SNAPSHOT.0));
@@ -918,7 +918,7 @@ pub mod imp {
                     if !ok {
                         return;
                     }
-                    while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    while GetMessageW(&raw mut msg, None, 0, 0).as_bool() {
                         if msg.message == WM_HOTKEY {
                             press();
                         }
@@ -926,18 +926,17 @@ pub mod imp {
                     let _ = UnregisterHotKey(None, hotkey_id);
                 }
             });
-            match registered.recv() {
-                Ok(Ok(id)) => Ok(Self {
+            if let Ok(Ok(id)) = registered.recv() {
+                Ok(Self {
                     id,
                     handle: Some(handle),
-                }),
-                _ => {
-                    let _ = handle.join();
-                    Err(format!(
-                        "{} is taken by another app. Choose another shortcut.",
-                        shortcut.label()
-                    ))
-                }
+                })
+            } else {
+                let _ = handle.join();
+                Err(format!(
+                    "{} is taken by another app. Choose another shortcut.",
+                    shortcut.label()
+                ))
             }
         }
 
@@ -995,7 +994,7 @@ pub mod imp {
                 }
                 Target::Pointer => {
                     let mut point = POINT::default();
-                    let _ = GetCursorPos(&mut point);
+                    let _ = GetCursorPos(&raw mut point);
                     (MonitorFromPoint(point, MONITOR_DEFAULTTOPRIMARY), None)
                 }
             }
@@ -1109,7 +1108,7 @@ pub mod imp {
             .is_ok()
                 && cloaked != 0;
             let mut process = 0;
-            GetWindowThreadProcessId(window, Some(&mut process));
+            GetWindowThreadProcessId(window, Some(&raw mut process));
             let mut class = [0u16; 256];
             let len = GetClassNameW(window, &mut class);
             let class = String::from_utf16_lossy(&class[..len.max(0) as usize]);
@@ -1174,7 +1173,7 @@ pub mod imp {
         // their lengths.
         unsafe {
             let mut process = 0;
-            GetWindowThreadProcessId(window, Some(&mut process));
+            GetWindowThreadProcessId(window, Some(&raw mut process));
             if process == 0 {
                 return None;
             }
@@ -1185,7 +1184,7 @@ pub mod imp {
                 handle,
                 PROCESS_NAME_WIN32,
                 PWSTR(path.as_mut_ptr()),
-                &mut len,
+                &raw mut len,
             );
             let _ = CloseHandle(handle);
             named.ok()?;
@@ -1204,8 +1203,8 @@ pub mod imp {
             if VerQueryValueW(
                 block,
                 w!("\\VarFileInfo\\Translation"),
-                &mut value,
-                &mut len,
+                &raw mut value,
+                &raw mut len,
             )
             .as_bool()
                 && !value.is_null()
@@ -1221,7 +1220,7 @@ pub mod imp {
                     let name = HSTRING::from(format!("\\StringFileInfo\\{language}\\{key}"));
                     let mut value = std::ptr::null_mut();
                     let mut len = 0u32;
-                    if !VerQueryValueW(block, &name, &mut value, &mut len).as_bool()
+                    if !VerQueryValueW(block, &name, &raw mut value, &raw mut len).as_bool()
                         || value.is_null()
                         || len == 0
                     {
@@ -1443,7 +1442,7 @@ pub mod imp {
             };
             let staging = newest_frame(&duplication, &device, &context)?;
             let mut desc = D3D11_TEXTURE2D_DESC::default();
-            staging.GetDesc(&mut desc);
+            staging.GetDesc(&raw mut desc);
             if desc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT {
                 return Err(windows::core::Error::new(
                     E_FAIL,
@@ -1452,11 +1451,11 @@ pub mod imp {
             }
             let (width, height) = (desc.Width as usize, desc.Height as usize);
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-            context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+            context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))?;
             let mut pixels = Vec::with_capacity(width * height);
             for y in 0..height {
                 let row = (mapped.pData as *const u8).add(y * mapped.RowPitch as usize);
-                let row = std::slice::from_raw_parts(row as *const [u16; 4], width);
+                let row = std::slice::from_raw_parts(row.cast::<[u16; 4]>(), width);
                 // The alpha channel means nothing on a screen.
                 pixels.extend(row.iter().map(|&[r, g, b, _]| [r, g, b, HALF_ONE]));
             }
@@ -1496,9 +1495,9 @@ pub mod imp {
                 D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                 None,
                 D3D11_SDK_VERSION,
-                Some(&mut device),
+                Some(&raw mut device),
                 None,
-                Some(&mut context),
+                Some(&raw mut context),
             )?;
             let device = device.expect("D3D11CreateDevice made a device");
             let context = context.expect("D3D11CreateDevice made a context");
@@ -1563,7 +1562,8 @@ pub mod imp {
             for _ in 0..4 {
                 let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
                 let mut resource: Option<IDXGIResource> = None;
-                match duplication.AcquireNextFrame(FRAME_WAIT_MS, &mut info, &mut resource) {
+                match duplication.AcquireNextFrame(FRAME_WAIT_MS, &raw mut info, &raw mut resource)
+                {
                     Ok(()) => {}
                     Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => continue,
                     Err(e) => return Err(e),
@@ -1573,14 +1573,14 @@ pub mod imp {
                     Some(resource) if presented || staging.is_none() => {
                         let texture: ID3D11Texture2D = resource.cast()?;
                         let mut desc = D3D11_TEXTURE2D_DESC::default();
-                        texture.GetDesc(&mut desc);
+                        texture.GetDesc(&raw mut desc);
                         // A frame that wasn't presented can even come in
                         // another format, so the copy of a presented one
                         // gets a texture that fits it: copying between
                         // textures that differ does nothing.
                         let fits = staging.as_ref().is_some_and(|s| {
                             let mut have = D3D11_TEXTURE2D_DESC::default();
-                            s.GetDesc(&mut have);
+                            s.GetDesc(&raw mut have);
                             (have.Width, have.Height, have.Format)
                                 == (desc.Width, desc.Height, desc.Format)
                         });
@@ -1592,7 +1592,11 @@ pub mod imp {
                             desc.MiscFlags = 0;
                             desc.MipLevels = 1;
                             desc.ArraySize = 1;
-                            device.CreateTexture2D(&desc, None, Some(&mut staging))?;
+                            device.CreateTexture2D(
+                                &raw const desc,
+                                None,
+                                Some(&raw mut staging),
+                            )?;
                         }
                         context.CopyResource(staging.as_ref().expect("made above"), &texture);
                         true
@@ -1627,21 +1631,21 @@ pub mod imp {
             encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
             let mut encode: Option<IWICBitmapFrameEncode> = None;
             let mut options: Option<IPropertyBag2> = None;
-            encoder.CreateNewFrame(&mut encode, &mut options)?;
+            encoder.CreateNewFrame(&raw mut encode, &raw mut options)?;
             let encode = encode.expect("CreateNewFrame made a frame");
             if let Some(options) = &options {
                 // 1.0 is lossless.
                 let name = PROPBAG2 {
-                    pstrName: windows::core::PWSTR(w!("ImageQuality").as_ptr() as *mut u16),
+                    pstrName: PWSTR(w!("ImageQuality").as_ptr().cast_mut()),
                     ..Default::default()
                 };
-                options.Write(1, &name, &VARIANT::from(1.0f32))?;
+                options.Write(1, &raw const name, &VARIANT::from(1.0f32))?;
             }
             encode.Initialize(options.as_ref())?;
             encode.SetSize(frame.width as u32, frame.height as u32)?;
             let wanted: GUID = GUID_WICPixelFormat64bppRGBAHalf;
             let mut format = wanted;
-            encode.SetPixelFormat(&mut format)?;
+            encode.SetPixelFormat(&raw mut format)?;
             if format != wanted {
                 return Err(windows::core::Error::new(
                     DXGI_ERROR_UNSUPPORTED,
@@ -1649,7 +1653,7 @@ pub mod imp {
                 ));
             }
             let bytes = std::slice::from_raw_parts(
-                frame.pixels.as_ptr() as *const u8,
+                frame.pixels.as_ptr().cast::<u8>(),
                 frame.pixels.len() * 8,
             );
             let stride = frame.width as u32 * 8;

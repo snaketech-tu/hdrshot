@@ -205,7 +205,7 @@ fn exif_orientation_turns_the_photo_upright() {
     // value 1. Make it 6, "turn clockwise".
     let entry = b"\x12\x01\x03\x00\x01\x00\x00\x00\x01\x00";
     let at = bytes.windows(entry.len()).position(|w| w == entry).unwrap();
-    let mut turned = bytes.clone();
+    let mut turned = bytes;
     turned[at + 8] = 6;
     let image = input::decode(&turned, &InputOptions::default()).unwrap();
     let (w, h) = (upright.width as usize, upright.height as usize);

@@ -8,7 +8,9 @@ use std::time::SystemTime;
 
 use hdrshot_core::watch::{FolderWatch, watch_folder};
 
-use super::*;
+use super::{
+    App, Color32, Path, PathBuf, Sense, Vec2, folder_name, gallery, ok_color, theme, tray,
+};
 
 /// How long to wait for more files after one arrives before converting.
 const GATHER_SECONDS: f64 = 0.4;
@@ -300,7 +302,7 @@ pub(crate) fn recent_capture(
     let jxr = capture_folders()
         .iter()
         .filter_map(|f| newest_jxr(&f.dir, f.depth))
-        .chain(own.and_then(|dir| newest_jxr(dir, crate::gallery::MAX_DEPTH)))
+        .chain(own.and_then(|dir| newest_jxr(dir, gallery::MAX_DEPTH)))
         .max();
     latest(jxr, converted, SystemTime::now(), max_age)
 }
@@ -318,7 +320,7 @@ fn latest(
     // type.
     let same = |jxr: &Path, made: &Path| {
         let stem = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().into_owned());
-        let made = stem(made).map(|s| crate::gallery::split_type(&s).0.to_owned());
+        let made = stem(made).map(|s| gallery::split_type(&s).0.to_owned());
         made.is_some() && stem(jxr) == made
     };
     let jxr = jxr.filter(|(saved, _)| recent(*saved));
@@ -422,7 +424,7 @@ mod tests {
         let found = latest(Some(kept.clone()), ours(Taken::At(ago(20))), now, max);
         assert_eq!(found, jxr(&kept));
         // Game Bar's in the same second: by an exact time, it is newer.
-        let same_second = (ago(20) + Duration::from_millis(400), game_bar.1.clone());
+        let same_second = (ago(20) + Duration::from_millis(400), game_bar.1);
         let found = latest(
             Some(same_second.clone()),
             ours(Taken::At(ago(20))),
@@ -451,7 +453,7 @@ mod tests {
                 .unwrap();
             path
         };
-        let newest = || newest_jxr(&dir, crate::gallery::MAX_DEPTH).map(|(_, path)| path);
+        let newest = || newest_jxr(&dir, gallery::MAX_DEPTH).map(|(_, path)| path);
         let old = save("Game 2026-11-27 10-00-00.jxr", 3600);
         assert_eq!(newest(), Some(old));
         // Kept in a game's folder, a month's and an originals folder.
@@ -460,7 +462,7 @@ mod tests {
         // Images aren't screenshots to add.
         save("Game/2026-11/Game 2026-11-28 09-00-00_hdr.png", 0);
         save("holiday.png", 0);
-        assert_eq!(newest(), Some(kept.clone()));
+        assert_eq!(newest(), Some(kept));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

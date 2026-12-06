@@ -458,7 +458,9 @@ pub fn copy_smaller(
 
 fn set_file(clipboard: &SharedClipboard, path: PathBuf) -> Result<(), String> {
     let fail = |e: arboard::Error| format!("Could not copy to the clipboard: {e}");
-    let mut clipboard = clipboard.lock().unwrap_or_else(|e| e.into_inner());
+    let mut clipboard = clipboard
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let clipboard = match &mut *clipboard {
         Some(c) => c,
         None => clipboard.insert(arboard::Clipboard::new().map_err(fail)?),

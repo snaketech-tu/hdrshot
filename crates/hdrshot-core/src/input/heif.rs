@@ -99,19 +99,18 @@ pub(super) fn decode(bytes: &[u8], options: &InputOptions) -> Result<ScRgbImage>
         .with_primary(bytes, map_id)
         .ok_or_else(|| Error::Decode("unreadable HEIF boxes".into()))?;
     let map = heic_decoder::decode(&copy).map_err(decode_error)?;
-    let kind = match kind {
-        Some(kind) => kind,
-        None => {
-            let headroom = map
-                .metadata
-                .xmp
-                .as_deref()
-                .and_then(|x| std::str::from_utf8(x).ok())
-                .and_then(apple_xmp_headroom)
-                .or_else(|| image.metadata.exif.as_deref().and_then(apple_exif_headroom))
-                .ok_or_else(|| Error::Decode("the iPhone gain map's headroom is missing".into()))?;
-            GainMapKind::Apple { headroom }
-        }
+    let kind = if let Some(kind) = kind {
+        kind
+    } else {
+        let headroom = map
+            .metadata
+            .xmp
+            .as_deref()
+            .and_then(|x| std::str::from_utf8(x).ok())
+            .and_then(apple_xmp_headroom)
+            .or_else(|| image.metadata.exif.as_deref().and_then(apple_exif_headroom))
+            .ok_or_else(|| Error::Decode("the iPhone gain map's headroom is missing".into()))?;
+        GainMapKind::Apple { headroom }
     };
     let map = gain_map_image(&map)?;
     if !matches!(&kind, GainMapKind::Iso(iso) if !iso.base_is_sdr()) {

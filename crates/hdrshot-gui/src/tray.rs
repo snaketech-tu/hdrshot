@@ -10,7 +10,7 @@ pub(crate) const SUPPORTED: bool = cfg!(windows);
 
 /// What the user did with the icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 pub(crate) enum TrayEvent {
     /// Clicked the icon or a notification, or chose Open hdrshot.
     Open,
@@ -40,7 +40,7 @@ pub(crate) struct Tray {
 impl Tray {
     /// Adds the icon, which sends what the user does with it to `events`
     /// and repaints `ctx`. `None` where there is no tray.
-    #[cfg_attr(not(windows), allow(unused_variables))]
+    #[cfg_attr(not(windows), expect(unused_variables))]
     pub(crate) fn new(events: Sender<TrayEvent>, ctx: egui::Context) -> Option<Self> {
         #[cfg(windows)]
         return imp::Icon::new(events, ctx).map(|icon| Self { icon });
@@ -49,7 +49,7 @@ impl Tray {
     }
 
     /// Sets the icon's tooltip and the watch folder item of its menu.
-    #[cfg_attr(not(windows), allow(unused_variables, clippy::unused_self))]
+    #[cfg_attr(not(windows), expect(unused_variables, clippy::unused_self))]
     pub(crate) fn update(&self, tip: &str, watch: WatchItem) {
         #[cfg(windows)]
         self.icon.update(tip, watch);
@@ -57,7 +57,7 @@ impl Tray {
 
     /// Shows a notification. Windows shows it as from hdrshot, and
     /// clicking it sends [`TrayEvent::Open`].
-    #[cfg_attr(not(windows), allow(unused_variables, clippy::unused_self))]
+    #[cfg_attr(not(windows), expect(unused_variables, clippy::unused_self))]
     pub(crate) fn notify(&self, title: &str, text: &str) {
         #[cfg(windows)]
         self.icon.notify(title, text);
@@ -139,7 +139,7 @@ mod imp {
                 };
                 // Fails harmlessly when a tray was made before and the class
                 // exists already.
-                RegisterClassW(&class_info);
+                RegisterClassW(&raw const class_info);
                 // A hidden top-level window rather than a message-only one,
                 // which wouldn't get `TaskbarCreated`.
                 let hwnd = CreateWindowExW(

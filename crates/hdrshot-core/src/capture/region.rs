@@ -18,7 +18,7 @@ use crate::capture::{Options, Rect, Taken};
 
 /// How wide and high a dragged box must be at least to count as one, in
 /// pixels at 100% scale; a thinner drag is a click.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 pub const MIN_DRAG: i32 = 8;
 
 /// Whether a region is being taken: the screen captured and the overlay
@@ -33,10 +33,10 @@ pub fn showing() -> bool {
 
 /// Marks the overlay as showing while this lives; `None` if it already
 /// is, from the shortcut or the tray menu.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 struct Showing;
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 impl Showing {
     fn begin() -> Option<Self> {
         SHOWING
@@ -55,7 +55,7 @@ impl Drop for Showing {
 /// What the user chose on the overlay, in the overlay's coordinates: 0, 0
 /// is the screen's top left pixel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 pub enum Pick {
     Cancel,
     /// Clicked without dragging: the window there.
@@ -66,7 +66,7 @@ pub enum Pick {
 
 /// The box between where the drag started, `from`, and the pointer, `to`,
 /// both pixels included, within a screen `width` by `height`.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 pub fn drag_rect(from: (i32, i32), to: (i32, i32), width: i32, height: i32) -> Rect {
     let clamp = |v: i32, max: i32| v.clamp(0, (max - 1).max(0));
     let (x0, x1) = (clamp(from.0, width), clamp(to.0, width));
@@ -82,7 +82,7 @@ pub fn drag_rect(from: (i32, i32), to: (i32, i32), width: i32, height: i32) -> R
 /// What releasing the button at `to` after pressing it at `from` picks: a
 /// box at least `min` pixels wide and high, else a click where it was
 /// pressed, so that a thin sliver isn't saved by a shaky click.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 pub fn pick(from: (i32, i32), to: (i32, i32), width: i32, height: i32, min: i32) -> Pick {
     let rect = drag_rect(from, to, width, height);
     if rect.width() >= min && rect.height() >= min {
@@ -94,7 +94,7 @@ pub fn pick(from: (i32, i32), to: (i32, i32), width: i32, height: i32, min: i32)
 
 /// The first of `windows`, listed from the front with their places, that
 /// holds the desktop point `(x, y)`.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 pub fn window_at<T: Copy>(windows: &[(T, Rect)], (x, y): (i32, i32)) -> Option<(T, Rect)> {
     windows
         .iter()
@@ -103,7 +103,7 @@ pub fn window_at<T: Copy>(windows: &[(T, Rect)], (x, y): (i32, i32)) -> Option<(
 }
 
 /// The size label shown with the box, e.g. "1920 x 1080".
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 pub fn size_label(rect: Rect) -> String {
     format!("{} x {}", rect.width(), rect.height())
 }
@@ -112,7 +112,7 @@ pub fn size_label(rect: Rect) -> String {
 /// `selection` on a screen `width` by `height`: below the box at its left
 /// edge, else above it, else inside its top left corner when the box fills
 /// the screen; `gap` pixels from the box and always on the screen.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 pub fn label_place(
     selection: Rect,
     label: (i32, i32),
@@ -140,7 +140,7 @@ const KNEE: f32 = 0.9;
 
 /// Highlight roll-off: `value` relative to SDR white (1.0) to 0..1, the
 /// identity up to the knee, then approaching 1 without reaching it.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 pub fn roll_off(value: f32) -> f32 {
     if value <= KNEE {
         return value.max(0.0);
@@ -156,7 +156,7 @@ const DIM: u32 = 110;
 /// scRGB) as GDI takes it (0x00RRGGBB), and `dim` with the same darkened.
 /// `white` is the scRGB value of SDR white, which shows as white; brighter
 /// pixels are rolled off by their brightest channel, which keeps their hue.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), expect(dead_code))]
 pub fn fill_preview(pixels: &[[u16; 4]], white: f32, bright: &mut [u32], dim: &mut [u32]) {
     // sRGB encoding by table, a hundredfold faster than `powf` per pixel.
     const STEPS: usize = 4096;
@@ -316,7 +316,7 @@ pub mod imp {
         let pointer = unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let mut point = POINT::default();
-            let _ = GetCursorPos(&mut point);
+            let _ = GetCursorPos(&raw mut point);
             MonitorFromPoint(point, MONITOR_DEFAULTTOPRIMARY)
         };
         // Every screen, so that a box can reach across them.
@@ -452,7 +452,7 @@ pub mod imp {
             ..Default::default()
         };
         // SAFETY: the struct's size is passed with it.
-        if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+        if !unsafe { GetMonitorInfoW(monitor, &raw mut info) }.as_bool() {
             return None;
         }
         let r = info.rcMonitor;
@@ -476,16 +476,20 @@ pub mod imp {
                 return None;
             }
             let (mut path_count, mut mode_count) = (0u32, 0u32);
-            GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut path_count, &mut mode_count)
-                .ok()
-                .ok()?;
+            GetDisplayConfigBufferSizes(
+                QDC_ONLY_ACTIVE_PATHS,
+                &raw mut path_count,
+                &raw mut mode_count,
+            )
+            .ok()
+            .ok()?;
             let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
             let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
             QueryDisplayConfig(
                 QDC_ONLY_ACTIVE_PATHS,
-                &mut path_count,
+                &raw mut path_count,
                 paths.as_mut_ptr(),
-                &mut mode_count,
+                &raw mut mode_count,
                 modes.as_mut_ptr(),
                 None,
             )
@@ -504,7 +508,7 @@ pub mod imp {
                     },
                     ..Default::default()
                 };
-                if DisplayConfigGetDeviceInfo(&mut source.header) != 0 {
+                if DisplayConfigGetDeviceInfo(&raw mut source.header) != 0 {
                     continue;
                 }
                 let name = &source.viewGdiDeviceName;
@@ -520,7 +524,8 @@ pub mod imp {
                     },
                     SDRWhiteLevel: 0,
                 };
-                if DisplayConfigGetDeviceInfo(&mut white.header) == 0 && white.SDRWhiteLevel > 0 {
+                if DisplayConfigGetDeviceInfo(&raw mut white.header) == 0 && white.SDRWhiteLevel > 0
+                {
                     // In thousandths of 80 nits, which is 1 in scRGB.
                     return Some(white.SDRWhiteLevel as f32 / 1000.0);
                 }
@@ -563,19 +568,25 @@ pub mod imp {
                     ..Default::default()
                 };
                 let mut bits = std::ptr::null_mut();
-                let bitmap =
-                    match CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0) {
-                        Ok(bitmap) if !bits.is_null() => bitmap,
-                        Ok(bitmap) => {
-                            let _ = DeleteObject(bitmap.into());
-                            let _ = DeleteDC(dc);
-                            return None;
-                        }
-                        Err(_) => {
-                            let _ = DeleteDC(dc);
-                            return None;
-                        }
-                    };
+                let bitmap = match CreateDIBSection(
+                    Some(dc),
+                    &raw const info,
+                    DIB_RGB_COLORS,
+                    &raw mut bits,
+                    None,
+                    0,
+                ) {
+                    Ok(bitmap) if !bits.is_null() => bitmap,
+                    Ok(bitmap) => {
+                        let _ = DeleteObject(bitmap.into());
+                        let _ = DeleteDC(dc);
+                        return None;
+                    }
+                    Err(_) => {
+                        let _ = DeleteDC(dc);
+                        return None;
+                    }
+                };
                 let old = SelectObject(dc, bitmap.into());
                 Some((
                     Self {
@@ -710,7 +721,7 @@ pub mod imp {
             let mut size = SIZE::default();
             // SAFETY: the font is selected into the back canvas.
             unsafe {
-                let _ = GetTextExtentPoint32W(self.back.dc, text, &mut size);
+                let _ = GetTextExtentPoint32W(self.back.dc, text, &raw mut size);
             }
             (size.cx + 2 * self.pad, size.cy + 2 * self.pad)
         }
@@ -748,8 +759,8 @@ pub mod imp {
         /// The parts of the screen the box and its label (or the hint)
         /// cover now, to be drawn again when they change.
         fn drawn(&self) -> [Rect; 2] {
-            match self.selection() {
-                Some(selection) => [
+            if let Some(selection) = self.selection() {
+                [
                     Rect {
                         left: selection.left - 1,
                         top: selection.top - 1,
@@ -757,11 +768,10 @@ pub mod imp {
                         bottom: selection.bottom + 1,
                     },
                     self.size_label(selection).1,
-                ],
-                None => {
-                    let hint = self.hint().1;
-                    [hint, hint]
-                }
+                ]
+            } else {
+                let hint = self.hint().1;
+                [hint, hint]
             }
         }
 
@@ -793,7 +803,7 @@ pub mod imp {
             // the size of the window.
             unsafe {
                 let mut ps = PAINTSTRUCT::default();
-                let hdc = BeginPaint(hwnd, &mut ps);
+                let hdc = BeginPaint(hwnd, &raw mut ps);
                 let clip = ps.rcPaint;
                 let (cw, ch) = (clip.right - clip.left, clip.bottom - clip.top);
                 let back = self.back.dc;
@@ -808,33 +818,30 @@ pub mod imp {
                     clip.top,
                     SRCCOPY,
                 );
-                match self.selection() {
-                    Some(selection) => {
-                        let _ = BitBlt(
-                            back,
-                            selection.left,
-                            selection.top,
-                            selection.width(),
-                            selection.height(),
-                            Some(self.bright.dc),
-                            selection.left,
-                            selection.top,
-                            SRCCOPY,
-                        );
-                        let frame = RECT {
-                            left: selection.left - 1,
-                            top: selection.top - 1,
-                            right: selection.right + 1,
-                            bottom: selection.bottom + 1,
-                        };
-                        FrameRect(back, &frame, HBRUSH(self.border.0.0));
-                        let (text, place) = self.size_label(selection);
-                        self.draw_label(&text, place);
-                    }
-                    None => {
-                        let (text, place) = self.hint();
-                        self.draw_label(&text, place);
-                    }
+                if let Some(selection) = self.selection() {
+                    let _ = BitBlt(
+                        back,
+                        selection.left,
+                        selection.top,
+                        selection.width(),
+                        selection.height(),
+                        Some(self.bright.dc),
+                        selection.left,
+                        selection.top,
+                        SRCCOPY,
+                    );
+                    let frame = RECT {
+                        left: selection.left - 1,
+                        top: selection.top - 1,
+                        right: selection.right + 1,
+                        bottom: selection.bottom + 1,
+                    };
+                    FrameRect(back, &raw const frame, HBRUSH(self.border.0.0));
+                    let (text, place) = self.size_label(selection);
+                    self.draw_label(&text, place);
+                } else {
+                    let (text, place) = self.hint();
+                    self.draw_label(&text, place);
                 }
                 if !hdc.is_invalid() {
                     let _ = BitBlt(
@@ -849,7 +856,7 @@ pub mod imp {
                         SRCCOPY,
                     );
                 }
-                let _ = EndPaint(hwnd, &ps);
+                let _ = EndPaint(hwnd, &raw const ps);
             }
         }
     }
@@ -1036,7 +1043,7 @@ pub mod imp {
                 ..Default::default()
             };
             // Fails harmlessly when the class exists from an earlier time.
-            RegisterClassExW(&class_info);
+            RegisterClassExW(&raw const class_info);
             let hwnd = CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
                 class,
@@ -1119,14 +1126,14 @@ pub mod imp {
             let mut quit = None;
             let mut msg = MSG::default();
             while overlay.picked.get().is_none() {
-                match GetMessageW(&mut msg, None, 0, 0).0 {
+                match GetMessageW(&raw mut msg, None, 0, 0).0 {
                     0 => {
                         quit = Some(msg.wParam.0 as i32);
                         break;
                     }
                     -1 => break,
                     _ => {
-                        DispatchMessageW(&msg);
+                        DispatchMessageW(&raw const msg);
                     }
                 }
             }

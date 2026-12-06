@@ -2,7 +2,11 @@
 //! toolbar above the list, and the overlay shown while files are dragged
 //! over the window.
 
-use super::*;
+use super::{
+    App, Color32, Entry, INPUT_EXTENSIONS, Path, PathBuf, RichText, Sense, Status, Stroke,
+    StrokeKind, Thumb, Vec2, View, dashed_outline, dragout, icons, images, input_info, startup,
+    theme, tray, watching,
+};
 
 /// The input formats, named on the empty window's drop area.
 const FORMATS: [&str; 8] = [
@@ -539,9 +543,7 @@ fn stacked_tip(
                         let button = if i == 0 && primary_first {
                             theme::primary(
                                 ui,
-                                egui::Button::new(
-                                    RichText::new(*label).color(egui::Color32::WHITE),
-                                ),
+                                egui::Button::new(RichText::new(*label).color(Color32::WHITE)),
                             )
                         } else {
                             egui::Button::new(*label)

@@ -213,17 +213,16 @@ impl<'a> Run<'a> {
             let outputs = outputs.as_ref()?;
             clipboard::pick(input, outputs, options).map(|_| (input, outputs, options))
         });
-        match last {
-            Some((input, outputs, options)) => self.copy(input, outputs, options),
-            None => {
-                let flag = if self.args.copy_file {
-                    "--copy-file"
-                } else {
-                    "--copy"
-                };
-                eprintln!("{flag}: nothing to copy");
-                false
-            }
+        if let Some((input, outputs, options)) = last {
+            self.copy(input, outputs, options)
+        } else {
+            let flag = if self.args.copy_file {
+                "--copy-file"
+            } else {
+                "--copy"
+            };
+            eprintln!("{flag}: nothing to copy");
+            false
         }
     }
 
@@ -462,7 +461,7 @@ impl Captures {
     /// folder's: the events before it in line are converted first.
     /// Converted files are kept that long only, so a long `--watch` holds
     /// few, and a later screenshot of the same name isn't taken for one.
-    const RACE: Duration = Duration::from_secs(5 * 60);
+    const RACE: Duration = Duration::from_mins(5);
 
     /// This run took the screenshot at `path`; whether it was converted
     /// already, so its original goes now.

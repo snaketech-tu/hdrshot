@@ -19,7 +19,7 @@ static DRAGGING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// Starts dragging `files` once the current frame is done. Call it while
 /// the mouse button is held, as in response to `drag_started`.
-#[cfg_attr(not(windows), allow(unused_variables))]
+#[cfg_attr(not(windows), expect(unused_variables))]
 pub(crate) fn start(files: Vec<PathBuf>) {
     #[cfg(windows)]
     {
@@ -41,7 +41,9 @@ pub(crate) fn is_dragged(path: &Path) -> bool {
 }
 
 fn dragging() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
-    DRAGGING.lock().unwrap_or_else(|e| e.into_inner())
+    DRAGGING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[cfg(windows)]
@@ -169,7 +171,7 @@ mod imp {
             unsafe { ILFree(item) };
         }
         let Some(data) = data else { return };
-        let source = &DROP_SOURCE as *const DropSource as *mut c_void;
+        let source = &raw const DROP_SOURCE as *mut c_void;
         let mut effect = 0;
         // SAFETY: `data` is a live data object, released once the files
         // are dropped, and the drop source is never freed.
@@ -179,7 +181,7 @@ mod imp {
                 data,
                 source,
                 DROPEFFECT_COPY,
-                &mut effect,
+                &raw mut effect,
             );
             release(data);
         }
@@ -194,13 +196,14 @@ mod imp {
             return None;
         }
         let count = items.len() as u32;
-        let items = items.as_ptr() as *const *const ITEMIDLIST;
+        let items = items.as_ptr().cast::<*const ITEMIDLIST>();
         let mut data: *mut c_void = std::ptr::null_mut();
         // SAFETY: plain shell calls; the array is released once it made
         // the data object.
         unsafe {
             let mut array: *mut c_void = std::ptr::null_mut();
-            if SHCreateShellItemArrayFromIDLists(count, items, &mut array) >= 0 && !array.is_null()
+            if SHCreateShellItemArrayFromIDLists(count, items, &raw mut array) >= 0
+                && !array.is_null()
             {
                 let vtbl = &**(array as *const *const ShellItemArrayVtbl);
                 let made = (vtbl.bind_to_handler)(
@@ -208,7 +211,7 @@ mod imp {
                     std::ptr::null_mut(),
                     &BHID_DataObject,
                     &IID_IDATAOBJECT,
-                    &mut data,
+                    &raw mut data,
                 );
                 release(array);
                 if made >= 0 && !data.is_null() {
@@ -219,7 +222,7 @@ mod imp {
             // relative to the desktop.
             data = std::ptr::null_mut();
             let desktop = ITEMIDLIST::default();
-            if CIDLData_CreateFromIDArray(&desktop, count, items, &mut data) < 0 {
+            if CIDLData_CreateFromIDArray(&raw const desktop, count, items, &raw mut data) < 0 {
                 return None;
             }
         }
@@ -248,8 +251,8 @@ mod imp {
         let mut point = POINT { x: 0, y: 0 };
         // SAFETY: plain Win32 calls on a window of this thread.
         unsafe {
-            GetCursorPos(&mut point);
-            ScreenToClient(window, &mut point);
+            GetCursorPos(&raw mut point);
+            ScreenToClient(window, &raw mut point);
             let position = (point.x as u16 as u32 | (point.y as u16 as u32) << 16) as LPARAM;
             PostMessageW(window, WM_MOUSEMOVE, 0, position);
             PostMessageW(window, WM_LBUTTONUP, 0, position);
@@ -300,11 +303,11 @@ mod imp {
         }
     }
 
-    unsafe extern "system" fn add_ref(_: *mut c_void) -> u32 {
+    const unsafe extern "system" fn add_ref(_: *mut c_void) -> u32 {
         1
     }
 
-    unsafe extern "system" fn query_continue_drag(
+    const unsafe extern "system" fn query_continue_drag(
         _: *mut c_void,
         escape: BOOL,
         keys: u32,
@@ -318,7 +321,7 @@ mod imp {
         }
     }
 
-    unsafe extern "system" fn give_feedback(_: *mut c_void, _: u32) -> HRESULT {
+    const unsafe extern "system" fn give_feedback(_: *mut c_void, _: u32) -> HRESULT {
         DRAGDROP_S_USEDEFAULTCURSORS
     }
 

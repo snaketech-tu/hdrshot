@@ -564,7 +564,7 @@ pub fn find_inputs(dir: &Path, recursive: bool) -> Vec<PathBuf> {
                 if recursive {
                     walk(&path, recursive, seen, out);
                 }
-            } else if input::is_scan_input(&path) {
+            } else if is_scan_input(&path) {
                 out.push(path);
             }
         }
@@ -728,7 +728,9 @@ fn write_file(
         writer.flush()?;
         // Closed before the rename, which Windows needs.
         {
-            let file = writer.into_inner().map_err(|e| e.into_error())?;
+            let file = writer
+                .into_inner()
+                .map_err(std::io::IntoInnerError::into_error)?;
             if let Some(time) = modified {
                 file.set_modified(time)?;
             }

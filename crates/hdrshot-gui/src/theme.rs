@@ -222,7 +222,7 @@ pub fn explained(
 /// the click that closes the box leaves the menu open.
 pub fn info_icon(ui: &mut egui::Ui, text: &str) -> egui::Response {
     let size = ui.spacing().interact_size.y.min(16.0);
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     let popup_id = response.id.with("info");
     let mut open = ui.data(|d| d.get_temp::<bool>(popup_id).unwrap_or(false));
     if response.clicked() {
@@ -248,11 +248,7 @@ pub fn info_icon(ui: &mut egui::Ui, text: &str) -> egui::Response {
         ui.visuals().weak_text_color()
     };
     let painter = ui.painter();
-    painter.circle_stroke(
-        rect.center(),
-        size / 2.0 - 1.0,
-        egui::Stroke::new(1.2, color),
-    );
+    painter.circle_stroke(rect.center(), size / 2.0 - 1.0, Stroke::new(1.2, color));
     let x = rect.center().x;
     painter.circle_filled(
         egui::pos2(x, rect.center().y - size * 0.2),
@@ -264,7 +260,7 @@ pub fn info_icon(ui: &mut egui::Ui, text: &str) -> egui::Response {
             egui::pos2(x, rect.center().y - size * 0.05),
             egui::pos2(x, rect.center().y + size * 0.25),
         ],
-        egui::Stroke::new(1.5, color),
+        Stroke::new(1.5, color),
     );
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     if open {
@@ -344,8 +340,8 @@ const SEGMENT_PAD: f32 = 12.0;
 fn segment_galleys<'a>(
     ui: &egui::Ui,
     labels: impl Iterator<Item = &'a str>,
-) -> Vec<std::sync::Arc<egui::Galley>> {
-    let font = egui::FontId::proportional(13.5);
+) -> Vec<Arc<egui::Galley>> {
+    let font = FontId::proportional(13.5);
     labels
         .map(|label| {
             ui.painter()
@@ -354,7 +350,7 @@ fn segment_galleys<'a>(
         .collect()
 }
 
-fn segments_width(galleys: &[std::sync::Arc<egui::Galley>]) -> f32 {
+fn segments_width(galleys: &[Arc<egui::Galley>]) -> f32 {
     galleys
         .iter()
         .map(|g| g.size().x + 2.0 * SEGMENT_PAD)
@@ -741,7 +737,7 @@ pub fn strip(ui: &mut egui::Ui, items: &[StripItem]) -> Vec<egui::Response> {
             response.id,
             (response.hovered() && enabled) || item.open,
         );
-        let corner = |first: bool, last: bool| egui::CornerRadius {
+        let corner = |first: bool, last: bool| CornerRadius {
             nw: if first { radius as u8 } else { 0 },
             sw: if first { radius as u8 } else { 0 },
             ne: if last { radius as u8 } else { 0 },

@@ -2,7 +2,7 @@
 //! settings chips, and the Convert button, which shows the progress while
 //! a batch runs.
 
-use super::*;
+use super::{App, Outcome, RichText, Sense, Vec2, credit, icons, images, ok_color, reveal, theme};
 
 impl App {
     pub(crate) fn bottom_bar(&mut self, ui: &mut egui::Ui) {
@@ -37,7 +37,7 @@ impl App {
                 match self.batch.outcome() {
                     Outcome::Done => icons::done(painter, rect.center(), 10.0, ok_color(ui)),
                     Outcome::Problem => {
-                        icons::failed(painter, rect.center(), 10.0, ui.visuals().error_fg_color)
+                        icons::failed(painter, rect.center(), 10.0, ui.visuals().error_fg_color);
                     }
                     Outcome::Nothing => icons::skipped(painter, rect.center(), 10.0, weak),
                 }

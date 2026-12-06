@@ -24,7 +24,7 @@ pub(crate) struct Hotkey {
 
 impl Hotkey {
     /// Registers `shortcut`; fails when another app has it already.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), expect(dead_code))]
     pub(crate) fn register(
         shortcut: Shortcut,
         options: Arc<Mutex<Options>>,
@@ -47,7 +47,7 @@ impl Hotkey {
 
     /// Registers `shortcut` for region screenshots: each press freezes the
     /// screen for the user to drag a box on (see `region`).
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), expect(dead_code))]
     pub(crate) fn register_region(
         shortcut: Shortcut,
         options: Arc<Mutex<Options>>,
@@ -74,7 +74,7 @@ pub(crate) struct Controller {
 }
 
 impl Controller {
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), expect(dead_code))]
     pub(crate) fn start(
         buttons: Buttons,
         options: Arc<Mutex<Options>>,

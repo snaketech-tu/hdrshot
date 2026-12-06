@@ -304,7 +304,7 @@ fn convert(p: &Planes, matrix: u8, full_range: bool, want: Want) -> (usize, Vec<
     } else {
         (16.0 * step, 219.0 * step, 224.0 * step)
     };
-    let half = (max + 1.0) / 2.0;
+    let half = f32::midpoint(max, 1.0);
     let luma = |v: u16| (f32::from(v) - y_black) / y_scale;
     let gray = || -> Vec<f32> { p.y.par_iter().map(|&v| luma(v).clamp(0.0, 1.0)).collect() };
     let Some((sx, sy)) = p.subsampling.filter(|_| want != Want::Alpha) else {

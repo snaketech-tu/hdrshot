@@ -143,17 +143,14 @@ const XMP: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="hdrshot">
 /// Writes an ISO BMFF box of type `kind` holding `parts` one after another.
 fn write_box(out: &mut impl Write, kind: &[u8; 4], parts: &[&[u8]]) -> Result<()> {
     let len: u64 = parts.iter().map(|p| p.len() as u64).sum();
-    match u32::try_from(len + 8) {
-        Ok(size) => {
-            out.write_all(&size.to_be_bytes())?;
-            out.write_all(kind)?;
-        }
-        Err(_) => {
-            // Too large for a 32-bit size: size 1 and a 64-bit size.
-            out.write_all(&1u32.to_be_bytes())?;
-            out.write_all(kind)?;
-            out.write_all(&(len + 16).to_be_bytes())?;
-        }
+    if let Ok(size) = u32::try_from(len + 8) {
+        out.write_all(&size.to_be_bytes())?;
+        out.write_all(kind)?;
+    } else {
+        // Too large for a 32-bit size: size 1 and a 64-bit size.
+        out.write_all(&1u32.to_be_bytes())?;
+        out.write_all(kind)?;
+        out.write_all(&(len + 16).to_be_bytes())?;
     }
     for part in parts {
         out.write_all(part)?;
@@ -168,7 +165,7 @@ fn encoder_threads() -> u8 {
         1
     } else {
         std::thread::available_parallelism()
-            .map_or(4, |n| n.get())
+            .map_or(4, std::num::NonZero::get)
             .clamp(1, usize::from(u8::MAX)) as u8
     }
 }
@@ -470,7 +467,7 @@ mod tests {
             }
             rest = &rest[size..];
         }
-        assert!(rest.is_empty());
+        assert_eq!(rest, []);
         assert_eq!(
             kinds,
             [b"ftyp".to_vec(), b"xml ".to_vec(), b"jxlc".to_vec()]

@@ -1,6 +1,10 @@
 //! The list of files, with their rows and menus.
 
-use super::*;
+use super::{
+    App, Batch, Color32, Command, Copied, CopyKind, Existing, Outputs, Path, PathBuf, RichText,
+    SdrOptions, Sense, Stroke, StrokeKind, THUMB_SIZE, TOAST_SECONDS, Thumb, Update, Vec2, convert,
+    discord_copy_hint, dragout, icons, images, previews, theme,
+};
 
 impl App {
     pub(crate) fn failed(&self) -> Vec<usize> {
@@ -894,7 +898,7 @@ pub(crate) fn row_menu(
 pub(crate) fn status_icon(ui: &mut egui::Ui, status: &Status) {
     let size = Vec2::splat(20.0);
     let radius = 9.0;
-    if let Status::Converting = status {
+    if matches!(status, Status::Converting) {
         ui.add_sized(
             size,
             egui::Spinner::new().size(16.0).color(theme::accent(ui)),

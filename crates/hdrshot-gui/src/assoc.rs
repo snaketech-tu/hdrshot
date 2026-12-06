@@ -38,7 +38,7 @@ pub enum Outcome {
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     Done,
     /// The system's settings were opened for the user to confirm.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), expect(dead_code))]
     Confirm,
 }
 
