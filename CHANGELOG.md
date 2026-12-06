@@ -53,6 +53,12 @@
 
 ### Fixed
 
+- The copy for Discord (Copy for Discord, dragging a row out, `--copy`)
+  had the same name as the saved HDR file, such as `shot_hdr.png`, but
+  lacks the `cICP` chunk most HDR viewers need, so pasted or dropped into a
+  folder it looked like an HDR file that viewers show in SDR. It is now
+  named `shot_hdr_discord.png`, and the note after copying says it is the
+  version for Discord (#74).
 - After saving, each file is checked to be on disk and not empty before
   it is reported as saved.
 - Files under 0.1 MB showed as "0.0 MB"; they now show in KB.

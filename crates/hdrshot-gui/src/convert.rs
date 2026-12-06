@@ -159,7 +159,7 @@ fn discord_path(hdr: &Path) -> PathBuf {
     hdr.hash(&mut hasher);
     discord_dir()
         .join(format!("{:016x}", hasher.finish()))
-        .join(hdr.with_extension("png").file_name().unwrap_or_default())
+        .join(share::discord_name(hdr))
 }
 
 /// The Discord PNG of the HDR output `hdr`, if made since `hdr` was last
@@ -268,7 +268,8 @@ pub fn copy_original(
         .map_err(|e| e.to_string())
         // Already without its cICP chunk.
         .and_then(|png| {
-            share::clipboard_file(&format!("{stem}.png"), &png, false).map_err(|e| e.to_string())
+            share::clipboard_file(&format!("{stem}_discord.png"), &png, false)
+                .map_err(|e| e.to_string())
         });
     match made {
         Ok(copy) => copy_file(clipboard, input, copy, true),
@@ -303,7 +304,20 @@ fn copy_file(clipboard: &SharedClipboard, input: &Path, copy: PathBuf, hdr: bool
             }),
         }
     } else {
-        Copied::from(format!("Copied {name} to the clipboard"))
+        Copied::from(copied_message(&name, hdr))
+    }
+}
+
+/// What a toast says about a copy: for an HDR one, that it is the version
+/// made for Discord, so nobody takes it for the saved HDR file.
+fn copied_message(name: &str, hdr: bool) -> String {
+    if hdr {
+        format!(
+            "Copied {name}, the version for Discord. Use the saved file for other apps: \
+             most HDR viewers show this copy in SDR."
+        )
+    } else {
+        format!("Copied {name} to the clipboard")
     }
 }
 

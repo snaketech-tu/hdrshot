@@ -118,7 +118,9 @@ preview's file details say whether a file carries HDR.
   is copied to the clipboard as a file, so pasting it into Discord, a
   browser upload or a folder gives the full file. Each converted image also
   has its own **Copy for Discord** button. The copy leaves out the `cICP`
-  chunk, which makes Discord turn HDR images yellow (see
+  chunk, which makes Discord turn HDR images yellow, and is named like
+  `shot_hdr_discord.png`, so a copy pasted or dropped into a folder can't
+  be mistaken for the saved HDR file, which most HDR viewers need (see
   [Sharing on Discord](../README.md#sharing-on-discord)). When the copy is larger than
   Discord's 10 MB upload limit, the app offers **Copy a smaller version**,
   which copies it at 1440p, or 1080p or 720p if needed, so it fits. The

@@ -1410,12 +1410,16 @@ mod clipboard {
         let is_png = png
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("png"));
-        let name = png
-            .with_extension("png")
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
+        // An HDR copy lacks the cICP chunk most viewers need, so it is
+        // named as Discord's, never like the saved HDR file.
+        let name = if hdr {
+            share::discord_name(png)
+        } else {
+            png.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        };
         let (bytes, size) = if is_png {
             let bytes = std::fs::read(png).map_err(|e| format!("{}: {e}", png.display()))?;
             let size = if hdr {

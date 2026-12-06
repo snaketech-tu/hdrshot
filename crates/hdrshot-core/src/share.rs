@@ -17,6 +17,15 @@ pub struct Smaller {
     pub height: u32,
 }
 
+/// The file name of the copy for Discord of the HDR file `path`, e.g.
+/// `shot_hdr_discord.png` for `shot_hdr.avif`. The copy lacks the `cICP`
+/// chunk most HDR viewers need, so it never takes the name of a saved HDR
+/// file: dropped or pasted into a folder, it can't pass for one.
+pub fn discord_name(path: &Path) -> String {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    format!("{stem}_discord.png")
+}
+
 /// Writes `png` to a temporary folder that only ever holds the latest copy,
 /// as `name`, and returns its path. An HDR PNG loses its `cICP` chunk
 /// first (see [`crate::for_discord`]).
@@ -162,6 +171,18 @@ mod tests {
         assert!(!hdr.windows(4).any(|w| w == b"cICP"));
         let kept = std::fs::read(clipboard_file("b.png", &png, false).unwrap()).unwrap();
         assert_eq!(kept, png);
+    }
+
+    #[test]
+    fn discord_copies_have_their_own_name() {
+        assert_eq!(
+            discord_name(Path::new("a/shot_hdr.png")),
+            "shot_hdr_discord.png"
+        );
+        assert_eq!(
+            discord_name(Path::new("shot_hdr.avif")),
+            "shot_hdr_discord.png"
+        );
     }
 
     #[test]
