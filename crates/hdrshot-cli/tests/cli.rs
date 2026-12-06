@@ -406,3 +406,20 @@ fn dry_run_lists_the_files_without_writing() {
     assert!(stdout.contains("the original is kept"), "{stdout}");
     assert_eq!(files(&dir), ["shot.jxr"]);
 }
+
+#[test]
+fn info_says_whether_a_file_is_hdr() {
+    let dir = temp_dir("info");
+    let shot = with_shot(&dir, "shot.jxr");
+    let out = hdrshot(args!["--both", &shot]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let (hdr, sdr) = (dir.join("shot_hdr.png"), dir.join("shot_sdr.png"));
+    let out = hdrshot(args!["--info", &hdr, &sdr]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("shot_hdr.png: HDR · PNG · PQ (BT.2100)"), "{stdout}");
+    assert!(stdout.contains("Shown in HDR by Windows Photos"), "{stdout}");
+    assert!(stdout.contains("shot_sdr.png: SDR · PNG"), "{stdout}");
+    // Nothing new was written.
+    assert_eq!(files(&dir), ["shot.jxr", "shot_hdr.png", "shot_sdr.png"]);
+}

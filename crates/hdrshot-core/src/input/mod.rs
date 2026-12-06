@@ -130,6 +130,12 @@ impl InputFormat {
     }
 }
 
+/// Whether the ISOBMFF file (AVIF, HEIF) in `bytes` lists `brand`, such as
+/// `tmap` for a gain map.
+pub fn has_brand(bytes: &[u8], brand: &[u8; 4]) -> bool {
+    isobmff::brands(bytes).iter().any(|b| b == brand)
+}
+
 /// Whether `path` has the extension of a format that can be converted.
 pub fn is_supported(path: &Path) -> bool {
     InputFormat::from_path(path).is_some()

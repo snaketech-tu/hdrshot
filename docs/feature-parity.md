@@ -31,6 +31,7 @@ feature lives when it isn't a saved setting.
 | What gets saved for an image, without converting | `--dry-run` | "What gets saved" under Output and under Screenshots in Settings |
 | Format settings no output uses | A warning, e.g. for `--jpeg-quality` without an SDR JPEG | Shown only under the formats made |
 | Images that are only black | A warning, and `"black"` in `--json` | The row and the screenshot note say so |
+| Whether a file is HDR, how, and its peak | `--info` | The line under the large preview |
 | Where each HDR format shows in HDR | `docs/desktop-app.md` table | Under the HDR format choice |
 | Largest output height | `--max-height` | Size, above the Convert button (for the session) |
 | Limit HDR peak | `--hdr-peak` | Fine-tuning (for the session) |

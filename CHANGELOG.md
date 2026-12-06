@@ -24,6 +24,12 @@
   happens to the original; under Screenshots, the same for a screenshot.
   On the command line, `--dry-run` lists the files each input would get,
   and whether they exist already, without writing anything.
+- **Is my file HDR?** The large preview now says what the file made from
+  an image is, for example "shot_hdr.png: HDR · PNG · PQ (BT.2100), 16-bit
+  · peak 913 nits", and warns when some viewers will show it in SDR (a PNG
+  without cICP). When a viewer shows SDR, this tells whether the viewer or
+  the file is the cause. On the command line, `--info` says the same about
+  any image, including hdrshot's own outputs, also as `--json`.
 - The Screenshots view says what new screenshots are saved as, with a link
   to change it.
 

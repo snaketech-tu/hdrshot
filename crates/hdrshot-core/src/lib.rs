@@ -23,6 +23,7 @@ pub mod color;
 pub mod decode;
 pub mod encode;
 pub mod icc;
+pub mod inspect;
 pub mod input;
 pub mod jxl;
 pub mod resize;

@@ -49,6 +49,13 @@ struct Args {
     #[arg(long)]
     both: bool,
 
+    /// Say what each input file is instead of converting it: its format,
+    /// whether it is HDR and how (PQ, HLG, gain map), its peak brightness,
+    /// where its format shows in HDR and anything that makes viewers show
+    /// it in SDR. Works on hdrshot's outputs too.
+    #[arg(long)]
+    info: bool,
+
     /// Show what would be saved for each input, with each file's type and
     /// whether it already exists, and what happens to the original, without
     /// writing anything. Screenshots, --watch and --copy are skipped.
@@ -476,6 +483,9 @@ fn main() -> ExitCode {
     // converted once.
     let mut seen = HashSet::new();
     files.retain(|file| seen.insert(file.canonicalize().unwrap_or_else(|_| file.clone())));
+    if args.info {
+        return print_info(&files, &args, missing);
+    }
     let conflicts = hdrshot_core::output_conflicts(&files, &options);
     if args.dry_run {
         for (input, conflict) in files.iter().zip(&conflicts) {
@@ -685,6 +695,56 @@ fn last_output(outputs: &Outputs) -> Option<PathBuf> {
 /// What to say when a screenshot was taken while Windows had HDR off.
 const HDR_OFF: &str = "HDR is off on this screen, so the screenshot is SDR. Turn on HDR in \
                        Windows display settings for an HDR screenshot.";
+
+/// --info: says what each of `files` is. Fails if any can't be read.
+fn print_info(files: &[PathBuf], args: &Args, missing: bool) -> ExitCode {
+    let mut failed = missing;
+    for file in files {
+        match hdrshot_core::inspect::inspect(file) {
+            Ok(info) if args.json => {
+                let warnings: Vec<String> = info.warnings.iter().map(|w| json(w)).collect();
+                let number = |n: Option<f32>| n.map_or("null".to_owned(), |n| n.round().to_string());
+                println!(
+                    "{{\"input\":{},\"format\":{},\"width\":{},\"height\":{},\"hdr\":{},\"encoding\":{},\"peak_nits\":{},\"stated_peak_nits\":{},\"warnings\":[{}]}}",
+                    json(&file.display().to_string()),
+                    json(info.format),
+                    info.width,
+                    info.height,
+                    info.hdr,
+                    json(&info.encoding),
+                    number(info.peak_nits),
+                    number(info.stated_peak_nits),
+                    warnings.join(",")
+                );
+            }
+            Ok(info) => {
+                println!("{}: {}", file.display(), info.summary());
+                println!("  {} × {}", info.width, info.height);
+                if let Some(stated) = info.stated_peak_nits {
+                    println!("  says its brightest pixel is {} nits (cLLI)", stated.round());
+                }
+                let format = HdrFormat::ALL
+                    .into_iter()
+                    .find(|f| info.hdr && info.format.ends_with(f.name()));
+                if let Some(format) = format.filter(|_| info.warnings.is_empty()) {
+                    println!("  {}", format.shows_hdr_in());
+                }
+                for warning in &info.warnings {
+                    println!("  warning: {warning}");
+                }
+            }
+            Err(e) => {
+                report_error(args, file, &e.to_string());
+                failed = true;
+            }
+        }
+    }
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
 
 /// What --dry-run says about `input`: each file it would get, with its
 /// type and whether it exists already, and what happens to the original.
