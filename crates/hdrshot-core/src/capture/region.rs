@@ -321,24 +321,7 @@ pub mod imp {
         };
         let parts: Vec<Part> = screens
             .iter()
-            .map(|(frame, monitor)| {
-                let white = if frame.hdr {
-                    sdr_white(*monitor).unwrap_or(DEFAULT_SDR_WHITE)
-                } else {
-                    // Windows composes an SDR screen with white at 1.
-                    1.0
-                };
-                let count = frame.pixels.len();
-                let (mut bright, mut dim) = (vec![0; count], vec![0; count]);
-                fill_preview(&frame.pixels, white, &mut bright, &mut dim);
-                Part {
-                    bounds: frame.bounds(),
-                    hdr: frame.hdr,
-                    bright,
-                    dim,
-                    pointer: *monitor == pointer,
-                }
-            })
+            .map(|(frame, monitor)| preview_part(frame, *monitor, pointer))
             .collect();
         let (frames, monitors): (Vec<Frame>, Vec<HMONITOR>) = screens.into_iter().unzip();
         let Some(frame) = stitch(frames) else {
@@ -357,37 +340,7 @@ pub mod imp {
             Err(e) => return Some(Err(e)),
         };
         drop(showing);
-        let (left, top) = (frame.left, frame.top);
-        let (part, window, area) = match picked {
-            Pick::Cancel => return None,
-            Pick::Area(rect) => {
-                let rect = Rect {
-                    left: rect.left + left,
-                    top: rect.top + top,
-                    right: rect.right + left,
-                    bottom: rect.bottom + top,
-                };
-                let center = (rect.left + rect.width() / 2, rect.top + rect.height() / 2);
-                let window = window_at(&windows, center).map(|(window, _)| window);
-                (Some(rect), window, Area::Region)
-            }
-            Pick::Point(x, y) => {
-                let point = (x + left, y + top);
-                let found = window_at(&windows, point);
-                let window = found.map(|(window, _)| window);
-                // The screen clicked on, which is taken when the window
-                // fills it or no window is there.
-                let screen = screens
-                    .iter()
-                    .map(|&(bounds, _)| bounds)
-                    .find(|r| window_at(&[((), *r)], point).is_some())
-                    .unwrap_or_else(|| frame.bounds());
-                match found.and_then(|(_, rect)| window_area(rect, screen)) {
-                    Some(rect) => (Some(rect), window, Area::Window),
-                    None => (Some(screen), window, Area::Screen),
-                }
-            }
-        };
+        let (part, window, area) = picked_area(picked, &frame, &windows, &screens)?;
         let cut = part.and_then(|rect| frame.crop(rect)).map(|mut cut| {
             // HDR when a screen it shows was.
             let bounds = cut.bounds();
@@ -415,6 +368,67 @@ pub mod imp {
     /// The app windows that show on the desktop and where, from the front
     /// back, leaving out those the pointer clicks through, such as a
     /// game's overlay.
+    /// One screen's overlay: its picture bright and dimmed.
+    fn preview_part(frame: &Frame, monitor: HMONITOR, pointer: HMONITOR) -> Part {
+        let white = if frame.hdr {
+            sdr_white(monitor).unwrap_or(DEFAULT_SDR_WHITE)
+        } else {
+            // Windows composes an SDR screen with white at 1.
+            1.0
+        };
+        let count = frame.pixels.len();
+        let (mut bright, mut dim) = (vec![0; count], vec![0; count]);
+        fill_preview(&frame.pixels, white, &mut bright, &mut dim);
+        Part {
+            bounds: frame.bounds(),
+            hdr: frame.hdr,
+            bright,
+            dim,
+            pointer: monitor == pointer,
+        }
+    }
+
+    /// The part of the desktop `picked` stands for, the window there and
+    /// what kind of shot it is; `None` when cancelled.
+    fn picked_area(
+        picked: Pick,
+        frame: &Frame,
+        windows: &[(HWND, Rect)],
+        screens: &[(Rect, bool)],
+    ) -> Option<(Option<Rect>, Option<HWND>, Area)> {
+        let (left, top) = (frame.left, frame.top);
+        match picked {
+            Pick::Cancel => None,
+            Pick::Area(rect) => {
+                let rect = Rect {
+                    left: rect.left + left,
+                    top: rect.top + top,
+                    right: rect.right + left,
+                    bottom: rect.bottom + top,
+                };
+                let center = (rect.left + rect.width() / 2, rect.top + rect.height() / 2);
+                let window = window_at(windows, center).map(|(window, _)| window);
+                Some((Some(rect), window, Area::Region))
+            }
+            Pick::Point(x, y) => {
+                let point = (x + left, y + top);
+                let found = window_at(windows, point);
+                let window = found.map(|(window, _)| window);
+                // The screen clicked on, which is taken when the window
+                // fills it or no window is there.
+                let screen = screens
+                    .iter()
+                    .map(|&(bounds, _)| bounds)
+                    .find(|r| window_at(&[((), *r)], point).is_some())
+                    .unwrap_or_else(|| frame.bounds());
+                match found.and_then(|(_, rect)| window_area(rect, screen)) {
+                    Some(rect) => Some((Some(rect), window, Area::Window)),
+                    None => Some((Some(screen), window, Area::Screen)),
+                }
+            }
+        }
+    }
+
     fn shown_windows() -> Vec<(HWND, Rect)> {
         unsafe extern "system" fn add(window: HWND, list: LPARAM) -> BOOL {
             // SAFETY: `list` is the vector below, borrowed for the call.
@@ -1017,14 +1031,26 @@ pub mod imp {
         }
     }
 
-    /// Makes the overlay window and runs it until the user chooses.
-    unsafe fn run(
-        frame: &Frame,
-        (monitors, layout, hint_area): (Vec<HMONITOR>, Vec<Rect>, Rect),
-        front: HWND,
-        (bright, dim, mut back): (Canvas, Canvas, Canvas),
-    ) -> Option<Pick> {
-        let (width, height) = (frame.width as i32, frame.height as i32);
+    /// Handles the thread's messages until the user chooses. The code to
+    /// quit with, if a quit message came first.
+    unsafe fn pump_until_picked(overlay: &Overlay) -> Option<i32> {
+        let mut msg = MSG::default();
+        while overlay.picked.get().is_none() {
+            // SAFETY: `msg` lives for both calls.
+            match unsafe { GetMessageW(&raw mut msg, None, 0, 0) }.0 {
+                0 => return Some(msg.wParam.0 as i32),
+                -1 => return None,
+                _ => {
+                    // SAFETY: as above.
+                    unsafe { DispatchMessageW(&raw const msg) };
+                }
+            }
+        }
+        None
+    }
+
+    /// Makes the overlay's window over `frame`, not shown yet.
+    unsafe fn create_window(frame: &Frame) -> Option<HWND> {
         // SAFETY: see `show`.
         unsafe {
             let instance = HINSTANCE(GetModuleHandleW(PCWSTR::null()).ok()?.0);
@@ -1046,8 +1072,8 @@ pub mod imp {
                 WS_POPUP,
                 frame.left,
                 frame.top,
-                width,
-                height,
+                frame.width as i32,
+                frame.height as i32,
                 None,
                 None,
                 Some(instance),
@@ -1062,6 +1088,21 @@ pub mod imp {
                 (&raw const off).cast(),
                 size_of::<BOOL>() as u32,
             );
+            Some(hwnd)
+        }
+    }
+
+    /// Makes the overlay window and runs it until the user chooses.
+    unsafe fn run(
+        frame: &Frame,
+        (monitors, layout, hint_area): (Vec<HMONITOR>, Vec<Rect>, Rect),
+        front: HWND,
+        (bright, dim, mut back): (Canvas, Canvas, Canvas),
+    ) -> Option<Pick> {
+        let (width, height) = (frame.width as i32, frame.height as i32);
+        // SAFETY: see `show`.
+        unsafe {
+            let hwnd = create_window(frame)?;
             let dpi = match GetDpiForWindow(hwnd) {
                 0 => 96,
                 dpi => dpi as i32,
@@ -1118,20 +1159,7 @@ pub mod imp {
             overlay.watch_focus.set(true);
             // Until the user chooses. Other messages for the thread, such
             // as the shortcut pressed again, are dropped.
-            let mut quit = None;
-            let mut msg = MSG::default();
-            while overlay.picked.get().is_none() {
-                match GetMessageW(&raw mut msg, None, 0, 0).0 {
-                    0 => {
-                        quit = Some(msg.wParam.0 as i32);
-                        break;
-                    }
-                    -1 => break,
-                    _ => {
-                        DispatchMessageW(&raw const msg);
-                    }
-                }
-            }
+            let quit = pump_until_picked(&overlay);
             let _ = KillTimer(Some(hwnd), TIMER_ID);
             let _ = ReleaseCapture();
             // Not when the user switched to another window, which cancels.

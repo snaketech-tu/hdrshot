@@ -4,38 +4,55 @@
 
 use tray::{Tray, TrayEvent, WatchItem};
 
-use super::{App, Outcome, folder_name, startup, theme, tray};
+use super::{App, Outcome, Visibility, folder_name, startup, theme, tray};
+
+/// The tray icon, while hdrshot keeps running with its window closed.
+pub(crate) enum TrayIcon {
+    Off,
+    Shown(Tray),
+    /// It couldn't be added; not tried again until restart.
+    Failed,
+}
+
+impl TrayIcon {
+    pub(crate) const fn get(&self) -> Option<&Tray> {
+        match self {
+            Self::Shown(tray) => Some(tray),
+            Self::Off | Self::Failed => None,
+        }
+    }
+}
 
 impl App {
     /// Adds or removes the tray icon to match the settings, keeps its
     /// tooltip and menu up to date and acts on what the user did with it.
     pub(crate) fn sync_tray(&mut self, ctx: &egui::Context) {
         if !self.settings.tray {
-            self.tray = None;
-        } else if self.tray.is_none() && !self.tray_failed {
-            self.tray = Tray::new(self.tray_events.0.clone(), ctx.clone());
-            self.tray_failed = self.tray.is_none();
+            self.tray = TrayIcon::Off;
+        } else if matches!(self.tray, TrayIcon::Off) {
+            self.tray = Tray::new(self.events.clone()).map_or(TrayIcon::Failed, TrayIcon::Shown);
         }
         // With no icon to open it from, the window can't stay hidden.
-        if self.hidden && self.tray.is_none() {
+        if self.in_tray() && self.tray.get().is_none() {
             self.show_window(ctx);
-        }
-        let events: Vec<_> = self.tray_events.1.try_iter().collect();
-        for event in events {
-            match event {
-                TrayEvent::Open => self.show_window(ctx),
-                TrayEvent::TogglePause => self.watch_paused = !self.watch_paused,
-                TrayEvent::Screenshot => self.screenshot_from_tray(ctx),
-                TrayEvent::RegionScreenshot => self.region_from_tray(ctx),
-                TrayEvent::Quit => self.quit = true,
-            }
         }
         // A question about files that exist already needs the window.
-        if self.hidden && self.asking.is_some() {
+        if self.in_tray() && self.asking.is_some() {
             self.show_window(ctx);
         }
-        if let Some(tray) = &self.tray {
+        if let Some(tray) = self.tray.get() {
             tray.update(&self.tray_tip(), self.watch_item());
+        }
+    }
+
+    /// Does what the user chose on the tray icon.
+    pub(crate) fn on_tray(&mut self, event: TrayEvent, ctx: &egui::Context) {
+        match event {
+            TrayEvent::Open => self.show_window(ctx),
+            TrayEvent::TogglePause => self.watch.toggle_pause(),
+            TrayEvent::Screenshot => self.screenshot_from_tray(ctx),
+            TrayEvent::RegionScreenshot => self.region_from_tray(ctx),
+            TrayEvent::Quit => self.visibility = Visibility::Quitting,
         }
     }
 
@@ -46,7 +63,7 @@ impl App {
             return format!("hdrshot: converting {current} of {}", self.batch.total);
         }
         match (&self.settings.watch_dir, self.settings.watch) {
-            (Some(_), true) if self.watch_paused => "hdrshot: watching paused".to_owned(),
+            (Some(_), true) if self.watch.is_paused() => "hdrshot: watching paused".to_owned(),
             (Some(dir), true) => format!("hdrshot: watching {}", folder_name(dir)),
             _ => "hdrshot".to_owned(),
         }
@@ -55,7 +72,7 @@ impl App {
     fn watch_item(&self) -> WatchItem {
         if !self.settings.watch || self.settings.watch_dir.is_none() {
             WatchItem::None
-        } else if self.watch_paused {
+        } else if self.watch.is_paused() {
             WatchItem::Resume
         } else {
             WatchItem::Pause
@@ -64,7 +81,7 @@ impl App {
 
     /// Shows the window, hidden in the tray or minimized, in front.
     pub(crate) fn show_window(&mut self, ctx: &egui::Context) {
-        self.hidden = false;
+        self.visibility = Visibility::Shown;
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -73,12 +90,12 @@ impl App {
     /// The window was closed and hidden; the first time, a notification
     /// says where hdrshot went.
     pub(crate) fn hidden_in_tray(&mut self) {
-        self.hidden = true;
+        self.visibility = Visibility::InTray;
         self.viewer = None;
         if self.settings.tray_note_shown {
             return;
         }
-        let Some(tray) = &self.tray else { return };
+        let Some(tray) = self.tray.get() else { return };
         let what = match (&self.settings.watch_dir, self.settings.watch) {
             (Some(dir), true) => format!(
                 "It keeps converting new images saved in {}. ",
@@ -99,8 +116,8 @@ impl App {
     /// Says how the batch that just finished went with a notification,
     /// if the window is hidden or in the background.
     pub(crate) fn notify_batch(&self, ctx: &egui::Context) {
-        let Some(tray) = &self.tray else { return };
-        let background = self.hidden || !ctx.input(|i| i.focused);
+        let Some(tray) = self.tray.get() else { return };
+        let background = self.in_tray() || !ctx.input(|i| i.focused);
         if !background || !self.settings.notify || self.batch.outcome() == Outcome::Nothing {
             return;
         }

@@ -22,6 +22,10 @@ use crate::run::{Run, Shots};
 /// AVIF, Ultra HDR JPEG or JPEG XL and tone-mapped SDR PNG or JPEG files.
 #[derive(Parser, Debug)]
 #[command(version, about)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a command-line switch"
+)]
 struct Args {
     /// Input images or folders. Wildcards such as *.jxr also work in cmd and
     /// PowerShell. Folders are searched for .jxr, .exr, .hdr, .jxl and .heic

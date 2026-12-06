@@ -3,7 +3,7 @@
 
 use super::{
     App, AvifOptions, COPY_FILE_HINT, ConvertOptions, Deserialize, Entry, Existing, HdrFormat,
-    Naming, NamingError, Output, OutputKind, Path, PathBuf, Precision, RECYCLE_BIN, RichText,
+    Naming, NamingError, Output, OutputKind, Page, Path, PathBuf, Precision, RECYCLE_BIN, RichText,
     SdrFormat, SdrOptions, Serialize, Vec2, View, assoc, discord_copy_hint, folder_name, icons,
     output_kind, screenshot, theme, tray, watching, window,
 };
@@ -114,7 +114,7 @@ impl App {
                 )
                 .clicked()
         {
-            self.settings_open = true;
+            self.page = Page::Settings;
         }
     }
 
@@ -129,7 +129,7 @@ impl App {
             .fixed_pos(screen.min + Vec2::new(offset, 0.0))
             .constrain(false)
             .fade_in(false)
-            .interactable(self.settings_open)
+            .interactable(self.settings_shown())
             .show(ctx, |ui| {
                 ui.set_opacity(shown);
                 frame.show(ui, |ui| {
@@ -147,7 +147,7 @@ impl App {
                 .on_hover_text("Back to the files (Esc)")
                 .clicked()
             {
-                self.settings_open = false;
+                self.page = Page::Main;
             }
             ui.add_space(2.0);
             ui.label(RichText::new("Settings").font(theme::semibold(18.0)));
@@ -319,7 +319,7 @@ impl App {
                 "Full 16-bit",
                 on(s.output.hdr().and_then(HdrFormat::precision) == Some(Precision::Full)),
             ),
-            ("Watch folder", on(self.watching.is_some())),
+            ("Watch folder", on(self.watch.watching().is_some())),
         ];
         if screenshot::SUPPORTED {
             list.extend([

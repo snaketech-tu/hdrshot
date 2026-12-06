@@ -288,7 +288,7 @@ impl App {
             }
             // Flash the taskbar button (bounce the Dock icon on macOS) if
             // the user switched to something else meanwhile.
-            if !quiet && !self.hidden && !ctx.input(|i| i.focused) {
+            if !quiet && !self.in_tray() && !ctx.input(|i| i.focused) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
                     egui::UserAttentionType::Informational,
                 ));

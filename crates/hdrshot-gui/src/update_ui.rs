@@ -1,36 +1,35 @@
 //! The update check: its button, dialog and background work.
 
-use super::{App, Color32, RichText, SETTINGS_KEY, Sense, Stroke, Vec2, storage, theme, update};
+use super::{
+    App, AppEvent, Color32, RichText, SETTINGS_KEY, Sense, Stroke, Vec2, storage, theme, update,
+};
 
 /// How long hdrshot waits between the checks it makes by itself, in
 /// seconds: a week.
 const CHECK_INTERVAL: u64 = 7 * 24 * 60 * 60;
 
 impl App {
-    pub(crate) fn check_for_updates(&mut self, ctx: &egui::Context) {
+    pub(crate) fn check_for_updates(&mut self) {
         self.update = Update::Checking;
-        self.start_check(false, ctx);
+        self.start_check(false);
     }
 
     /// Looks for a newer version if the last check was a week ago, unless
     /// the user turned that off. Only a newer version is reported: the
     /// footer link then offers it.
-    pub(crate) fn weekly_update_check(&self, ctx: &egui::Context) {
+    pub(crate) fn weekly_update_check(&self) {
         if self.settings.update_check && check_due(self.settings.last_update_check, unix_now()) {
-            self.start_check(true, ctx);
+            self.start_check(true);
         }
     }
 
-    fn start_check(&self, quiet: bool, ctx: &egui::Context) {
-        let sender = self.updates.0.clone();
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let _ = sender.send(UpdateMessage::Checked(update::check(), quiet));
-            ctx.request_repaint();
+    fn start_check(&self, quiet: bool) {
+        self.events.in_background(move || {
+            AppEvent::Update(UpdateMessage::Checked(update::check(), quiet))
         });
     }
 
-    pub(crate) fn install_update(&mut self, ctx: &egui::Context) {
+    pub(crate) fn install_update(&mut self) {
         let Update::Available { releases, .. } = std::mem::take(&mut self.update) else {
             return;
         };
@@ -38,11 +37,8 @@ impl App {
             return;
         };
         self.update = Update::Installing(releases);
-        let sender = self.updates.0.clone();
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let _ = sender.send(UpdateMessage::Installed(update::install(&download)));
-            ctx.request_repaint();
+        self.events.in_background(move || {
+            AppEvent::Update(UpdateMessage::Installed(update::install(&download)))
         });
     }
 
@@ -52,53 +48,51 @@ impl App {
         std::process::exit(0)
     }
 
-    pub(crate) fn receive_update(&mut self, ctx: &egui::Context) {
-        while let Ok(message) = self.updates.1.try_recv() {
-            if let UpdateMessage::Checked(Ok(_), _) = message {
-                self.settings.last_update_check = unix_now();
+    pub(crate) fn on_update(&mut self, message: UpdateMessage, ctx: &egui::Context) {
+        if let UpdateMessage::Checked(Ok(_), _) = message {
+            self.settings.last_update_check = unix_now();
+        }
+        match message {
+            // A check of its own says nothing unless it finds a newer
+            // version, and leaves an open dialog alone.
+            UpdateMessage::Checked(Ok(update::Checked::Newer(releases)), true) => {
+                if matches!(self.update, Update::Idle) {
+                    self.update = Update::Found(releases);
+                }
             }
-            match message {
-                // A check of its own says nothing unless it finds a newer
-                // version, and leaves an open dialog alone.
-                UpdateMessage::Checked(Ok(update::Checked::Newer(releases)), true) => {
-                    if matches!(self.update, Update::Idle) {
-                        self.update = Update::Found(releases);
-                    }
+            UpdateMessage::Checked(_, true) => {}
+            UpdateMessage::Checked(Ok(update::Checked::UpToDate), false) => {
+                self.update = Update::Idle;
+                let text = format!("hdrshot {} is the latest version", update::CURRENT);
+                self.show_toast(text, ctx);
+            }
+            UpdateMessage::Checked(Ok(update::Checked::Newer(releases)), false) => {
+                self.update = Update::Available {
+                    releases,
+                    error: None,
+                };
+            }
+            UpdateMessage::Checked(Err(e), false) => {
+                self.update = Update::Idle;
+                self.show_toast(e, ctx);
+            }
+            UpdateMessage::Installed(Ok(update::Installed::Restart(exe))) => {
+                if matches!(update::restart(&exe), Ok(())) {
+                    self.quit()
                 }
-                UpdateMessage::Checked(_, true) => {}
-                UpdateMessage::Checked(Ok(update::Checked::UpToDate), false) => {
-                    self.update = Update::Idle;
-                    let text = format!("hdrshot {} is the latest version", update::CURRENT);
-                    self.show_toast(text, ctx);
-                }
-                UpdateMessage::Checked(Ok(update::Checked::Newer(releases)), false) => {
+                self.update = Update::Idle;
+                let text = "The update is installed. Start hdrshot again to use it.";
+                self.show_toast(text.into(), ctx);
+            }
+            UpdateMessage::Installed(Ok(update::Installed::Opened)) => {
+                self.update = Update::Opened;
+            }
+            UpdateMessage::Installed(Err(e)) => {
+                if let Update::Installing(releases) = std::mem::take(&mut self.update) {
                     self.update = Update::Available {
                         releases,
-                        error: None,
+                        error: Some(e),
                     };
-                }
-                UpdateMessage::Checked(Err(e), false) => {
-                    self.update = Update::Idle;
-                    self.show_toast(e, ctx);
-                }
-                UpdateMessage::Installed(Ok(update::Installed::Restart(exe))) => {
-                    if matches!(update::restart(&exe), Ok(())) {
-                        self.quit()
-                    }
-                    self.update = Update::Idle;
-                    let text = "The update is installed. Start hdrshot again to use it.";
-                    self.show_toast(text.into(), ctx);
-                }
-                UpdateMessage::Installed(Ok(update::Installed::Opened)) => {
-                    self.update = Update::Opened;
-                }
-                UpdateMessage::Installed(Err(e)) => {
-                    if let Update::Installing(releases) = std::mem::take(&mut self.update) {
-                        self.update = Update::Available {
-                            releases,
-                            error: Some(e),
-                        };
-                    }
                 }
             }
         }
@@ -106,7 +100,6 @@ impl App {
 
     /// The release notes of a newer version, with Update and Skip.
     pub(crate) fn update_dialog(&mut self, ctx: &egui::Context) {
-        self.receive_update(ctx);
         #[derive(Clone, Copy)]
         enum Choice {
             Update,
@@ -252,7 +245,7 @@ impl App {
             }
         }
         match choice {
-            Some(Choice::Update) => self.install_update(ctx),
+            Some(Choice::Update) => self.install_update(),
             // The footer link keeps offering the new version.
             Some(Choice::Page | Choice::Skip) => {
                 self.update = match std::mem::take(&mut self.update) {
@@ -312,8 +305,7 @@ impl App {
                     error: None,
                 };
             } else {
-                let ctx = ui.ctx().clone();
-                self.check_for_updates(&ctx);
+                self.check_for_updates();
             }
         }
     }

@@ -48,30 +48,7 @@ pub fn write_hdr_jxl<W: Write>(
     }
     let transform = HdrTransform::new(image, peak_nits);
     let bits = precision.bits();
-    let max_code = ((1u32 << bits) - 1) as f32;
-    let channels = if image.alpha.is_some() { 4 } else { 3 };
-    let mut data = vec![0u8; image.pixels.len() * 2 * channels];
-    let brightest: Vec<f32> = data
-        .par_chunks_mut(2 * channels)
-        .zip(image.pixels.par_iter())
-        .map(|(out, &p)| {
-            let rgb = transform.nits(p);
-            for (i, c) in rgb.into_iter().enumerate() {
-                let code = (pq_encode(c) * max_code).round() as u16;
-                out[i * 2..i * 2 + 2].copy_from_slice(&code.to_ne_bytes());
-            }
-            rgb.into_iter().fold(0.0, f32::max)
-        })
-        .collect();
-    if let Some(alpha) = &image.alpha {
-        let max_alpha = ((1u32 << ALPHA_BITS) - 1) as f32;
-        data.par_chunks_mut(8)
-            .zip(alpha.par_iter())
-            .for_each(|(out, &a)| {
-                let a = (a.clamp(0.0, 1.0) * max_alpha).round() as u16;
-                out[6..].copy_from_slice(&a.to_ne_bytes());
-            });
-    }
+    let (data, brightest) = samples(image, &transform, bits);
     let stats = transform.stats(brightest);
 
     let colorspace = if image.alpha.is_some() {
@@ -139,6 +116,36 @@ const XMP: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="hdrshot">
   <rdf:Description rdf:about=""/>
  </rdf:RDF>
 </x:xmpmeta>"#;
+
+/// The image as 16-bit native-endian samples, PQ coded with `bits` of
+/// precision, and each pixel's brightest channel in nits.
+fn samples(image: &ScRgbImage, transform: &HdrTransform, bits: u32) -> (Vec<u8>, Vec<f32>) {
+    let max_code = ((1u32 << bits) - 1) as f32;
+    let channels = if image.alpha.is_some() { 4 } else { 3 };
+    let mut data = vec![0u8; image.pixels.len() * 2 * channels];
+    let brightest: Vec<f32> = data
+        .par_chunks_mut(2 * channels)
+        .zip(image.pixels.par_iter())
+        .map(|(out, &p)| {
+            let rgb = transform.nits(p);
+            for (i, c) in rgb.into_iter().enumerate() {
+                let code = (pq_encode(c) * max_code).round() as u16;
+                out[i * 2..i * 2 + 2].copy_from_slice(&code.to_ne_bytes());
+            }
+            rgb.into_iter().fold(0.0, f32::max)
+        })
+        .collect();
+    if let Some(alpha) = &image.alpha {
+        let max_alpha = ((1u32 << ALPHA_BITS) - 1) as f32;
+        data.par_chunks_mut(8)
+            .zip(alpha.par_iter())
+            .for_each(|(out, &a)| {
+                let a = (a.clamp(0.0, 1.0) * max_alpha).round() as u16;
+                out[6..].copy_from_slice(&a.to_ne_bytes());
+            });
+    }
+    (data, brightest)
+}
 
 /// Writes an ISO BMFF box of type `kind` holding `parts` one after another.
 fn write_box(out: &mut impl Write, kind: [u8; 4], parts: &[&[u8]]) -> Result<()> {

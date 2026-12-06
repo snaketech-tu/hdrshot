@@ -39,14 +39,7 @@ pub(super) fn decode(bytes: &[u8], options: InputOptions) -> Result<ScRgbImage> 
         .icc_profile
         .as_deref()
         .and_then(icc_primaries)
-        .or_else(|| {
-            Some(match color?.color_primaries {
-                1 => Primaries::BT709,
-                9 => Primaries::BT2020,
-                12 => Primaries::DISPLAY_P3,
-                _ => return None,
-            })
-        })
+        .or_else(|| Primaries::from_cicp(u8::try_from(color?.color_primaries).ok()?))
         .unwrap_or(Primaries::BT709);
     let rgba = image.to_rgba16().map_err(decode_error)?;
     let samples = rgba.data;
@@ -87,6 +80,25 @@ pub(super) fn decode(bytes: &[u8], options: InputOptions) -> Result<ScRgbImage> 
     }
 
     let mut pixels: Vec<[f32; 3]> = normalized.map(|rgb| rgb.map(srgb_decode)).collect();
+    let (map, kind) = read_gain_map(bytes, &image)?;
+    if !matches!(&kind, GainMapKind::Iso(iso) if !iso.base_is_sdr()) {
+        super::gainmap::apply(&mut pixels, width, height, &map, &kind);
+    }
+    let white = options.gain_map_white(false);
+    let mut image = to_scrgb(
+        width,
+        height,
+        pixels,
+        alpha,
+        &primaries,
+        white / SCRGB_WHITE_NITS,
+    );
+    image.sdr_white = Some(white);
+    Ok(image)
+}
+
+/// The gain map of an SDR HEIC and how to apply it: ISO 21496-1 or Apple's.
+fn read_gain_map(bytes: &[u8], image: &DecodedImage) -> Result<(GainMapImage, GainMapKind)> {
     let meta = Meta::parse(bytes).ok_or_else(|| Error::Decode("unreadable HEIF boxes".into()))?;
     let (map_id, kind) = if let Some((id, iso)) = meta.iso_gain_map(bytes) {
         (id, Some(GainMapKind::Iso(iso)))
@@ -112,21 +124,7 @@ pub(super) fn decode(bytes: &[u8], options: InputOptions) -> Result<ScRgbImage> 
             .ok_or_else(|| Error::Decode("the iPhone gain map's headroom is missing".into()))?;
         GainMapKind::Apple { headroom }
     };
-    let map = gain_map_image(&map)?;
-    if !matches!(&kind, GainMapKind::Iso(iso) if !iso.base_is_sdr()) {
-        super::gainmap::apply(&mut pixels, width, height, &map, &kind);
-    }
-    let white = options.gain_map_white(false);
-    let mut image = to_scrgb(
-        width,
-        height,
-        pixels,
-        alpha,
-        &primaries,
-        white / SCRGB_WHITE_NITS,
-    );
-    image.sdr_white = Some(white);
-    Ok(image)
+    Ok((gain_map_image(&map)?, kind))
 }
 
 /// A decoded gain map's values from 0 to 1: the luma plane of a

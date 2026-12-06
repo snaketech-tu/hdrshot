@@ -96,6 +96,14 @@ impl Cursor<'_> {
     fn u32(&mut self) -> Option<u32> {
         self.uint(4).map(|v| v as u32)
     }
+    /// An item id: 32-bit if `wide`, else 16-bit.
+    fn id(&mut self, wide: bool) -> Option<u32> {
+        if wide {
+            self.u32()
+        } else {
+            self.u16().map(u32::from)
+        }
+    }
     fn kind(&mut self) -> Option<[u8; 4]> {
         let b = self.data.get(self.at..self.at + 4)?.try_into().ok()?;
         self.at += 4;
@@ -112,66 +120,18 @@ impl Meta {
         // A full box: version and flags first.
         for (kind, body) in boxes(file, meta.start + 4..meta.end) {
             let data = &file[body.clone()];
-            let mut c = Cursor { data, at: 0 };
             match &kind {
                 b"pitm" => {
-                    let version = c.u8()?;
+                    let mut c = Cursor { data, at: 0 };
+                    m.pitm_wide = c.u8()? != 0;
                     c.at = 4;
                     m.pitm_at = body.start + 4;
-                    m.pitm_wide = version != 0;
-                    m.primary = if m.pitm_wide {
-                        c.u32()?
-                    } else {
-                        u32::from(c.u16()?)
-                    };
+                    m.primary = c.id(m.pitm_wide)?;
                 }
-                b"iinf" => {
-                    let version = c.u8()?;
-                    let skip = if version == 0 { 6 } else { 8 };
-                    for (k, infe) in boxes(file, body.start + skip..body.end) {
-                        if &k != b"infe" {
-                            continue;
-                        }
-                        let mut c = Cursor {
-                            data: &file[infe],
-                            at: 0,
-                        };
-                        let version = c.u8()?;
-                        if version < 2 {
-                            continue;
-                        }
-                        c.at = 4;
-                        let id = if version == 2 {
-                            u32::from(c.u16()?)
-                        } else {
-                            c.u32()?
-                        };
-                        c.u16()?; // protection index
-                        m.items.push((id, c.kind()?));
-                    }
-                }
-                b"iref" => {
-                    let wide = c.u8()? != 0;
-                    for (k, r) in boxes(file, body.start + 4..body.end) {
-                        let mut c = Cursor {
-                            data: &file[r],
-                            at: 0,
-                        };
-                        let id = |c: &mut Cursor| {
-                            if wide {
-                                c.u32()
-                            } else {
-                                c.u16().map(u32::from)
-                            }
-                        };
-                        let from = id(&mut c)?;
-                        let count = c.u16()?;
-                        let to = (0..count).map(|_| id(&mut c)).collect::<Option<_>>()?;
-                        m.refs.push((k, from, to));
-                    }
-                }
+                b"iinf" => m.parse_iinf(file, body)?,
+                b"iref" => m.parse_iref(file, body)?,
                 b"iprp" => {
-                    for (k, b) in boxes(file, body.clone()) {
+                    for (k, b) in boxes(file, body) {
                         match &k {
                             b"ipco" => m.properties = boxes(file, b),
                             b"ipma" => m.parse_ipma(&file[b])?,
@@ -187,16 +147,52 @@ impl Meta {
         Some(m)
     }
 
+    /// The items: their ids and types, from `infe` boxes of version 2 or 3.
+    fn parse_iinf(&mut self, file: &[u8], body: std::ops::Range<usize>) -> Option<()> {
+        let version = *file.get(body.start)?;
+        let skip = if version == 0 { 6 } else { 8 };
+        for (k, infe) in boxes(file, body.start + skip..body.end) {
+            if &k != b"infe" {
+                continue;
+            }
+            let mut c = Cursor {
+                data: &file[infe],
+                at: 0,
+            };
+            let version = c.u8()?;
+            if version < 2 {
+                continue;
+            }
+            c.at = 4;
+            let id = c.id(version != 2)?;
+            c.u16()?; // protection index
+            self.items.push((id, c.kind()?));
+        }
+        Some(())
+    }
+
+    /// The references between items, such as a gain map's to the primary.
+    fn parse_iref(&mut self, file: &[u8], body: std::ops::Range<usize>) -> Option<()> {
+        let wide = *file.get(body.start)? != 0;
+        for (k, r) in boxes(file, body.start + 4..body.end) {
+            let mut c = Cursor {
+                data: &file[r],
+                at: 0,
+            };
+            let from = c.id(wide)?;
+            let count = c.u16()?;
+            let to = (0..count).map(|_| c.id(wide)).collect::<Option<_>>()?;
+            self.refs.push((k, from, to));
+        }
+        Some(())
+    }
+
     fn parse_ipma(&mut self, data: &[u8]) -> Option<()> {
         let mut c = Cursor { data, at: 0 };
         let version = c.u8()?;
         let flags = c.uint(3)?;
         for _ in 0..c.u32()? {
-            let id = if version == 0 {
-                u32::from(c.u16()?)
-            } else {
-                c.u32()?
-            };
+            let id = c.id(version != 0)?;
             let count = c.u8()?;
             let indexes = (0..count)
                 .map(|_| {
@@ -224,17 +220,9 @@ impl Meta {
         } else {
             0
         };
-        let count = if version < 2 {
-            u32::from(c.u16()?)
-        } else {
-            c.u32()?
-        };
+        let count = c.id(version >= 2)?;
         for _ in 0..count {
-            let id = if version < 2 {
-                u32::from(c.u16()?)
-            } else {
-                c.u32()?
-            };
+            let id = c.id(version >= 2)?;
             let method = if version >= 1 {
                 (c.u16()? & 15) as u8
             } else {

@@ -22,6 +22,10 @@ pub fn version() -> String {
 /// numbers that are optional in [`ConvertOptions`].
 #[wasm_bindgen]
 #[derive(Debug, Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a flat struct that the page's JavaScript fills"
+)]
 pub struct Settings {
     pub hdr: bool,
     pub sdr: bool,

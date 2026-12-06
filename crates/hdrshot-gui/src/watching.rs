@@ -9,11 +9,44 @@ use std::time::SystemTime;
 use hdrshot_core::watch::{FolderWatch, watch_folder};
 
 use super::{
-    App, Color32, Path, PathBuf, Sense, Vec2, folder_name, gallery, ok_color, theme, tray,
+    App, AppEvent, Color32, Path, PathBuf, Sense, Vec2, folder_name, gallery, ok_color, theme, tray,
 };
 
 /// How long to wait for more files after one arrives before converting.
 const GATHER_SECONDS: f64 = 0.4;
+
+/// The watch folder's state.
+#[derive(Default)]
+pub(crate) enum Watch {
+    #[default]
+    Off,
+    On(Watching),
+    /// Paused from the header or the tray, until resumed or hdrshot
+    /// restarts.
+    Paused,
+}
+
+impl Watch {
+    pub(crate) const fn watching(&self) -> Option<&Watching> {
+        match self {
+            Self::On(watching) => Some(watching),
+            Self::Off | Self::Paused => None,
+        }
+    }
+
+    pub(crate) const fn is_paused(&self) -> bool {
+        matches!(self, Self::Paused)
+    }
+
+    /// Pauses watching, or resumes it on the next `sync_watch`.
+    pub(crate) fn toggle_pause(&mut self) {
+        *self = if self.is_paused() {
+            Self::Off
+        } else {
+            Self::Paused
+        };
+    }
+}
 
 /// The folder being watched and its watch.
 pub(crate) struct Watching {
@@ -26,26 +59,26 @@ pub(crate) struct Watching {
 impl App {
     /// Starts or stops watching to match the settings and the pause.
     pub(crate) fn sync_watch(&mut self, ctx: &egui::Context) {
-        if !self.settings.watch {
-            self.watch_paused = false;
+        if !self.settings.watch && self.watch.is_paused() {
+            self.watch = Watch::Off;
         }
-        let wanted = (self.settings.watch && !self.watch_paused)
+        let wanted = (self.settings.watch && !self.watch.is_paused())
             .then(|| self.settings.watch_dir.clone())
             .flatten();
-        if self.watching.as_ref().map(|w| &w.dir) == wanted.as_ref() {
+        if self.watch.watching().map(|w| &w.dir) == wanted.as_ref() {
             return;
         }
-        self.watching = None;
+        if !self.watch.is_paused() {
+            self.watch = Watch::Off;
+        }
         let Some(dir) = wanted else { return };
-        let sender = self.watched.0.clone();
-        let repaint = ctx.clone();
+        let events = self.events.clone();
         match watch_folder(&dir, move |path| {
-            let _ = sender.send(path);
-            repaint.request_repaint();
+            events.send(AppEvent::Convert(path));
         }) {
             Ok(watch) => {
                 let folder = hdrshot_core::capture::Folder::new(&dir);
-                self.watching = Some(Watching {
+                self.watch = Watch::On(Watching {
                     dir,
                     folder,
                     _watch: watch,
@@ -63,16 +96,10 @@ impl App {
     /// own. Files arriving close together, as Explorer starts one launch
     /// per selected file, become one batch.
     pub(crate) fn receive_watched(&mut self, ctx: &egui::Context) {
-        let now = ctx.input(|i| i.time);
-        let before = self.waiting.len();
-        self.waiting.extend(self.watched.1.try_iter());
-        if self.waiting.len() > before {
-            self.last_arrival = now;
-        }
         if self.waiting.is_empty() || self.running() || self.asking.is_some() {
             return;
         }
-        let quiet = now - self.last_arrival;
+        let quiet = ctx.input(|i| i.time) - self.last_arrival;
         if quiet < GATHER_SECONDS {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(GATHER_SECONDS - quiet));
             return;
@@ -100,7 +127,7 @@ impl App {
         else {
             return;
         };
-        let paused = self.watch_paused;
+        let paused = self.watch.is_paused();
         let mut name = folder_name(dir);
         if name.chars().count() > 18 {
             name = name.chars().take(17).collect::<String>() + "…";
@@ -150,7 +177,7 @@ impl App {
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
         {
-            self.watch_paused = !paused;
+            self.watch.toggle_pause();
         }
     }
 

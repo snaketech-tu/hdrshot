@@ -467,16 +467,3 @@ fn set_file(clipboard: &SharedClipboard, path: PathBuf) -> Result<(), String> {
     };
     clipboard.set().file_list(&[path]).map_err(fail)
 }
-
-/// Run `copy` on a background thread (reading, rewriting and maybe
-/// shrinking the PNG takes a moment) and send its outcome to `messages`.
-pub fn in_background(
-    messages: Sender<Copied>,
-    ctx: egui::Context,
-    copy: impl FnOnce() -> Copied + Send + 'static,
-) {
-    thread::spawn(move || {
-        let _ = messages.send(copy());
-        ctx.request_repaint();
-    });
-}

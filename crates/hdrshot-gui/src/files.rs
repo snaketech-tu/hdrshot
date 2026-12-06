@@ -1,9 +1,9 @@
 //! The list of files, with their rows and menus.
 
 use super::{
-    App, Batch, Color32, Command, Copied, CopyKind, Existing, Outputs, Path, PathBuf, RichText,
-    SdrOptions, Sense, Stroke, StrokeKind, THUMB_SIZE, TOAST_SECONDS, Thumb, Update, Vec2, convert,
-    discord_copy_hint, dragout, icons, images, previews, theme,
+    App, Batch, Color32, Command, Copied, CopyKind, Existing, Outputs, Page, Path, PathBuf,
+    RichText, SdrOptions, Sense, Stroke, StrokeKind, THUMB_SIZE, TOAST_SECONDS, Thumb, Update,
+    Vec2, convert, discord_copy_hint, dragout, icons, images, previews, theme,
 };
 
 impl App {
@@ -116,9 +116,7 @@ impl App {
         }
         let clipboard = self.clipboard.clone();
         let options = self.convert_options(Existing::Skip);
-        convert::in_background(self.copied.0.clone(), ctx.clone(), move || {
-            convert::copy(&clipboard, &input, &outputs, &options)
-        });
+        self.copy_in_background(move || convert::copy(&clipboard, &input, &outputs, &options));
     }
 
     /// Puts the saved file `path` itself on the clipboard, unchanged, for
@@ -130,9 +128,7 @@ impl App {
             return;
         }
         let clipboard = self.clipboard.clone();
-        convert::in_background(self.copied.0.clone(), ctx.clone(), move || {
-            convert::copy_saved(&clipboard, path)
-        });
+        self.copy_in_background(move || convert::copy_saved(&clipboard, path));
     }
 
     /// Opens `path` in its app, or says that it isn't there anymore: the
@@ -174,7 +170,7 @@ impl App {
             .partition(|(_, outputs)| convert::copy_makes_png(outputs));
         if !slow.is_empty() {
             self.show_toast("Making the PNG for Discord…".into(), ctx);
-            convert::in_background(self.copied.0.clone(), ctx.clone(), move || {
+            self.copy_in_background(move || {
                 let made = slow.iter().all(|(input, outputs)| {
                     convert::discord_file(input, outputs, &options).is_ok()
                 });
@@ -228,9 +224,9 @@ impl App {
         }
         let pressed = |key| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
         let command = |key| ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, key));
-        if self.settings_open {
+        if self.settings_shown() {
             if pressed(egui::Key::Escape) {
-                self.settings_open = false;
+                self.page = Page::Main;
             }
             return;
         }

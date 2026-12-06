@@ -27,14 +27,8 @@ impl Signal {
     /// H.273), if it's one that can be read: PQ or HLG, in BT.709, BT.2020
     /// or Display P3, as RGB.
     pub fn from_cicp(primaries: u8, transfer: u8, matrix: u8, full_range: bool) -> Result<Self> {
-        let primaries = match primaries {
-            1 => Primaries::BT709,
-            9 => Primaries::BT2020,
-            12 => Primaries::DISPLAY_P3,
-            other => {
-                return Err(Error::UnsupportedFormat(format!("color primaries {other}")));
-            }
-        };
+        let primaries = Primaries::from_cicp(primaries)
+            .ok_or_else(|| Error::UnsupportedFormat(format!("color primaries {primaries}")))?;
         let hlg = match transfer {
             16 => false,
             18 => true,

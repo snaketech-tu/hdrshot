@@ -9,9 +9,9 @@ use std::time::Duration;
 use screenshot::{Area, Shortcut, Taken, Target};
 
 use super::{
-    AfterShot, App, BLACK_IMAGE, Copied, CopyKind, OutputFor, Outputs, Path, PathBuf, Receiver,
-    RichText, Sender, channel, gallery, icons, output_kind, output_rows, region, reveal,
-    screenshot, settings_grid, sound, theme, watching, window,
+    AfterShot, App, AppEvent, BLACK_IMAGE, Copied, CopyKind, OutputFor, Outputs, Page, Path,
+    PathBuf, Receiver, RichText, Sender, channel, gallery, icons, output_kind, output_rows, region,
+    reveal, screenshot, settings_grid, sound, theme, watching, window,
 };
 
 /// How recent a screenshot Ctrl+V adds when no files were copied.
@@ -329,7 +329,7 @@ impl App {
             if outcome.is_ok() {
                 self.rescan_gallery(ctx);
             }
-            let in_front = restored || (!self.hidden && ctx.input(|i| i.focused));
+            let in_front = restored || (!self.in_tray() && ctx.input(|i| i.focused));
             match outcome {
                 Ok(shot) => {
                     let convert = !self.settings.save_folder_missing();
@@ -353,16 +353,18 @@ impl App {
                     // Once converted, a note names the files made. In the
                     // background, one notification then says it all; in
                     // front, the toast says it's saved right away.
-                    let later = convert && !note.warning && !in_front && self.tray.is_some();
+                    let later = convert && !note.warning && !in_front && self.tray.get().is_some();
                     if !later {
                         self.screenshot_note(note, in_front, ctx);
                     }
                     // A watch folder that holds it reports it already: the
                     // watch includes subfolders, such as a game's.
-                    let watched =
-                        (self.watching.as_ref()).is_some_and(|w| w.folder.holds(&shot.path));
+                    let watched = self
+                        .watch
+                        .watching()
+                        .is_some_and(|w| w.folder.holds(&shot.path));
                     if !watched {
-                        let _ = self.watched.0.send(shot.path);
+                        self.events.send(AppEvent::Convert(shot.path));
                     }
                 }
                 Err(e) => {
@@ -423,7 +425,7 @@ impl App {
     /// in front, else with a notification from the tray icon. Without
     /// one, the toast waits in the window and its taskbar button flashes.
     fn screenshot_note(&mut self, note: Note, in_front: bool, ctx: &egui::Context) {
-        match &self.tray {
+        match self.tray.get() {
             Some(tray) if !in_front => tray.notify(&note.title, &note.text),
             _ => {
                 let seconds = if note.warning {
@@ -434,7 +436,7 @@ impl App {
                     SAVED_TOAST_SECONDS
                 };
                 self.show_toast_for(note.toast, seconds, note.warning, ctx);
-                if !in_front && !self.hidden {
+                if !in_front && !self.in_tray() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
                         egui::UserAttentionType::Informational,
                     ));
@@ -467,7 +469,7 @@ impl App {
         if let Some(copied) = copied {
             text = format!("{text}\n{copied}");
         }
-        let in_front = !self.hidden && ctx.input(|i| i.focused);
+        let in_front = !self.in_tray() && ctx.input(|i| i.focused);
         let note = Note {
             toast: format!("{title}\n{text}"),
             title,
@@ -489,8 +491,8 @@ impl App {
     /// notification when its copy is too large for Discord, which the
     /// window offers to make smaller.
     pub(crate) fn shot_copied_note(&self, copied: &Copied, ctx: &egui::Context) {
-        let background = self.hidden || !ctx.input(|i| i.focused);
-        if let Some(tray) = &self.tray
+        let background = self.in_tray() || !ctx.input(|i| i.focused);
+        if let Some(tray) = self.tray.get()
             && self.batch.screenshots
             && background
             && copied.too_big.is_some()
@@ -577,7 +579,7 @@ impl App {
         let picture = match pasted {
             window::Pasted::Files(files) => {
                 self.add_paths(files);
-                self.settings_open = false;
+                self.page = Page::Main;
                 return;
             }
             window::Pasted::Picture => true,
@@ -612,7 +614,7 @@ impl App {
             _ => None,
         };
         if let Some(text) = text {
-            self.settings_open = false;
+            self.page = Page::Main;
             self.long_toast(text, ctx);
             return;
         }

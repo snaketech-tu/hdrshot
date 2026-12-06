@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use hdrshot_core::{ConvertOptions, Outputs, capture};
@@ -182,8 +183,8 @@ impl<'a> Run<'a> {
     /// worked.
     fn copy(&self, input: &Path, outputs: &Outputs, options: &ConvertOptions) -> bool {
         let copied = match clipboard::pick(input, outputs, options) {
-            Some((saved, _)) if self.args.copy_file => clipboard::copy_saved(&saved),
-            Some((png, hdr)) => clipboard::copy(input, &png, hdr, options, self.args.copy_small),
+            Some(saved) if self.args.copy_file => clipboard::copy_saved(saved.path()),
+            Some(picked) => clipboard::copy(input, &picked, options, self.args.copy_small),
             None => Err("nothing to copy".into()),
         };
         match copied {
@@ -295,119 +296,16 @@ impl<'a> Run<'a> {
     /// watch folder and each screenshot taken, one at a time, until Ctrl+C.
     pub fn keep_running(&self) -> ExitCode {
         let (tx, rx) = std::sync::mpsc::channel();
-        let _watching = match &self.args.watch {
-            Some(dir) => {
-                let tx = tx.clone();
-                match hdrshot_core::watch::watch_folder(dir, move |path| {
-                    let _ = tx.send(Event::File(path));
-                }) {
-                    Ok(watching) => Some(watching),
-                    Err(e) => {
-                        eprintln!("--watch: {}: {e}", dir.display());
-                        return ExitCode::FAILURE;
-                    }
-                }
+        let _listening = match self.listen(&tx) {
+            Ok(listening) => listening,
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::FAILURE;
             }
-            None => None,
         };
-        // Kept until the loop below ends: dropping them stops listening.
-        #[expect(
-            clippy::collection_is_never_read,
-            reason = "dropping unregisters the shortcuts"
-        )]
-        let mut hotkeys = Vec::new();
-        #[expect(
-            clippy::collection_is_never_read,
-            reason = "dropping stops the listener"
-        )]
-        let mut _controller = None;
-        if self.args.shortcuts {
-            let area = self.args.area.shot();
-            let buttons = self.args.controller_shortcut;
-            if !buttons.is_off() {
-                let tx = tx.clone();
-                let options = self.shots.capture(area);
-                let press = move || {
-                    // It would capture the region overlay, dimmed.
-                    if !capture::region::showing() {
-                        let taken = capture::take(capture::Target::Foreground, &options);
-                        let _ = tx.send(Event::Shot(taken));
-                    }
-                };
-                match capture::controller::Listener::start(buttons, press) {
-                    Ok(listener) => _controller = Some(listener),
-                    Err(e) => {
-                        eprintln!("--controller-shortcut: {e}");
-                        return ExitCode::FAILURE;
-                    }
-                }
-            }
-            let keys = [
-                (
-                    "--screenshot-shortcut",
-                    self.args.screenshot_shortcut,
-                    capture::HotkeyKind::Screenshot,
-                    self.shots.capture(area),
-                ),
-                (
-                    "--region-shortcut",
-                    self.args.region_shortcut,
-                    capture::HotkeyKind::Region,
-                    self.shots.capture(capture::Area::Region),
-                ),
-            ];
-            for (option, keys, kind, options) in keys {
-                if keys == ShortcutKeys::Off {
-                    continue;
-                }
-                let tx = tx.clone();
-                let press = move || {
-                    let taken = match kind {
-                        capture::HotkeyKind::Screenshot => {
-                            // It would capture the region overlay, dimmed.
-                            if capture::region::showing() {
-                                return;
-                            }
-                            Some(capture::take(capture::Target::Foreground, &options))
-                        }
-                        // Nothing when the user cancelled.
-                        capture::HotkeyKind::Region => capture::region::take(&options),
-                    };
-                    if let Some(taken) = taken {
-                        let _ = tx.send(Event::Shot(taken));
-                    }
-                };
-                match capture::Hotkey::register(keys.into(), kind, press) {
-                    Ok(hotkey) => hotkeys.push(hotkey),
-                    Err(e) => {
-                        eprintln!("{option}: {e}");
-                        return ExitCode::FAILURE;
-                    }
-                }
-            }
-        }
         drop(tx);
         if self.args.chatty() {
-            if let Some(dir) = &self.args.watch {
-                eprintln!("Watching {} for new images.", dir.display());
-            }
-            if self.args.shortcuts {
-                let label = |keys: ShortcutKeys| capture::Shortcut::from(keys).label();
-                let (main, region) = (self.args.screenshot_shortcut, self.args.region_shortcut);
-                let mut presses = Vec::new();
-                if main != ShortcutKeys::Off {
-                    presses.push(format!("{} for a screenshot", label(main)));
-                }
-                if region != ShortcutKeys::Off {
-                    presses.push(format!("{} for a region", label(region)));
-                }
-                let buttons = self.args.controller_shortcut;
-                if !buttons.is_off() {
-                    presses.push(format!("{buttons} on a controller for a screenshot"));
-                }
-                eprintln!("Press {}.", presses.join(", "));
-            }
-            eprintln!("Press Ctrl+C to stop.");
+            self.print_listening();
         }
         // Looked up once: `--watch .` holds screenshots too.
         let watched = self.args.watch.as_deref().map(capture::Folder::new);
@@ -435,6 +333,120 @@ impl<'a> Run<'a> {
         }
         ExitCode::SUCCESS
     }
+
+    /// Starts the watch folder and the shortcuts asked for, sending what
+    /// they find to `tx`. The error names the option that failed.
+    fn listen(&self, tx: &Sender<Event>) -> Result<Listening, String> {
+        let watching = match &self.args.watch {
+            Some(dir) => {
+                let tx = tx.clone();
+                let watching = hdrshot_core::watch::watch_folder(dir, move |path| {
+                    let _ = tx.send(Event::File(path));
+                });
+                Some(watching.map_err(|e| format!("--watch: {}: {e}", dir.display()))?)
+            }
+            None => None,
+        };
+        if !self.args.shortcuts {
+            return Ok(Listening {
+                _watching: watching,
+                _hotkeys: Vec::new(),
+                _controller: None,
+            });
+        }
+        let area = self.args.area.shot();
+        let buttons = self.args.controller_shortcut;
+        let controller = if buttons.is_off() {
+            None
+        } else {
+            let tx = tx.clone();
+            let options = self.shots.capture(area);
+            let press = move || {
+                // It would capture the region overlay, dimmed.
+                if !capture::region::showing() {
+                    let taken = capture::take(capture::Target::Foreground, &options);
+                    let _ = tx.send(Event::Shot(taken));
+                }
+            };
+            let listener = capture::controller::Listener::start(buttons, press)
+                .map_err(|e| format!("--controller-shortcut: {e}"))?;
+            Some(listener)
+        };
+        let keys = [
+            (
+                "--screenshot-shortcut",
+                self.args.screenshot_shortcut,
+                capture::HotkeyKind::Screenshot,
+                self.shots.capture(area),
+            ),
+            (
+                "--region-shortcut",
+                self.args.region_shortcut,
+                capture::HotkeyKind::Region,
+                self.shots.capture(capture::Area::Region),
+            ),
+        ];
+        let mut hotkeys = Vec::new();
+        for (option, keys, kind, options) in keys {
+            if keys == ShortcutKeys::Off {
+                continue;
+            }
+            let tx = tx.clone();
+            let press = move || {
+                let taken = match kind {
+                    // Not over the region overlay, which it would capture.
+                    capture::HotkeyKind::Screenshot if capture::region::showing() => None,
+                    capture::HotkeyKind::Screenshot => {
+                        Some(capture::take(capture::Target::Foreground, &options))
+                    }
+                    // Nothing when the user cancelled.
+                    capture::HotkeyKind::Region => capture::region::take(&options),
+                };
+                if let Some(taken) = taken {
+                    let _ = tx.send(Event::Shot(taken));
+                }
+            };
+            let hotkey = capture::Hotkey::register(keys.into(), kind, press)
+                .map_err(|e| format!("{option}: {e}"))?;
+            hotkeys.push(hotkey);
+        }
+        Ok(Listening {
+            _watching: watching,
+            _hotkeys: hotkeys,
+            _controller: controller,
+        })
+    }
+
+    /// Says what hdrshot listens for and how to stop it.
+    fn print_listening(&self) {
+        if let Some(dir) = &self.args.watch {
+            eprintln!("Watching {} for new images.", dir.display());
+        }
+        if self.args.shortcuts {
+            let label = |keys: ShortcutKeys| capture::Shortcut::from(keys).label();
+            let (main, region) = (self.args.screenshot_shortcut, self.args.region_shortcut);
+            let mut presses = Vec::new();
+            if main != ShortcutKeys::Off {
+                presses.push(format!("{} for a screenshot", label(main)));
+            }
+            if region != ShortcutKeys::Off {
+                presses.push(format!("{} for a region", label(region)));
+            }
+            let buttons = self.args.controller_shortcut;
+            if !buttons.is_off() {
+                presses.push(format!("{buttons} on a controller for a screenshot"));
+            }
+            eprintln!("Press {}.", presses.join(", "));
+        }
+        eprintln!("Press Ctrl+C to stop.");
+    }
+}
+
+/// What `--watch` and `--shortcuts` listen with; dropping it stops them.
+struct Listening {
+    _watching: Option<hdrshot_core::watch::FolderWatch>,
+    _hotkeys: Vec<capture::Hotkey>,
+    _controller: Option<capture::controller::Listener>,
 }
 
 /// Moves `input` to the Recycle Bin, or says why it couldn't; whether it

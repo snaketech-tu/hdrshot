@@ -15,9 +15,10 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::SystemTime;
 
 use super::{
-    App, COPY_FILE_HINT, Color32, ConvertOptions, CopyKind, Deserialize, Existing, Outputs, Path,
-    PathBuf, RECYCLE_BIN, Receiver, RichText, SdrOptions, Sender, Sense, Serialize, Stroke, Vec2,
-    channel, convert, copy_menu_open, cover_uv, icons, previews, reveal, screenshot, theme, viewer,
+    App, COPY_FILE_HINT, Color32, ConvertOptions, CopyKind, Deserialize, Existing, Outputs, Page,
+    Path, PathBuf, RECYCLE_BIN, Receiver, RichText, SdrOptions, Sender, Sense, Serialize, Stroke,
+    Vec2, channel, convert, copy_menu_open, cover_uv, icons, previews, reveal, screenshot, theme,
+    viewer,
 };
 use viewer::Source;
 
@@ -817,10 +818,10 @@ impl App {
     pub(crate) fn sync_gallery(&mut self, ctx: &egui::Context) {
         // Settings over the view keeps its thumbnails, so closing it
         // shows them right away; only no more are decoded meanwhile.
-        let active = self.showing_gallery() && !self.hidden;
+        let active = self.showing_gallery() && !self.in_tray();
+        let settings = self.settings_shown();
         let settings_closed =
-            std::mem::replace(&mut self.gallery.under_settings, self.settings_open)
-                && !self.settings_open;
+            std::mem::replace(&mut self.gallery.under_settings, settings) && !settings;
         if active && !self.gallery.open {
             self.gallery.open = true;
             self.gallery.loader = Some(Loader::new(ctx));
@@ -833,7 +834,7 @@ impl App {
             self.gallery_folder();
             self.rescan_gallery(ctx);
         }
-        if self.settings_open
+        if self.settings_shown()
             && let Some(loader) = &self.gallery.loader
         {
             loader.want(Vec::new());
@@ -1012,7 +1013,7 @@ impl App {
                 .on_hover_text("Open the Screenshots settings")
                 .clicked()
             {
-                self.settings_open = true;
+                self.page = Page::Settings;
             }
         });
     }
@@ -1214,7 +1215,7 @@ impl App {
         if !made || convert::copy_makes_png(&outputs) {
             self.show_toast("Making the PNG for Discord…".into(), ctx);
         }
-        convert::in_background(self.copied.0.clone(), ctx.clone(), move || {
+        self.copy_in_background(move || {
             if made {
                 convert::copy(&clipboard, &path, &outputs, &options)
             } else {
@@ -1266,7 +1267,7 @@ impl App {
         );
         ui.vertical_centered(|ui| {
             if ui.button("Open Settings").clicked() {
-                self.settings_open = true;
+                self.page = Page::Settings;
             }
         });
     }

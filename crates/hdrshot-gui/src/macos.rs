@@ -4,9 +4,9 @@
 //! that reaches the application delegate. winit's delegate doesn't handle
 //! it, so the method is added to winit's delegate class here.
 
+use crate::events::{AppEvent, Events};
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use std::sync::mpsc::Sender;
 
 use objc2::MainThreadMarker;
 use objc2::runtime::{AnyObject, Imp, Sel};
@@ -15,13 +15,13 @@ use objc2_app_kit::NSApplication;
 use objc2_foundation::{NSArray, NSURL};
 
 /// Where opened files go.
-static OPENED: OnceLock<(Sender<Vec<PathBuf>>, egui::Context)> = OnceLock::new();
+static OPENED: OnceLock<Events> = OnceLock::new();
 
-/// Sends files opened from Finder to `opened`. Must run on the main thread
+/// Sends files opened from Finder as [`AppEvent::Opened`]. Must run on the main thread
 /// after winit's event loop is created (which sets its delegate) and before
 /// it runs, so the files the app is launched with arrive too.
-pub fn receive_opened_files(opened: Sender<Vec<PathBuf>>, ctx: egui::Context) {
-    if OPENED.set((opened, ctx)).is_err() {
+pub fn receive_opened_files(events: Events) {
+    if OPENED.set(events).is_err() {
         return;
     }
     let Some(mtm) = MainThreadMarker::new() else {
@@ -60,10 +60,9 @@ unsafe extern "C-unwind" fn open_urls(
         return;
     };
     let files: Vec<PathBuf> = urls.iter().filter_map(|url| url.to_file_path()).collect();
-    if let Some((opened, ctx)) = OPENED.get()
+    if let Some(events) = OPENED.get()
         && !files.is_empty()
-        && opened.send(files).is_ok()
     {
-        ctx.request_repaint();
+        events.send(AppEvent::Opened(files));
     }
 }

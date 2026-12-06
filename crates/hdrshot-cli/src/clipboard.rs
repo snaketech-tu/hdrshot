@@ -6,9 +6,23 @@ use std::process::ExitCode;
 use hdrshot_core::share::{self, DISCORD_LIMIT, megabytes};
 use hdrshot_core::{ConvertOptions, Outputs};
 
-/// The image of `input` to copy, preferring the HDR one, and whether it
-/// is HDR. A PNG skipped because it already existed counts too.
-pub fn pick(input: &Path, outputs: &Outputs, options: &ConvertOptions) -> Option<(PathBuf, bool)> {
+/// A saved image to copy.
+pub enum Picked {
+    Hdr(PathBuf),
+    Sdr(PathBuf),
+}
+
+impl Picked {
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::Hdr(path) | Self::Sdr(path) => path,
+        }
+    }
+}
+
+/// The image of `input` to copy, preferring the HDR one. A PNG skipped
+/// because it already existed counts too.
+pub fn pick(input: &Path, outputs: &Outputs, options: &ConvertOptions) -> Option<Picked> {
     let planned = hdrshot_core::output_paths(input, options);
     let made = |written: &Option<PathBuf>, planned: Option<PathBuf>| {
         written
@@ -19,23 +33,24 @@ pub fn pick(input: &Path, outputs: &Outputs, options: &ConvertOptions) -> Option
         .then(|| made(&outputs.hdr, planned.hdr))
         .flatten();
     match hdr {
-        Some(hdr) => Some((hdr, true)),
-        None => made(&outputs.sdr, planned.sdr).map(|sdr| (sdr, false)),
+        Some(hdr) => Some(Picked::Hdr(hdr)),
+        None => made(&outputs.sdr, planned.sdr).map(Picked::Sdr),
     }
 }
 
-/// Copies `png`, made from `input`, to the clipboard; with `small`, a
+/// Copies `picked`, made from `input`, to the clipboard; with `small`, a
 /// version that fits Discord's limit. An AVIF, Ultra HDR or JPEG XL
 /// output is copied as an HDR PNG instead, since Discord shows AVIF too
 /// bright, Ultra HDR JPEGs in SDR only and JPEG XL not at all. Returns
 /// the message to print.
 pub fn copy(
     input: &Path,
-    png: &Path,
-    hdr: bool,
+    picked: &Picked,
     options: &ConvertOptions,
     small: bool,
 ) -> Result<String, String> {
+    let png = picked.path();
+    let hdr = matches!(picked, Picked::Hdr(_));
     let is_png = png
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("png"));

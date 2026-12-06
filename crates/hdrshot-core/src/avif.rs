@@ -186,18 +186,30 @@ fn fill_color(
         } else {
             for (cy, row) in rows.rows_iter_mut().take(height.div_ceil(2)).enumerate() {
                 for (cx, o) in row.iter_mut().take(width.div_ceil(2)).enumerate() {
-                    let (mut sum, mut n) = (0.0, 0.0);
-                    for y in 2 * cy..(2 * cy + 2).min(height) {
-                        for x in 2 * cx..(2 * cx + 2).min(width) {
-                            sum += ycbcr[y * width + x][c];
-                            n += 1.0;
-                        }
-                    }
-                    *o = to_chroma_code(sum / n);
+                    *o = to_chroma_code(block_mean(ycbcr, width, height, (cx, cy), c));
                 }
             }
         }
     }
+}
+
+/// The mean of channel `c` over the 2×2 block at `(cx, cy)` in half
+/// resolution, fewer pixels at the right and bottom edges.
+fn block_mean(
+    ycbcr: &[[f32; 3]],
+    width: usize,
+    height: usize,
+    (cx, cy): (usize, usize),
+    c: usize,
+) -> f32 {
+    let (mut sum, mut n) = (0.0, 0.0);
+    for y in 2 * cy..(2 * cy + 2).min(height) {
+        for x in 2 * cx..(2 * cx + 2).min(width) {
+            sum += ycbcr[y * width + x][c];
+            n += 1.0;
+        }
+    }
+    sum / n
 }
 
 /// Maps quality 1..100 to an AV1 quantizer 0..255, the same curve `ravif`

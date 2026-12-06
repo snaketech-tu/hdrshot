@@ -51,28 +51,12 @@ fn malformed() -> Error {
 pub(super) fn decode(bytes: &[u8], options: InputOptions) -> Result<ScRgbImage> {
     let meta = Meta::parse(bytes).ok_or_else(malformed)?;
     let base = decode_item(&meta, bytes, meta.primary, Want::Rgb)?;
-    let alpha = match meta.alpha(bytes) {
-        Some(id) => {
-            let alpha = decode_item(&meta, bytes, id, Want::Alpha)?;
-            if (alpha.width, alpha.height) != (base.width, base.height) {
-                return Err(Error::Decode(
-                    "the AVIF's alpha plane doesn't match its size".into(),
-                ));
-            }
-            Some(alpha.samples)
-        }
-        None => None,
-    };
+    let alpha = read_alpha(&meta, bytes, &base)?;
     let mut pixels: Vec<[f32; 3]> = base.samples.as_chunks::<3>().0.to_vec();
-    // Premultiplied colors, marked by a `prem` reference to the alpha.
     if let Some(alpha) = &alpha
         && meta.references(*b"prem", meta.primary).is_some()
     {
-        pixels.par_iter_mut().zip(alpha).for_each(|(p, &a)| {
-            if a > 0.0 {
-                *p = p.map(|c| (c / a).min(1.0));
-            }
-        });
+        unpremultiply(&mut pixels, alpha);
     }
     let (width, height) = (base.width, base.height);
     let nclx = base.colr.nclx;
@@ -81,7 +65,7 @@ pub(super) fn decode(bytes: &[u8], options: InputOptions) -> Result<ScRgbImage> 
             .icc
             .as_deref()
             .and_then(icc_primaries)
-            .or_else(|| cicp_primaries(nclx?.0))
+            .or_else(|| Primaries::from_cicp(nclx?.0))
             .unwrap_or(Primaries::BT709)
     };
     let hdr_signal = nclx.filter(|c| matches!(c.1, 16 | 18));
@@ -141,18 +125,8 @@ pub(super) fn decode(bytes: &[u8], options: InputOptions) -> Result<ScRgbImage> 
     }
 }
 
-fn cicp_primaries(code: u8) -> Option<Primaries> {
-    Some(match code {
-        1 => Primaries::BT709,
-        9 => Primaries::BT2020,
-        12 => Primaries::DISPLAY_P3,
-        _ => return None,
-    })
-}
-
-/// Decodes item `id`, an `av01` image or a `grid` of them, to values from
-/// 0 to 1 in the channels `want` asks for.
-fn decode_item(meta: &Meta, file: &[u8], id: u32, want: Want) -> Result<Decoded> {
+/// The color and the turns and mirroring of item `id`.
+fn properties(meta: &Meta, file: &[u8], id: u32) -> (Colr, Vec<Orientation>) {
     let mut colr = Colr::default();
     let mut transforms = Vec::new();
     for (kind, body) in meta.properties_of(file, id) {
@@ -185,7 +159,100 @@ fn decode_item(meta: &Meta, file: &[u8], id: u32, want: Want) -> Result<Decoded>
             _ => {}
         }
     }
+    (colr, transforms)
+}
 
+/// Decodes a `grid` item: its `av01` tiles side by side, cut to its size.
+fn decode_grid(
+    meta: &Meta,
+    file: &[u8],
+    id: u32,
+    colr: &mut Colr,
+    want: Want,
+) -> Result<(u32, u32, usize, Vec<f32>)> {
+    let tiles = meta.references(*b"dimg", id).ok_or_else(malformed)?;
+    let grid = meta.item_data(file, id).ok_or_else(malformed)?;
+    // Version, flags, rows - 1, columns - 1, then the output size
+    // in 16 or 32 bits.
+    let (rows, columns) = (
+        usize::from(*grid.get(2).ok_or_else(malformed)?) + 1,
+        usize::from(*grid.get(3).ok_or_else(malformed)?) + 1,
+    );
+    let wide = grid[1] & 1 != 0;
+    let field = |i: usize| -> Option<u32> {
+        if wide {
+            crate::be_u32(&grid, 4 + 4 * i)
+        } else {
+            let half = grid.get(4 + 2 * i..)?.first_chunk()?;
+            Some(u32::from(u16::from_be_bytes(*half)))
+        }
+    };
+    let (w, h) = (
+        field(0).ok_or_else(malformed)? as usize,
+        field(1).ok_or_else(malformed)? as usize,
+    );
+    if tiles.len() != rows * columns || w == 0 || h == 0 || w * h > 1 << 28 {
+        return Err(malformed());
+    }
+    let decoded: Vec<(Planes, (u8, u8, u8, bool))> = tiles
+        .par_iter()
+        .map(|&t| {
+            let planes = decode_av01(meta, file, t)?;
+            let color = planes.color;
+            Ok((planes, color))
+        })
+        .collect::<Result<_>>()?;
+    let (tile_w, tile_h) = (decoded[0].0.width, decoded[0].0.height);
+    let nclx = colr.nclx.unwrap_or(decoded[0].1);
+    colr.nclx.get_or_insert(decoded[0].1);
+    let converted: Vec<(usize, Vec<f32>)> = decoded
+        .par_iter()
+        .map(|(planes, _)| convert(planes, nclx.2, nclx.3, want))
+        .collect();
+    let channels = converted[0].0;
+    let mut out = vec![0f32; w * h * channels];
+    for (i, ((planes, _), (tile_channels, samples))) in decoded.iter().zip(&converted).enumerate() {
+        if (planes.width, planes.height, *tile_channels) != (tile_w, tile_h, channels) {
+            return Err(malformed());
+        }
+        let (x0, y0) = ((i % columns) * tile_w, (i / columns) * tile_h);
+        for y in 0..planes.height.min(h.saturating_sub(y0)) {
+            let n = planes.width.min(w.saturating_sub(x0)) * channels;
+            let from = y * planes.width * channels;
+            let to = ((y0 + y) * w + x0) * channels;
+            out[to..to + n].copy_from_slice(&samples[from..from + n]);
+        }
+    }
+    Ok((w as u32, h as u32, channels, out))
+}
+
+/// The alpha plane of the primary item, if it has one.
+fn read_alpha(meta: &Meta, bytes: &[u8], base: &Decoded) -> Result<Option<Vec<f32>>> {
+    let Some(id) = meta.alpha(bytes) else {
+        return Ok(None);
+    };
+    let alpha = decode_item(meta, bytes, id, Want::Alpha)?;
+    if (alpha.width, alpha.height) != (base.width, base.height) {
+        return Err(Error::Decode(
+            "the AVIF's alpha plane doesn't match its size".into(),
+        ));
+    }
+    Ok(Some(alpha.samples))
+}
+
+/// Undoes premultiplied alpha, marked by a `prem` reference to the alpha.
+fn unpremultiply(pixels: &mut [[f32; 3]], alpha: &[f32]) {
+    pixels.par_iter_mut().zip(alpha).for_each(|(p, &a)| {
+        if a > 0.0 {
+            *p = p.map(|c| (c / a).min(1.0));
+        }
+    });
+}
+
+/// Decodes item `id`, an `av01` image or a `grid` of them, to values from
+/// 0 to 1 in the channels `want` asks for.
+fn decode_item(meta: &Meta, file: &[u8], id: u32, want: Want) -> Result<Decoded> {
+    let (mut colr, transforms) = properties(meta, file, id);
     let (width, height, channels, samples) = match &meta.item_type(id).ok_or_else(malformed)? {
         b"av01" => {
             let planes = decode_av01(meta, file, id)?;
@@ -194,67 +261,7 @@ fn decode_item(meta: &Meta, file: &[u8], id: u32, want: Want) -> Result<Decoded>
             let (channels, samples) = convert(&planes, nclx.2, nclx.3, want);
             (planes.width as u32, planes.height as u32, channels, samples)
         }
-        b"grid" => {
-            let tiles = meta.references(*b"dimg", id).ok_or_else(malformed)?;
-            let grid = meta.item_data(file, id).ok_or_else(malformed)?;
-            // Version, flags, rows - 1, columns - 1, then the output size
-            // in 16 or 32 bits.
-            let (rows, columns) = (
-                usize::from(*grid.get(2).ok_or_else(malformed)?) + 1,
-                usize::from(*grid.get(3).ok_or_else(malformed)?) + 1,
-            );
-            let wide = grid[1] & 1 != 0;
-            let field = |i: usize| -> Option<u32> {
-                if wide {
-                    Some(u32::from_be_bytes(
-                        grid.get(4 + 4 * i..8 + 4 * i)?.try_into().ok()?,
-                    ))
-                } else {
-                    Some(u32::from(u16::from_be_bytes(
-                        grid.get(4 + 2 * i..6 + 2 * i)?.try_into().ok()?,
-                    )))
-                }
-            };
-            let (w, h) = (
-                field(0).ok_or_else(malformed)? as usize,
-                field(1).ok_or_else(malformed)? as usize,
-            );
-            if tiles.len() != rows * columns || w == 0 || h == 0 || w * h > 1 << 28 {
-                return Err(malformed());
-            }
-            let decoded: Vec<(Planes, (u8, u8, u8, bool))> = tiles
-                .par_iter()
-                .map(|&t| {
-                    let planes = decode_av01(meta, file, t)?;
-                    let color = planes.color;
-                    Ok((planes, color))
-                })
-                .collect::<Result<_>>()?;
-            let (tile_w, tile_h) = (decoded[0].0.width, decoded[0].0.height);
-            let nclx = colr.nclx.unwrap_or(decoded[0].1);
-            colr.nclx.get_or_insert(decoded[0].1);
-            let converted: Vec<(usize, Vec<f32>)> = decoded
-                .par_iter()
-                .map(|(planes, _)| convert(planes, nclx.2, nclx.3, want))
-                .collect();
-            let channels = converted[0].0;
-            let mut out = vec![0f32; w * h * channels];
-            for (i, ((planes, _), (tile_channels, samples))) in
-                decoded.iter().zip(&converted).enumerate()
-            {
-                if (planes.width, planes.height, *tile_channels) != (tile_w, tile_h, channels) {
-                    return Err(malformed());
-                }
-                let (x0, y0) = ((i % columns) * tile_w, (i / columns) * tile_h);
-                for y in 0..planes.height.min(h.saturating_sub(y0)) {
-                    let n = planes.width.min(w.saturating_sub(x0)) * channels;
-                    let from = y * planes.width * channels;
-                    let to = ((y0 + y) * w + x0) * channels;
-                    out[to..to + n].copy_from_slice(&samples[from..from + n]);
-                }
-            }
-            (w as u32, h as u32, channels, out)
-        }
+        b"grid" => decode_grid(meta, file, id, &mut colr, want)?,
         other => {
             return Err(Error::UnsupportedFormat(format!(
                 "AVIF item type {}",

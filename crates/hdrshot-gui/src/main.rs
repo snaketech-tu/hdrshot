@@ -6,6 +6,7 @@ mod assoc;
 mod background;
 mod convert;
 mod dragout;
+mod events;
 mod files;
 mod gallery;
 mod icons;
@@ -45,7 +46,9 @@ use hdrshot_core::{
 use serde::{Deserialize, Serialize};
 
 use adding::drop_overlay;
+use background::TrayIcon;
 use convert::{Copied, Event, Job, Moved, Originals, SharedClipboard, TooBig};
+use events::{AppEvent, Events};
 use files::{
     BLACK_IMAGE, COPY_FILE_HINT, Entry, Removed, Shown, Status, copy_menu_open, cover_uv,
     dashed_outline, input_info, ok_color, output_kind, reveal, saved_summary, show_in_folder,
@@ -59,9 +62,9 @@ use settings::{
     settings_grid,
 };
 use toasts::{TOAST_SECONDS, Toast};
-use update_ui::{Update, UpdateMessage};
+use update_ui::Update;
 use viewer::Viewer;
-use watching::Watching;
+use watching::Watch;
 
 /// The app icon, 256 px. Windows also gets `assets/icon.ico` embedded in
 /// the executable by `build.rs`.
@@ -168,17 +171,16 @@ struct App {
     notice: Option<String>,
     clipboard: SharedClipboard,
     toast: Option<Toast>,
-    /// Messages from clipboard copies running in the background.
-    copied: (Sender<Copied>, Receiver<Copied>),
+    /// Sends what other threads have to say; read by `receive_events`.
+    events: Events,
+    inbox: Receiver<AppEvent>,
     /// A copy over Discord's size limit, and whether a smaller one is
     /// being made.
     too_big: Option<(TooBig, bool)>,
-    /// Whether the Settings page shows in place of the file list.
-    settings_open: bool,
+    page: Page,
     /// Whether hdrshot opens `.jxr` files; rechecked when the window
     /// regains focus, since the choice is made in the system's settings.
-    is_default_app: bool,
-    was_focused: bool,
+    opens_hdr_files: bool,
     /// Rows picked by clicking them, for the keyboard shortcuts and the
     /// right-click menu.
     selection: Selection,
@@ -188,24 +190,16 @@ struct App {
     viewer: Option<Viewer>,
     previews: Previews,
     shown: Option<Shown>,
-    /// Files opened while the app was already running, and on macOS all
-    /// files opened from Finder.
-    opened: Receiver<Vec<PathBuf>>,
     /// A batch waiting for the user to say what to do with PNGs that
     /// already exist.
     asking: Option<Asking>,
     update: Update,
-    /// Results of the update check and install, made in the background.
-    updates: (Sender<UpdateMessage>, Receiver<UpdateMessage>),
     /// The app icon, shown in the header.
     logo: egui::TextureHandle,
-    watching: Option<Watching>,
-    /// Watching paused from the header, until resumed or hdrshot restarts.
-    watch_paused: bool,
-    /// Images to convert right away: new ones from the watch folder and
-    /// those from "Convert with hdrshot" in another launch.
-    watched: (Sender<PathBuf>, Receiver<PathBuf>),
-    /// Those not converted yet, waiting for the running batch to end.
+    watch: Watch,
+    /// Images to convert right away, from the watch folder and "Convert
+    /// with hdrshot" in another launch, waiting for the running batch to
+    /// end.
     waiting: Vec<PathBuf>,
     /// Screenshots hdrshot took that were in a batch with other files,
     /// converted as a batch of their own once that one ends (see
@@ -216,18 +210,28 @@ struct App {
     keep_clipboard: bool,
     /// `egui` time when the last of them arrived.
     last_arrival: f64,
-    /// The icon in the tray, while hdrshot keeps running with its window
-    /// closed.
-    tray: Option<tray::Tray>,
-    /// Whether the icon couldn't be added; not tried again until restart.
-    tray_failed: bool,
-    tray_events: (Sender<tray::TrayEvent>, Receiver<tray::TrayEvent>),
-    /// Whether the window is hidden, with hdrshot in the tray.
-    hidden: bool,
-    /// Quit chosen from the tray icon's menu.
-    quit: bool,
+    tray: TrayIcon,
+    visibility: Visibility,
     shots: shots::Shots,
     gallery: Gallery,
+}
+
+/// What the window shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    /// The file list or the screenshots.
+    Main,
+    /// The Settings page, slid in over the main one.
+    Settings,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Visibility {
+    Shown,
+    /// Closed, with hdrshot running on in the tray.
+    InTray,
+    /// Quit chosen from the tray icon's menu.
+    Quitting,
 }
 
 /// Tooltip for the Copy for Discord buttons; the README's "Sharing on
@@ -265,14 +269,13 @@ impl App {
             settings.setup = Some(SetupStep::Copy);
         }
         let hidden = launch == single::Launch::Tray && settings.tray && tray::SUPPORTED;
-        let (open, opened) = channel();
-        let watched = channel();
+        let (sender, inbox) = channel();
+        let events = Events::new(sender, ctx.clone());
         if let Some(listener) = listener {
-            listener.serve(open.clone(), watched.0.clone(), ctx.clone());
+            listener.serve(events.clone());
         }
         #[cfg(target_os = "macos")]
-        macos::receive_opened_files(open.clone(), ctx.clone());
-        drop(open);
+        macos::receive_opened_files(events.clone());
         theme::apply(ctx);
         theme::sync_motion(ctx);
         let logo = {
@@ -298,33 +301,30 @@ impl App {
             notice: None,
             clipboard: SharedClipboard::default(),
             toast: None,
-            copied: channel(),
+            events,
+            inbox,
             too_big: None,
-            settings_open: false,
-            is_default_app: assoc::SUPPORTED && assoc::is_default(),
-            was_focused: true,
+            page: Page::Main,
+            opens_hdr_files: assoc::SUPPORTED && assoc::is_default(),
             selection: Selection::default(),
             removed: None,
             viewer: None,
-            opened,
             previews: Previews::new(ctx.clone()),
             shown: None,
             asking: None,
             update: Update::Idle,
-            updates: channel(),
             logo,
-            watching: None,
-            watch_paused: false,
-            watched,
+            watch: Watch::Off,
             waiting: Vec::new(),
             deferred: Vec::new(),
             keep_clipboard: false,
             last_arrival: 0.0,
-            tray: None,
-            tray_failed: false,
-            tray_events: channel(),
-            hidden,
-            quit: false,
+            tray: TrayIcon::Off,
+            visibility: if hidden {
+                Visibility::InTray
+            } else {
+                Visibility::Shown
+            },
             shots: shots::Shots::default(),
             gallery: Gallery::default(),
         };
@@ -347,23 +347,40 @@ impl App {
         if app.settings.theme != ThemeChoice::System {
             app.settings.theme.apply(ctx);
         }
-        app.weekly_update_check(ctx);
+        app.weekly_update_check();
         app
     }
 
-    /// Adds files opened in another launch of the app and brings the
-    /// window to the front. Adding is safe mid-batch: new rows go at the end
-    /// and the batch only refers to the rows it started with.
-    fn receive_opened(&mut self, ctx: &egui::Context) {
-        let batches: Vec<_> = self.opened.try_iter().collect();
-        if batches.is_empty() {
-            return;
+    /// Acts on what other threads sent since the last frame.
+    fn receive_events(&mut self, ctx: &egui::Context) {
+        let events: Vec<_> = self.inbox.try_iter().collect();
+        for event in events {
+            match event {
+                // Adding is safe mid-batch: new rows go at the end and the
+                // batch only refers to the rows it started with.
+                AppEvent::Opened(files) => {
+                    self.add_paths(files);
+                    self.page = Page::Main;
+                    self.show_window(ctx);
+                }
+                AppEvent::Convert(path) => {
+                    self.waiting.push(path);
+                    self.last_arrival = ctx.input(|i| i.time);
+                }
+                AppEvent::Copied(copied) => self.copied_ui(copied, ctx),
+                AppEvent::Update(message) => self.on_update(message, ctx),
+                AppEvent::Tray(event) => self.on_tray(event, ctx),
+            }
         }
-        for files in batches {
-            self.add_paths(files);
-        }
-        self.settings_open = false;
-        self.show_window(ctx);
+    }
+
+    fn settings_shown(&self) -> bool {
+        self.page == Page::Settings
+    }
+
+    /// Whether the window is closed, with hdrshot in the tray.
+    fn in_tray(&self) -> bool {
+        self.visibility != Visibility::Shown
     }
 
     fn running(&self) -> bool {
@@ -375,7 +392,7 @@ impl App {
     fn make_default_app(&mut self, ctx: &egui::Context) {
         match assoc::make_default() {
             Ok(assoc::Outcome::Done) => {
-                self.is_default_app = true;
+                self.opens_hdr_files = true;
                 self.show_toast(format!("hdrshot now opens {} files", assoc::DEFAULTS), ctx);
             }
             Ok(assoc::Outcome::Confirm) => self.show_toast(
@@ -392,7 +409,7 @@ impl App {
     /// Whether hdrshot opens HDR images, with a button to make it, on the
     /// Settings page.
     fn default_app_ui(&mut self, ui: &mut egui::Ui) {
-        if self.is_default_app {
+        if self.opens_hdr_files {
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
                 icons::done(ui.painter(), rect.center(), 7.0, ok_color(ui));
@@ -444,7 +461,7 @@ impl App {
                     .on_hover_text("Settings")
                     .clicked()
                 {
-                    self.settings_open = true;
+                    self.page = Page::Settings;
                 }
                 self.camera_button(ui);
                 self.watch_pill(ui);
@@ -472,10 +489,15 @@ impl window::App for App {
     fn ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.poll_job(&ctx);
-        let focused = ui.input(|i| i.focused);
-        if focused && !self.was_focused {
+        let focused = ui.input(|i| {
+            i.raw
+                .events
+                .iter()
+                .any(|e| matches!(e, egui::Event::WindowFocused(true)))
+        });
+        if focused {
             if assoc::SUPPORTED {
-                self.is_default_app = assoc::is_default();
+                self.opens_hdr_files = assoc::is_default();
             }
             theme::sync_motion(&ctx);
             // Windows puts the title bar back to the system's theme when
@@ -484,7 +506,6 @@ impl window::App for App {
                 self.settings.theme.apply(&ctx);
             }
         }
-        self.was_focused = focused;
         // Not the files being dragged out, dropped back onto the window.
         let dropped: Vec<PathBuf> = ui.input(|i| {
             i.raw
@@ -496,11 +517,11 @@ impl window::App for App {
         });
         if !dropped.is_empty() {
             self.add_paths(dropped);
-            self.settings_open = false;
+            self.page = Page::Main;
             self.viewer = None;
         }
         self.shortcuts(&ctx);
-        self.receive_opened(&ctx);
+        self.receive_events(&ctx);
         self.sync_watch(&ctx);
         self.sync_screenshots(&ctx);
         self.sync_newest_made();
@@ -518,7 +539,11 @@ impl window::App for App {
         let frame = egui::Frame::new().inner_margin(margin).fill(panel_fill);
         // The Settings page slides in over the view and out again; the
         // view stays put under it, and isn't drawn while it is covered.
-        let settings = theme::slide(&ctx, egui::Id::unique("settings slide"), self.settings_open);
+        let settings = theme::slide(
+            &ctx,
+            egui::Id::unique("settings slide"),
+            self.settings_shown(),
+        );
         if settings == 1.0 {
             egui::CentralPanel::default().frame(frame).show(ui, |_| {});
         } else if self.showing_gallery() {
@@ -576,11 +601,11 @@ impl window::App for App {
     }
 
     fn starts_hidden(&self) -> bool {
-        self.hidden
+        self.in_tray()
     }
 
     fn hides_on_close(&self) -> bool {
-        self.tray.is_some()
+        self.tray.get().is_some()
     }
 
     fn on_hide(&mut self, place: Option<window::Place>) {
@@ -594,7 +619,7 @@ impl window::App for App {
     }
 
     fn wants_quit(&self) -> bool {
-        self.quit
+        self.visibility == Visibility::Quitting
     }
 
     fn taskbar_progress(&self) -> Option<f32> {

@@ -533,6 +533,15 @@ pub struct Outputs {
 }
 
 impl Outputs {
+    /// `path` as `existing` says, noting it as skipped if it's kept.
+    fn resolve(&mut self, path: PathBuf, existing: Existing) -> Option<PathBuf> {
+        let resolved = resolve_existing(path.clone(), existing);
+        if resolved.is_none() {
+            self.skipped.push(path);
+        }
+        resolved
+    }
+
     /// Whether every output asked for was written: at least one, and none
     /// left alone because it already existed. Only then may the input be
     /// removed, as `--trash-originals` does.
@@ -911,11 +920,8 @@ pub fn convert_file_with_discord_png(
     )
 }
 
-fn convert(
-    input: &Path,
-    options: &ConvertOptions,
-    discord_png: bool,
-) -> Result<(Outputs, Option<Vec<u8>>)> {
+/// Where `input`'s outputs go, minus those that exist and are kept.
+fn planned_outputs(input: &Path, options: &ConvertOptions) -> Result<Outputs> {
     let planned = output_paths(input, options);
     for path in [&planned.hdr, &planned.sdr].into_iter().flatten() {
         if same_file(path, input) {
@@ -923,17 +929,21 @@ fn convert(
         }
     }
     let mut outputs = Outputs::default();
-    for (planned, resolved) in [
-        (planned.hdr, &mut outputs.hdr),
-        (planned.sdr, &mut outputs.sdr),
-    ] {
-        if let Some(path) = planned {
-            *resolved = resolve_existing(path.clone(), options.existing);
-            if resolved.is_none() {
-                outputs.skipped.push(path);
-            }
-        }
-    }
+    outputs.hdr = planned
+        .hdr
+        .and_then(|path| outputs.resolve(path, options.existing));
+    outputs.sdr = planned
+        .sdr
+        .and_then(|path| outputs.resolve(path, options.existing));
+    Ok(outputs)
+}
+
+fn convert(
+    input: &Path,
+    options: &ConvertOptions,
+    discord_png: bool,
+) -> Result<(Outputs, Option<Vec<u8>>)> {
+    let mut outputs = planned_outputs(input, options)?;
     if outputs.hdr.is_none() && outputs.sdr.is_none() {
         return Ok((outputs, None));
     }
@@ -950,21 +960,13 @@ fn convert(
         outputs.sdr_input = true;
         if outputs.hdr.take().is_some() && options.output.sdr().is_none() {
             // HDR only was asked for: make the SDR PNG instead of nothing.
-            let sdr = output_paths(
-                input,
-                &ConvertOptions {
-                    output: Output::Sdr(SdrFormat::Png),
-                    ..options.clone()
-                },
-            )
-            .sdr;
-            outputs.sdr = sdr.and_then(|path| {
-                let resolved = resolve_existing(path.clone(), options.existing);
-                if resolved.is_none() {
-                    outputs.skipped.push(path);
-                }
-                resolved
-            });
+            let sdr_png = ConvertOptions {
+                output: Output::Sdr(SdrFormat::Png),
+                ..options.clone()
+            };
+            outputs.sdr = output_paths(input, &sdr_png)
+                .sdr
+                .and_then(|path| outputs.resolve(path, options.existing));
         }
         if outputs.sdr.is_none() {
             return Ok((outputs, None));

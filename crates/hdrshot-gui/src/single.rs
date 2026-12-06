@@ -5,9 +5,9 @@
 //! The first instance listens on a local socket (a named pipe on Windows).
 //! Later ones send it their file paths, one per line, and exit.
 
+use crate::events::{AppEvent, Events};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::sync::mpsc::Sender;
 
 use crate::startup::TRAY_FLAG;
 use interprocess::local_socket::{
@@ -62,12 +62,12 @@ pub fn claim(files: &[PathBuf], launch: Launch) -> Option<Claim> {
 }
 
 impl Listener {
-    /// Sends the file lists of later instances to `opened`, or each file
-    /// to `convert` when they came with [`CONVERT_FLAG`], from a background
-    /// thread. An empty list means the app was started again without
+    /// Sends the file lists of later instances as [`AppEvent::Opened`], or
+    /// each file as [`AppEvent::Convert`] when they came with
+    /// [`CONVERT_FLAG`], from a background thread. An empty list means the app was started again without
     /// files; either way the window should come to the front. A start in
     /// the tray, with [`TRAY_FLAG`], changes nothing.
-    pub fn serve(self, opened: Sender<Vec<PathBuf>>, convert: Sender<PathBuf>, ctx: egui::Context) {
+    pub fn serve(self, events: Events) {
         std::thread::spawn(move || {
             for stream in self.0.incoming().flatten() {
                 let lines = BufReader::new(stream).lines().map_while(Result::ok);
@@ -75,15 +75,14 @@ impl Listener {
                 let sent = match launch {
                     Launch::Tray => continue,
                     Launch::Convert => {
-                        let all = files.into_iter().all(|f| convert.send(f).is_ok());
-                        all && opened.send(Vec::new()).is_ok()
+                        let all = files.into_iter().all(|f| events.send(AppEvent::Convert(f)));
+                        all && events.send(AppEvent::Opened(Vec::new()))
                     }
-                    Launch::Open => opened.send(files).is_ok(),
+                    Launch::Open => events.send(AppEvent::Opened(files)),
                 };
                 if !sent {
                     break;
                 }
-                ctx.request_repaint();
             }
         });
     }

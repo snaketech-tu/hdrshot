@@ -3,7 +3,7 @@
 //! the window, its menu pauses watching or quits, and notifications come
 //! from it.
 
-use std::sync::mpsc::Sender;
+use crate::events::Events;
 
 /// Whether this platform has a tray icon.
 pub(crate) const SUPPORTED: bool = cfg!(windows);
@@ -38,12 +38,12 @@ pub(crate) struct Tray {
 }
 
 impl Tray {
-    /// Adds the icon, which sends what the user does with it to `events`
-    /// and repaints `ctx`. `None` where there is no tray.
+    /// Adds the icon, which sends what the user does with it to `events`.
+    /// `None` where there is no tray.
     #[cfg_attr(not(windows), allow(unused_variables, reason = "only used on Windows"))]
-    pub(crate) fn new(events: Sender<TrayEvent>, ctx: egui::Context) -> Option<Self> {
+    pub(crate) fn new(events: Events) -> Option<Self> {
         #[cfg(windows)]
-        return imp::Icon::new(events, ctx).map(|icon| Self { icon });
+        return imp::Icon::new(events).map(|icon| Self { icon });
         #[cfg(not(windows))]
         None
     }
@@ -73,7 +73,8 @@ impl Tray {
 #[cfg(windows)]
 mod imp {
     use std::cell::{Cell, RefCell};
-    use std::sync::mpsc::Sender;
+
+    use crate::events::{AppEvent, Events};
 
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -119,8 +120,7 @@ mod imp {
     /// What the window procedure needs. Only touched on the UI thread,
     /// briefly, so the cells are never borrowed twice.
     struct State {
-        events: Sender<TrayEvent>,
-        ctx: egui::Context,
+        events: Events,
         watch: Cell<WatchItem>,
         tip: RefCell<String>,
         small: HICON,
@@ -131,7 +131,7 @@ mod imp {
     }
 
     impl Icon {
-        pub fn new(events: Sender<TrayEvent>, ctx: egui::Context) -> Option<Self> {
+        pub fn new(events: Events) -> Option<Self> {
             let class = wide("hdrshot tray");
             // SAFETY: plain Win32 calls; the strings outlive them, and the
             // window is destroyed in `drop` before `state` is freed.
@@ -182,7 +182,6 @@ mod imp {
                 };
                 let state = Box::into_raw(Box::new(State {
                     events,
-                    ctx,
                     watch: Cell::new(WatchItem::None),
                     tip: RefCell::new("hdrshot".to_owned()),
                     small: load(SM_CXSMICON, SM_CYSMICON),
@@ -290,9 +289,7 @@ mod imp {
 
     impl State {
         fn send(&self, event: TrayEvent) {
-            if self.events.send(event).is_ok() {
-                self.ctx.request_repaint();
-            }
+            self.events.send(AppEvent::Tray(event));
         }
     }
 

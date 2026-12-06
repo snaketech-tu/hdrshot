@@ -39,6 +39,17 @@ pub struct Primaries {
 const D65: [f64; 2] = [0.3127, 0.3290];
 
 impl Primaries {
+    /// The primaries for a color primaries code point (ITU-T H.273), if
+    /// they're BT.709, BT.2020 or Display P3.
+    pub const fn from_cicp(code: u8) -> Option<Self> {
+        Some(match code {
+            1 => Self::BT709,
+            9 => Self::BT2020,
+            12 => Self::DISPLAY_P3,
+            _ => return None,
+        })
+    }
+
     /// BT.709 and sRGB, the primaries of scRGB.
     pub const BT709: Self = Self {
         red: [0.640, 0.330],
