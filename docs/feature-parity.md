@@ -86,6 +86,7 @@ terminal.
 | Window place and size | None | `window` | No window on the command line |
 | Screenshots gallery | None | `view` | The screenshot folder holds the files |
 | Tips and welcome card | None | `hidden_tips` | No window on the command line |
+| First-start choice of where images are looked at (sets the HDR format and Afterwards) | None: `--format` and `--copy` set the same | `ask_goal` | No window on the command line |
 | Keep running in the tray | `--watch`, `--shortcuts` keep running | `tray`, `tray_note_shown` | |
 | Start with Windows | None | `start_with_windows` | Start the CLI from Task Scheduler instead |
 | Notifications in the background | None | `notify` | The CLI prints instead |

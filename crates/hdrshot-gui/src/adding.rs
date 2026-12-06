@@ -21,9 +21,27 @@ const FORMATS: [&str; 8] = [
 const WATCH_TIP: &str = "watch-folder";
 const SCREENSHOT_TIP: &str = "screenshots";
 
+/// What the first card asks the user to choose between.
+#[derive(Clone, Copy)]
+enum Goal {
+    Discord,
+    Photos,
+    Viewer,
+}
+
+const GOAL_CHOICES: [(&str, Option<Goal>); 4] = [
+    ("Discord and chats", Some(Goal::Discord)),
+    ("Windows Photos and browsers", Some(Goal::Photos)),
+    ("An HDR image viewer", Some(Goal::Viewer)),
+    ("Not now", None),
+];
+
 /// A tip under the empty drop area. Only one shows at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tip {
+    /// Where the user looks at or shares images, which picks a format and
+    /// what happens after converting. New installs only.
+    Goal,
     /// How to take screenshots. `offer_tray` adds a button that keeps
     /// hdrshot in the tray and starts it with Windows, so the shortcut is
     /// always ready.
@@ -39,6 +57,7 @@ enum Tip {
 /// whether this platform has a tray, and `watch_applies` whether the watch
 /// folder tip applies.
 fn choose_tip(
+    ask_goal: bool,
     hidden: &[String],
     shortcut_on: bool,
     always_running: bool,
@@ -46,7 +65,9 @@ fn choose_tip(
     watch_applies: bool,
 ) -> Option<Tip> {
     let hidden = |name: &str| hidden.iter().any(|t| t == name);
-    if shortcut_on && !hidden(SCREENSHOT_TIP) {
+    if ask_goal {
+        Some(Tip::Goal)
+    } else if shortcut_on && !hidden(SCREENSHOT_TIP) {
         Some(Tip::Screenshot {
             offer_tray: can_run_in_background && !always_running,
         })
@@ -131,6 +152,7 @@ impl App {
         match tip {
             Some(Tip::Screenshot { offer_tray }) => self.screenshot_tip(ui, offer_tray),
             Some(Tip::Watch) => self.watch_tip(ui),
+            Some(Tip::Goal) => self.goal_tip(ui),
             None => return,
         }
         let used = ui.cursor().top() - top;
@@ -144,6 +166,7 @@ impl App {
     fn current_tip(&self) -> Option<Tip> {
         let s = &self.settings;
         choose_tip(
+            s.ask_goal,
             &s.hidden_tips,
             self.shortcut_name().is_some(),
             s.tray && (s.start_with_windows || !startup::SUPPORTED),
@@ -188,7 +211,14 @@ impl App {
         } else {
             &["Got it"]
         };
-        match stacked_tip(ui, icons::camera, "Take HDR screenshots", &text, buttons) {
+        match stacked_tip(
+            ui,
+            icons::camera,
+            "Take HDR screenshots",
+            &text,
+            buttons,
+            true,
+        ) {
             Some(0) if offer_tray => {
                 let ctx = ui.ctx().clone();
                 self.settings.tray = true;
@@ -208,6 +238,53 @@ impl App {
             Some(_) => self.settings.hidden_tips.push(SCREENSHOT_TIP.into()),
             None => {}
         }
+    }
+
+    /// The first card a new install shows: where the images will be looked
+    /// at or shared. The answer picks the HDR format and what happens after
+    /// a screenshot, so users who never open Settings get files that show
+    /// in HDR where they look.
+    fn goal_tip(&mut self, ui: &mut egui::Ui) {
+        let choice = stacked_tip(
+            ui,
+            icons::image,
+            "Where will you look at or share your images?",
+            "This picks the format they are saved in. You can change it any time \
+             in Settings.",
+            &GOAL_CHOICES.map(|(label, _)| label),
+            false,
+        );
+        let Some(choice) = choice else { return };
+        self.settings.ask_goal = false;
+        let Some(goal) = GOAL_CHOICES[choice].1 else {
+            return;
+        };
+        let s = &mut self.settings;
+        s.screenshot_mode = None;
+        s.mode = Mode::Hdr;
+        s.discord_png = false;
+        let message = match goal {
+            Goal::Discord => {
+                s.hdr_format = Format::Png;
+                s.copy_to_clipboard = true;
+                s.after_screenshot = Some(AfterShot::Copy);
+                "Images are saved as HDR PNG and copied, ready to paste into Discord."
+            }
+            Goal::Photos => {
+                s.hdr_format = Format::Png;
+                s.after_screenshot = Some(AfterShot::Reveal);
+                "Images are saved as HDR PNG, which Windows Photos and browsers show \
+                 in HDR."
+            }
+            Goal::Viewer => {
+                s.hdr_format = Format::Jxl;
+                s.after_screenshot = Some(AfterShot::Reveal);
+                "Images are saved as JPEG XL: lossless and smaller. Your viewer needs \
+                 JPEG XL HDR support (BandiView only in its Pro edition)."
+            }
+        };
+        let ctx = ui.ctx().clone();
+        self.show_toast_for(message.to_owned(), 6.0, false, &ctx);
     }
 
     /// The tip offering to watch the folder Game Bar saves screenshots in.
@@ -472,6 +549,7 @@ fn stacked_tip(
     title: &str,
     text: &str,
     buttons: &[&str],
+    primary_first: bool,
 ) -> Option<usize> {
     let mut clicked = None;
     theme::card(ui, |ui| {
@@ -493,7 +571,7 @@ fn stacked_tip(
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
                     for (i, label) in buttons.iter().enumerate() {
-                        let button = if i == 0 {
+                        let button = if i == 0 && primary_first {
                             theme::primary(
                                 ui,
                                 egui::Button::new(
@@ -518,6 +596,14 @@ fn stacked_tip(
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_goal_comes_first_on_new_installs() {
+        assert_eq!(
+            choose_tip(true, &[], true, false, true, true),
+            Some(Tip::Goal)
+        );
+    }
+
     fn hidden(names: &[&str]) -> Vec<String> {
         names.iter().map(|n| (*n).to_owned()).collect()
     }
@@ -525,7 +611,7 @@ mod tests {
     #[test]
     fn screenshot_tip_comes_before_watch_tip() {
         assert_eq!(
-            choose_tip(&[], true, false, true, true),
+            choose_tip(false, &[], true, false, true, true),
             Some(Tip::Screenshot { offer_tray: true })
         );
     }
@@ -534,12 +620,12 @@ mod tests {
     fn screenshot_tip_offers_tray_only_when_useful() {
         // Already in the tray and starting with Windows.
         assert_eq!(
-            choose_tip(&[], true, true, true, false),
+            choose_tip(false, &[], true, true, true, false),
             Some(Tip::Screenshot { offer_tray: false })
         );
         // No tray on this platform.
         assert_eq!(
-            choose_tip(&[], true, false, false, false),
+            choose_tip(false, &[], true, false, false, false),
             Some(Tip::Screenshot { offer_tray: false })
         );
     }
@@ -548,21 +634,21 @@ mod tests {
     fn hidden_or_unusable_screenshot_tip_leaves_watch_tip() {
         let watch = Some(Tip::Watch);
         assert_eq!(
-            choose_tip(&hidden(&[SCREENSHOT_TIP]), true, false, true, true),
+            choose_tip(false, &hidden(&[SCREENSHOT_TIP]), true, false, true, true),
             watch
         );
         // No shortcut registered, e.g. turned off or taken by another app.
-        assert_eq!(choose_tip(&[], false, false, true, true), watch);
+        assert_eq!(choose_tip(false, &[], false, false, true, true), watch);
     }
 
     #[test]
     fn no_tip_once_all_are_hidden_or_moot() {
         let both = hidden(&[SCREENSHOT_TIP, WATCH_TIP]);
-        assert_eq!(choose_tip(&both, true, false, true, true), None);
+        assert_eq!(choose_tip(false, &both, true, false, true, true), None);
         assert_eq!(
-            choose_tip(&hidden(&[WATCH_TIP]), false, false, true, true),
+            choose_tip(false, &hidden(&[WATCH_TIP]), false, false, true, true),
             None
         );
-        assert_eq!(choose_tip(&[], false, false, true, false), None);
+        assert_eq!(choose_tip(false, &[], false, false, true, false), None);
     }
 }

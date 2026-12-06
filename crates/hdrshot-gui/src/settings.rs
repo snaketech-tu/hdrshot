@@ -1040,6 +1040,11 @@ pub(crate) struct Settings {
     pub(crate) notify: bool,
     /// Whether the note that hdrshot keeps running in the tray showed.
     pub(crate) tray_note_shown: bool,
+    /// Whether the empty window still asks where images will be looked at
+    /// (see `Goal`). On for new installs only: settings saved before it
+    /// was added don't have it, and keep their choices.
+    #[serde(default)]
+    pub(crate) ask_goal: bool,
     /// The shortcut that takes an HDR screenshot (Windows).
     pub(crate) screenshot_shortcut: screenshot::Shortcut,
     /// The shortcut that takes a region screenshot (Windows); see
@@ -1323,6 +1328,7 @@ impl Default for Settings {
             start_with_windows: false,
             notify: true,
             tray_note_shown: false,
+            ask_goal: true,
             screenshot_shortcut: screenshot::Shortcut::CtrlShiftPrintScreen,
             region_shortcut: None,
             screenshot_dir: None,
