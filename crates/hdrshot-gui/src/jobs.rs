@@ -672,7 +672,7 @@ mod tests {
         assert!(batch.original_moved(shot, Moved::Captured, Ok(())));
         assert_eq!(batch.trashed, 0);
         assert!(
-            !batch.details().contains("Recycle Bin"),
+            !batch.details().contains(RECYCLE_BIN),
             "{}",
             batch.details()
         );
@@ -681,14 +681,14 @@ mod tests {
         assert!(
             batch
                 .details()
-                .contains("1 original moved to the Recycle Bin")
+                .contains(&format!("1 original moved to the {RECYCLE_BIN}"))
         );
         // A failure says where it was going, also for a screenshot.
         assert!(!batch.original_moved(shot, Moved::Captured, Err("in use".into())));
         assert!(
             batch
                 .details()
-                .contains("Couldn't move 1 original to the Recycle Bin"),
+                .contains(&format!("Couldn't move 1 original to the {RECYCLE_BIN}")),
             "{}",
             batch.details()
         );
