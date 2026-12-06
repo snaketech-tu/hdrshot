@@ -355,8 +355,17 @@ mod tests_paths {
     fn a_folder_chosen_through_a_link_holds_its_files() {
         let dir = std::env::temp_dir().join(format!("hdrshot-linked-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let real = dir.join("real");
-        std::fs::create_dir_all(&real).unwrap();
+        std::fs::create_dir_all(dir.join("real")).unwrap();
+        // The temporary folder itself can be behind a link (macOS's /var
+        // is /private/var), so the real folder is taken as resolved.
+        let real = std::path::PathBuf::from(
+            without_verbatim(
+                &std::fs::canonicalize(dir.join("real"))
+                    .unwrap()
+                    .to_string_lossy(),
+            )
+            .as_ref(),
+        );
         let link = dir.join("link");
         #[cfg(unix)]
         std::os::unix::fs::symlink(&real, &link).unwrap();
