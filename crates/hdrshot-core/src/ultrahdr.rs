@@ -142,6 +142,7 @@ fn encode_jpeg(
 }
 
 /// A JPEG marker segment: `FF`, the marker, the length and `payload`.
+#[expect(clippy::unwrap_used, reason = "our payloads are a few hundred bytes")]
 fn segment(marker: u8, payload: &[u8]) -> Vec<u8> {
     let mut s = vec![0xFF, marker];
     s.extend_from_slice(&u16::try_from(payload.len() + 2).unwrap().to_be_bytes());

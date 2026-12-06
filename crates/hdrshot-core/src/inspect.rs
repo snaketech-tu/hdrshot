@@ -73,7 +73,14 @@ pub fn inspect_bytes(bytes: &[u8]) -> Result<FileInfo> {
     let mut warnings = Vec::new();
     let name = match format {
         InputFormat::Jpeg if hdr => "Ultra HDR JPEG",
-        other => other.container(),
+        other @ (InputFormat::Jxr
+        | InputFormat::Exr
+        | InputFormat::Radiance
+        | InputFormat::Png
+        | InputFormat::Jxl
+        | InputFormat::Jpeg
+        | InputFormat::Heif
+        | InputFormat::Avif) => other.container(),
     };
     let encoding = match (format, &png) {
         (InputFormat::Png, Some(chunks)) => {
@@ -209,11 +216,13 @@ mod tests {
 
     #[test]
     fn discord_png_warns_about_viewers() {
-        let mut options = ConvertOptions::default();
-        options.output = Output::Hdr(HdrFormat::Png(crate::PngOptions {
-            for_discord: true,
+        let options = ConvertOptions {
+            output: Output::Hdr(HdrFormat::Png(crate::PngOptions {
+                for_discord: true,
+                ..Default::default()
+            })),
             ..Default::default()
-        }));
+        };
         let info = inspect_bytes(&converted(options).hdr.unwrap()).unwrap();
         assert!(info.hdr);
         assert_eq!(info.warnings.len(), 1);
@@ -222,8 +231,10 @@ mod tests {
     #[test]
     fn every_hdr_format_reads_as_hdr() {
         for format in HdrFormat::ALL {
-            let mut options = ConvertOptions::default();
-            options.output = Output::Hdr(format);
+            let options = ConvertOptions {
+                output: Output::Hdr(format),
+                ..Default::default()
+            };
             let info = inspect_bytes(&converted(options).hdr.unwrap()).unwrap();
             assert!(info.hdr, "{format:?}: {info:?}");
             assert!(info.peak_nits.is_some(), "{format:?}");

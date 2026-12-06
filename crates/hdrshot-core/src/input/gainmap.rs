@@ -116,7 +116,7 @@ impl IsoParams {
         let capacity_min = *values("hdrgm:HDRCapacityMin", Some(0.0))?.first()?;
         let base_is_hdr = xmp_text(xmp, "hdrgm:BaseRenditionIsHDR")
             .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
-        let channel = |v: &[f32], c: usize| v.get(c).or(v.first()).copied().unwrap_or(0.0);
+        let channel = |v: &[f32], c: usize| v.get(c).or_else(|| v.first()).copied().unwrap_or(0.0);
         let mut p = Self {
             min: std::array::from_fn(|c| channel(&min, c)),
             max: std::array::from_fn(|c| channel(&max, c)),

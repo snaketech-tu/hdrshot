@@ -29,7 +29,7 @@ static RECORDS: Mutex<VecDeque<Record>> = Mutex::new(VecDeque::new());
 static BLACK_RETRIES: AtomicU32 = AtomicU32::new(0);
 
 /// Notes that a capture came back only black and is taken again.
-#[cfg_attr(not(windows), expect(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "used by the Windows capture"))]
 pub(crate) fn black_retry() {
     BLACK_RETRIES.fetch_add(1, Ordering::Relaxed);
 }

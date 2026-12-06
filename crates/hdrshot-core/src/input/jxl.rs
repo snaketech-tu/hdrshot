@@ -16,7 +16,7 @@ use crate::{Error, Result};
 /// back as nits. Float files without an HDR transfer function are
 /// scene-linear, like OpenEXR. Everything else is SDR and, like an 8-bit
 /// JPEG XR, gives only the SDR PNG.
-pub(super) fn decode(bytes: &[u8], options: &InputOptions) -> Result<ScRgbImage> {
+pub(super) fn decode(bytes: &[u8], options: InputOptions) -> Result<ScRgbImage> {
     let mut image = JxlImage::builder()
         .read(Cursor::new(bytes))
         .map_err(decode_error)?;
@@ -97,13 +97,13 @@ pub(super) fn made_by_hdrshot(head: &[u8]) -> bool {
     let Some(mut rest) = head.strip_prefix(crate::jxl::CONTAINER_SIGNATURE) else {
         return false;
     };
-    while rest.len() >= 8 {
+    while let Some(size) = crate::be_u32(rest, 0).filter(|_| rest.len() >= 8) {
         let kind = &rest[4..8];
-        let (size, header) = match u32::from_be_bytes(rest[..4].try_into().unwrap()) {
+        let (size, header) = match (size, crate::be_u64(rest, 8)) {
             // To the end of the file.
-            0 => (rest.len() as u64, 8),
-            1 if rest.len() >= 16 => (u64::from_be_bytes(rest[8..16].try_into().unwrap()), 16),
-            size => (u64::from(size), 8),
+            (0, _) => (rest.len() as u64, 8),
+            (1, Some(size)) => (size, 16),
+            (size, _) => (u64::from(size), 8),
         };
         if kind == b"jxlc" || kind == b"jxlp" || size < header {
             return false;
@@ -129,7 +129,7 @@ mod tests {
 
     #[test]
     fn pq_file_keeps_absolute_brightness() {
-        let image = decode(PQ_GRADIENT, &InputOptions::default()).unwrap();
+        let image = decode(PQ_GRADIENT, InputOptions::default()).unwrap();
         assert!(image.hdr);
         assert_eq!(dimensions(PQ_GRADIENT), Some((image.width, image.height)));
         let brightest = image
@@ -144,7 +144,7 @@ mod tests {
     #[test]
     fn sdr_file_is_marked_sdr() {
         let bytes = include_bytes!("../../tests/fixtures/sdr8.jxl");
-        let image = decode(bytes, &InputOptions::default()).unwrap();
+        let image = decode(bytes, InputOptions::default()).unwrap();
         assert!(!image.hdr);
         assert_eq!((image.width, image.height), (4, 2));
         // sRGB 200 decodes to about 0.58 linear.

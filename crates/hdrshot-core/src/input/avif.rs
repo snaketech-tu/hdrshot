@@ -48,7 +48,7 @@ fn malformed() -> Error {
     Error::Decode("unreadable AVIF boxes".into())
 }
 
-pub(super) fn decode(bytes: &[u8], options: &InputOptions) -> Result<ScRgbImage> {
+pub(super) fn decode(bytes: &[u8], options: InputOptions) -> Result<ScRgbImage> {
     let meta = Meta::parse(bytes).ok_or_else(malformed)?;
     let base = decode_item(&meta, bytes, meta.primary, Want::Rgb)?;
     let alpha = match meta.alpha(bytes) {
@@ -66,7 +66,7 @@ pub(super) fn decode(bytes: &[u8], options: &InputOptions) -> Result<ScRgbImage>
     let mut pixels: Vec<[f32; 3]> = base.samples.as_chunks::<3>().0.to_vec();
     // Premultiplied colors, marked by a `prem` reference to the alpha.
     if let Some(alpha) = &alpha
-        && meta.references(b"prem", meta.primary).is_some()
+        && meta.references(*b"prem", meta.primary).is_some()
     {
         pixels.par_iter_mut().zip(alpha).for_each(|(p, &a)| {
             if a > 0.0 {
@@ -195,7 +195,7 @@ fn decode_item(meta: &Meta, file: &[u8], id: u32, want: Want) -> Result<Decoded>
             (planes.width as u32, planes.height as u32, channels, samples)
         }
         b"grid" => {
-            let tiles = meta.references(b"dimg", id).ok_or_else(malformed)?;
+            let tiles = meta.references(*b"dimg", id).ok_or_else(malformed)?;
             let grid = meta.item_data(file, id).ok_or_else(malformed)?;
             // Version, flags, rows - 1, columns - 1, then the output size
             // in 16 or 32 bits.

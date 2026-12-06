@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests fail loudly")]
 //! Phone HDR photos: gain map JPEGs and HEICs. See `fixtures/SOURCES.md`.
 //!
 //! The expected brightness comes from an independent reference: the files

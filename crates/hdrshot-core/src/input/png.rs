@@ -115,7 +115,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<ScRgbImage> {
                 .collect(),
             65535.0,
         ),
-        _ => (buf.iter().map(|&b| f32::from(b)).collect(), 255.0),
+        BitDepth::One | BitDepth::Two | BitDepth::Four | BitDepth::Eight => {
+            (buf.iter().map(|&b| f32::from(b)).collect(), 255.0)
+        }
     };
     // Narrow ("video") range puts black and white at 16 and 235 on an
     // 8-bit scale.
@@ -199,7 +201,7 @@ pub(super) fn decode_sdr(bytes: &[u8]) -> Result<ScRgbImage> {
 
 /// The four code points of an ICC profile's `cicp` tag, if it has one.
 fn icc_cicp(icc: &[u8]) -> Option<[u8; 4]> {
-    let u32_at = |at: usize| Some(u32::from_be_bytes(icc.get(at..at + 4)?.try_into().ok()?));
+    let u32_at = |at| crate::be_u32(icc, at);
     let count = u32_at(128)? as usize;
     (0..count.min(100)).find_map(|i| {
         let entry = 132 + 12 * i;
@@ -208,7 +210,7 @@ fn icc_cicp(icc: &[u8]) -> Option<[u8; 4]> {
         }
         let offset = u32_at(entry + 4)? as usize;
         let data = icc.get(offset..offset + 12)?;
-        (&data[..4] == b"cicp").then(|| data[8..12].try_into().unwrap())
+        (&data[..4] == b"cicp").then_some(*data[8..].first_chunk()?)
     })
 }
 
@@ -225,7 +227,7 @@ fn luminance_weights(primaries: &Primaries) -> [f32; 3] {
 
 /// Width and height from the `IHDR` chunk.
 pub(super) fn dimensions(head: &[u8]) -> Option<(u32, u32)> {
-    let u32_at = |at: usize| Some(u32::from_be_bytes(head.get(at..at + 4)?.try_into().ok()?));
+    let u32_at = |at| crate::be_u32(head, at);
     (head.get(12..16)? == b"IHDR").then_some((u32_at(16)?, u32_at(20)?))
 }
 

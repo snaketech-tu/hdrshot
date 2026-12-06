@@ -123,9 +123,9 @@ pub fn write_hdr_jxl<W: Write>(
     let frame = &encoded[theirs.len()..];
 
     out.write_all(CONTAINER_SIGNATURE)?;
-    write_box(&mut out, b"ftyp", &[b"jxl ".as_slice(), &[0; 4], b"jxl "])?;
-    write_box(&mut out, b"xml ", &[XMP.as_bytes()])?;
-    write_box(&mut out, b"jxlc", &[&ours, frame])?;
+    write_box(&mut out, *b"ftyp", &[b"jxl ".as_slice(), &[0; 4], b"jxl "])?;
+    write_box(&mut out, *b"xml ", &[XMP.as_bytes()])?;
+    write_box(&mut out, *b"jxlc", &[&ours, frame])?;
     Ok(())
 }
 
@@ -141,15 +141,15 @@ const XMP: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="hdrshot">
 </x:xmpmeta>"#;
 
 /// Writes an ISO BMFF box of type `kind` holding `parts` one after another.
-fn write_box(out: &mut impl Write, kind: &[u8; 4], parts: &[&[u8]]) -> Result<()> {
+fn write_box(out: &mut impl Write, kind: [u8; 4], parts: &[&[u8]]) -> Result<()> {
     let len: u64 = parts.iter().map(|p| p.len() as u64).sum();
     if let Ok(size) = u32::try_from(len + 8) {
         out.write_all(&size.to_be_bytes())?;
-        out.write_all(kind)?;
+        out.write_all(&kind)?;
     } else {
         // Too large for a 32-bit size: size 1 and a 64-bit size.
         out.write_all(&1u32.to_be_bytes())?;
-        out.write_all(kind)?;
+        out.write_all(&kind)?;
         out.write_all(&(len + 16).to_be_bytes())?;
     }
     for part in parts {
@@ -281,11 +281,11 @@ struct BitWriter {
 impl BitWriter {
     fn put(&mut self, count: u32, value: u64) {
         for i in 0..count {
-            if self.filled == 0 {
-                self.bytes.push(0);
-            }
             let bit = ((value >> i) & 1) as u8;
-            *self.bytes.last_mut().unwrap() |= bit << self.filled;
+            match self.bytes.last_mut() {
+                Some(last) if self.filled > 0 => *last |= bit << self.filled,
+                _ => self.bytes.push(bit),
+            }
             self.filled = (self.filled + 1) % 8;
         }
     }

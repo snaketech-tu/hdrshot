@@ -30,7 +30,7 @@ pub(super) fn sniff(head: &[u8]) -> bool {
     })
 }
 
-pub(super) fn decode(bytes: &[u8], options: &InputOptions) -> Result<ScRgbImage> {
+pub(super) fn decode(bytes: &[u8], options: InputOptions) -> Result<ScRgbImage> {
     let image = heic_decoder::decode(bytes).map_err(decode_error)?;
     let (width, height) = (image.width as u32, image.height as u32);
     let color = image.color_info;

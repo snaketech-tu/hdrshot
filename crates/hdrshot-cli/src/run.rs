@@ -273,7 +273,7 @@ impl<'a> Run<'a> {
                 capture::region::take(&self.shots.capture(capture::Area::Region))
                     .unwrap_or_else(|| Err("cancelled".to_owned()))
             }
-            area => capture::take(
+            area @ (CaptureArea::Window | CaptureArea::Screen | CaptureArea::All) => capture::take(
                 capture::Target::Foreground,
                 &self.shots.capture(area.shot()),
             ),
@@ -310,7 +310,16 @@ impl<'a> Run<'a> {
             }
             None => None,
         };
+        // Kept until the loop below ends: dropping them stops listening.
+        #[expect(
+            clippy::collection_is_never_read,
+            reason = "dropping unregisters the shortcuts"
+        )]
         let mut hotkeys = Vec::new();
+        #[expect(
+            clippy::collection_is_never_read,
+            reason = "dropping stops the listener"
+        )]
         let mut _controller = None;
         if self.args.shortcuts {
             let area = self.args.area.shot();

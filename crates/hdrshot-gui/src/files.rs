@@ -161,18 +161,16 @@ impl App {
     /// for the next try.
     pub(crate) fn drag_out(&mut self, i: usize, ctx: &egui::Context) {
         let options = self.convert_options(Existing::Skip);
-        let picked: Vec<(PathBuf, Outputs)> = self
+
+        let (slow, quick): (Vec<_>, Vec<_>) = self
             .picked(i)
             .into_iter()
             .filter_map(|row| match &self.files[row].status {
                 Status::Done(outputs) if outputs.hdr.is_some() || outputs.sdr.is_some() => {
                     Some((self.files[row].path.clone(), outputs.clone()))
                 }
-                _ => None,
+                Status::Waiting | Status::Converting | Status::Done(_) | Status::Failed(_) => None,
             })
-            .collect();
-        let (slow, quick): (Vec<_>, Vec<_>) = picked
-            .into_iter()
             .partition(|(_, outputs)| convert::copy_makes_png(outputs));
         if !slow.is_empty() {
             self.show_toast("Making the PNG for Discord…".into(), ctx);
@@ -301,7 +299,7 @@ impl App {
             .iter()
             .filter_map(|e| match &e.status {
                 Status::Done(o) => Some([&o.hdr, &o.sdr]),
-                _ => None,
+                Status::Waiting | Status::Converting | Status::Failed(_) => None,
             })
             .flatten()
             .flatten()
@@ -362,7 +360,10 @@ impl App {
                         Status::Done(outputs) if outputs.hdr.is_some() || outputs.sdr.is_some() => {
                             Some(outputs)
                         }
-                        _ => None,
+                        Status::Waiting
+                        | Status::Converting
+                        | Status::Done(_)
+                        | Status::Failed(_) => None,
                     };
                     let primary = outputs.and_then(|o| o.hdr.as_ref().or(o.sdr.as_ref()));
                     if row.clicked() {
@@ -826,7 +827,7 @@ pub(crate) fn row_menu(
     }
     let outputs = match &entry.status {
         Status::Done(outputs) if outputs.hdr.is_some() || outputs.sdr.is_some() => Some(outputs),
-        _ => None,
+        Status::Waiting | Status::Converting | Status::Done(_) | Status::Failed(_) => None,
     };
     let hdr = outputs.and_then(|o| o.hdr.clone());
     let sdr = outputs.and_then(|o| o.sdr.clone());

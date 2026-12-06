@@ -87,7 +87,7 @@ impl<'a> Report<'a> {
         if self.args.quiet {
             return;
         }
-        if outputs.sdr_input && !(self.args.sdr && !self.args.hdr) {
+        if outputs.sdr_input && (!self.args.sdr || self.args.hdr) {
             println!("{name}: an SDR image, so only the SDR image is made");
         }
         for output in written {

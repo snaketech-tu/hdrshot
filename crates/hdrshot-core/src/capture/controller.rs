@@ -206,7 +206,7 @@ pub struct Listener {
 impl Listener {
     /// Calls `press` on the listener's thread each time `shortcut` is
     /// pressed. Fails off Windows or without a shortcut.
-    #[cfg_attr(not(windows), expect(unused_variables))]
+    #[cfg_attr(not(windows), allow(unused_variables, reason = "only used on Windows"))]
     pub fn start(shortcut: Buttons, press: impl FnMut() + Send + 'static) -> Result<Self, String> {
         if shortcut.is_off() {
             return Err("No controller shortcut".to_owned());
@@ -240,7 +240,7 @@ impl Drop for Listener {
 /// Waits for the user to press a combination of buttons on a controller
 /// and let go, and returns it (see [`Recorder`]). `None` after `timeout`
 /// or once `cancel` is set, and off Windows.
-#[cfg_attr(not(windows), expect(unused_variables))]
+#[cfg_attr(not(windows), allow(unused_variables, reason = "only used on Windows"))]
 pub fn record(
     timeout: std::time::Duration,
     cancel: &std::sync::atomic::AtomicBool,

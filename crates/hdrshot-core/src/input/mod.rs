@@ -104,7 +104,9 @@ impl InputFormat {
             Self::Png => "PNG",
             Self::Jpeg => "JPEG",
             Self::Avif => "AVIF",
-            other => other.name(),
+            other @ (Self::Jxr | Self::Exr | Self::Radiance | Self::Jxl | Self::Heif) => {
+                other.name()
+            }
         }
     }
 
@@ -205,15 +207,15 @@ pub const GAIN_MAP_WHITE_NITS: f32 = 203.0;
 impl InputOptions {
     /// The factor that turns a scene-referred 1.0 into scRGB, given the
     /// file's own white luminance if it has one.
-    fn scale(&self, file_white_nits: Option<f32>) -> f32 {
+    fn scale(self, file_white_nits: Option<f32>) -> f32 {
         self.white_nits
-            .or(file_white_nits.filter(|w| w.is_finite() && *w > 0.0))
+            .or_else(|| file_white_nits.filter(|w| w.is_finite() && *w > 0.0))
             .unwrap_or(SCRGB_WHITE_NITS)
             / SCRGB_WHITE_NITS
     }
 
     /// Nits of SDR white in a gain map photo.
-    fn gain_map_white(&self, made_by_hdrshot: bool) -> f32 {
+    fn gain_map_white(self, made_by_hdrshot: bool) -> f32 {
         self.white_nits
             .filter(|w| w.is_finite() && *w > 0.0)
             .unwrap_or(if made_by_hdrshot {
@@ -228,14 +230,14 @@ impl InputOptions {
 pub fn decode(bytes: &[u8], options: &InputOptions) -> Result<ScRgbImage> {
     match InputFormat::sniff(bytes) {
         Some(InputFormat::Jxr) => crate::decode::decode(bytes),
-        Some(InputFormat::Exr) => openexr::decode(bytes, options),
-        Some(InputFormat::Radiance) => radiance::decode(bytes, options),
+        Some(InputFormat::Exr) => openexr::decode(bytes, *options),
+        Some(InputFormat::Radiance) => radiance::decode(bytes, *options),
         Some(InputFormat::Png) => png::decode(bytes),
-        Some(InputFormat::Jxl) => jxl::decode(bytes, options),
-        Some(InputFormat::Jpeg) => jpeg::decode(bytes, options),
-        Some(InputFormat::Heif) => heif::decode(bytes, options),
+        Some(InputFormat::Jxl) => jxl::decode(bytes, *options),
+        Some(InputFormat::Jpeg) => jpeg::decode(bytes, *options),
+        Some(InputFormat::Heif) => heif::decode(bytes, *options),
         #[cfg(not(target_arch = "wasm32"))]
-        Some(InputFormat::Avif) => avif::decode(bytes, options),
+        Some(InputFormat::Avif) => avif::decode(bytes, *options),
         #[cfg(target_arch = "wasm32")]
         Some(InputFormat::Avif) => Err(Error::UnsupportedFormat(
             "AVIF input isn't available in the browser version".into(),

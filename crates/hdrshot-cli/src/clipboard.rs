@@ -13,7 +13,7 @@ pub fn pick(input: &Path, outputs: &Outputs, options: &ConvertOptions) -> Option
     let made = |written: &Option<PathBuf>, planned: Option<PathBuf>| {
         written
             .clone()
-            .or(planned.filter(|p| outputs.skipped.contains(p)))
+            .or_else(|| planned.filter(|p| outputs.skipped.contains(p)))
     };
     let hdr = (!outputs.sdr_input)
         .then(|| made(&outputs.hdr, planned.hdr))

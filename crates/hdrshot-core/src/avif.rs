@@ -94,7 +94,7 @@ pub fn write_hdr_avif<W: Write>(
     } else {
         ChromaSampling::Cs420
     };
-    let color = encode_av1(width, height, chroma, avif, true, |frame| {
+    let color = encode_av1(width, height, chroma, *avif, true, |frame| {
         fill_color(frame, &ycbcr, width, height, avif.full_color);
     })?;
     drop(ycbcr);
@@ -103,7 +103,7 @@ pub fn write_hdr_avif<W: Write>(
             width,
             height,
             ChromaSampling::Cs400,
-            avif,
+            *avif,
             false,
             |frame| {
                 let mut plane = frame.planes[0].mut_slice(Default::default());
@@ -219,7 +219,7 @@ fn encode_av1(
     width: usize,
     height: usize,
     chroma: ChromaSampling,
-    options: &AvifOptions,
+    options: AvifOptions,
     color: bool,
     fill: impl FnOnce(&mut Frame<u16>),
 ) -> Result<Vec<u8>> {
@@ -277,7 +277,7 @@ fn encode_error(message: String) -> Error {
 mod tests {
     use super::*;
 
-    fn find_box<'a>(file: &'a [u8], name: &[u8; 4]) -> Option<&'a [u8]> {
+    fn find_box(file: &[u8], name: [u8; 4]) -> Option<&[u8]> {
         let at = file.windows(4).position(|w| w == name)?;
         let size = u32::from_be_bytes(file[at - 4..at].try_into().unwrap()) as usize;
         file.get(at + 4..at - 4 + size)
@@ -301,13 +301,13 @@ mod tests {
             write_hdr_avif(&image, None, &options, &mut file).unwrap();
             assert_eq!(&file[4..12], b"ftypavif");
             // nclx: primaries 9, transfer 16, matrix 9, full range.
-            let colr = find_box(&file, b"colr").unwrap();
+            let colr = find_box(&file, *b"colr").unwrap();
             assert_eq!(&colr[..4], b"nclx");
             assert_eq!(&colr[4..11], &[0, 9, 0, 16, 0, 9, 0x80]);
-            let clli = find_box(&file, b"clli").unwrap();
+            let clli = find_box(&file, *b"clli").unwrap();
             let max_cll = u16::from_be_bytes([clli[0], clli[1]]);
             assert!((max_cll as i32 - 1008).abs() <= 10, "{max_cll}");
-            assert!(find_box(&file, b"mdcv").is_some());
+            assert!(find_box(&file, *b"mdcv").is_some());
             // The alpha plane is its own item.
             assert!(
                 file.windows(28)

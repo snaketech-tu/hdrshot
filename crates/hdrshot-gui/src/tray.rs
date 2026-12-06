@@ -10,7 +10,7 @@ pub(crate) const SUPPORTED: bool = cfg!(windows);
 
 /// What the user did with the icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(windows), expect(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
 pub(crate) enum TrayEvent {
     /// Clicked the icon or a notification, or chose Open hdrshot.
     Open,
@@ -40,7 +40,7 @@ pub(crate) struct Tray {
 impl Tray {
     /// Adds the icon, which sends what the user does with it to `events`
     /// and repaints `ctx`. `None` where there is no tray.
-    #[cfg_attr(not(windows), expect(unused_variables))]
+    #[cfg_attr(not(windows), allow(unused_variables, reason = "only used on Windows"))]
     pub(crate) fn new(events: Sender<TrayEvent>, ctx: egui::Context) -> Option<Self> {
         #[cfg(windows)]
         return imp::Icon::new(events, ctx).map(|icon| Self { icon });
@@ -49,7 +49,10 @@ impl Tray {
     }
 
     /// Sets the icon's tooltip and the watch folder item of its menu.
-    #[cfg_attr(not(windows), expect(unused_variables, clippy::unused_self))]
+    #[cfg_attr(
+        not(windows),
+        allow(unused_variables, clippy::unused_self, reason = "only used on Windows")
+    )]
     pub(crate) fn update(&self, tip: &str, watch: WatchItem) {
         #[cfg(windows)]
         self.icon.update(tip, watch);
@@ -57,7 +60,10 @@ impl Tray {
 
     /// Shows a notification. Windows shows it as from hdrshot, and
     /// clicking it sends [`TrayEvent::Open`].
-    #[cfg_attr(not(windows), expect(unused_variables, clippy::unused_self))]
+    #[cfg_attr(
+        not(windows),
+        allow(unused_variables, clippy::unused_self, reason = "only used on Windows")
+    )]
     pub(crate) fn notify(&self, title: &str, text: &str) {
         #[cfg(windows)]
         self.icon.notify(title, text);
@@ -202,7 +208,7 @@ mod imp {
             if *state.tip.borrow() == tip {
                 return;
             }
-            *state.tip.borrow_mut() = tip.to_owned();
+            tip.clone_into(&mut state.tip.borrow_mut());
             let mut data = data(self.hwnd, NIF_TIP | NIF_SHOWTIP);
             copy(&mut data.szTip, tip);
             notify_icon(NIM_MODIFY, &data);

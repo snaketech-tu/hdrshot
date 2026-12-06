@@ -186,7 +186,7 @@ impl App {
                         Status::Done(outputs) => {
                             outputs.hdr.clone().or_else(|| outputs.sdr.clone())
                         }
-                        _ => None,
+                        Status::Waiting | Status::Converting | Status::Failed(_) => None,
                     })
             }
             Source::Gallery => {

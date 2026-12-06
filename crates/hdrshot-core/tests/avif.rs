@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests fail loudly")]
 //! AVIF input: PQ AVIFs, AVIFs with a gain map, and hdrshot's own AVIFs.
 //! See `fixtures/SOURCES.md`.
 //!

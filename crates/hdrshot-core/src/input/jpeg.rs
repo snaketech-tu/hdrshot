@@ -57,19 +57,19 @@ impl<'a> Segments<'a> {
             };
             match marker {
                 0xE1 if body.starts_with(XMP_NAMESPACE) => {
-                    s.xmp.get_or_insert(&body[XMP_NAMESPACE.len()..]);
+                    s.xmp.get_or_insert_with(|| &body[XMP_NAMESPACE.len()..]);
                 }
                 0xE1 if body.starts_with(b"Exif\0\0") => {
-                    s.exif.get_or_insert(&body[6..]);
+                    s.exif.get_or_insert_with(|| &body[6..]);
                 }
                 0xE2 if body.starts_with(b"ICC_PROFILE\0") && body.len() > 14 => {
                     s.icc.push((body[12], &body[14..]));
                 }
                 0xE2 if body.starts_with(b"MPF\0") => {
-                    s.mpf.get_or_insert((offset + at + 8, &body[4..]));
+                    s.mpf.get_or_insert_with(|| (offset + at + 8, &body[4..]));
                 }
                 0xE2 if body.starts_with(ISO_NAMESPACE) => {
-                    s.iso.get_or_insert(&body[ISO_NAMESPACE.len()..]);
+                    s.iso.get_or_insert_with(|| &body[ISO_NAMESPACE.len()..]);
                 }
                 // Start of frame, other than DHT, JPG and DAC.
                 0xC0..=0xCF if !matches!(marker, 0xC4 | 0xC8 | 0xCC) => {
@@ -224,7 +224,7 @@ fn find_gain_map<'a>(bytes: &'a [u8], base: &Segments) -> Result<Found<'a>> {
     Err(Error::NotHdr("the JPEG has no gain map".into()))
 }
 
-pub(super) fn decode(bytes: &[u8], options: &InputOptions) -> Result<ScRgbImage> {
+pub(super) fn decode(bytes: &[u8], options: InputOptions) -> Result<ScRgbImage> {
     let base = Segments::read(bytes, 0);
     let found = find_gain_map(bytes, &base)?;
     let orientation = base.orientation();

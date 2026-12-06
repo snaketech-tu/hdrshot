@@ -15,7 +15,7 @@ impl App {
     /// Looks for a newer version if the last check was a week ago, unless
     /// the user turned that off. Only a newer version is reported: the
     /// footer link then offers it.
-    pub(crate) fn weekly_update_check(&mut self, ctx: &egui::Context) {
+    pub(crate) fn weekly_update_check(&self, ctx: &egui::Context) {
         if self.settings.update_check && check_due(self.settings.last_update_check, unix_now()) {
             self.start_check(true, ctx);
         }
@@ -47,7 +47,7 @@ impl App {
     }
 
     /// Saves the settings and ends the app, for an update.
-    pub(crate) fn quit(&mut self) -> ! {
+    pub(crate) fn quit(&self) -> ! {
         storage::save(SETTINGS_KEY, &self.settings);
         std::process::exit(0)
     }
@@ -84,11 +84,10 @@ impl App {
                 UpdateMessage::Installed(Ok(update::Installed::Restart(exe))) => {
                     if matches!(update::restart(&exe), Ok(())) {
                         self.quit()
-                    } else {
-                        self.update = Update::Idle;
-                        let text = "The update is installed. Start hdrshot again to use it.";
-                        self.show_toast(text.into(), ctx);
                     }
+                    self.update = Update::Idle;
+                    let text = "The update is installed. Start hdrshot again to use it.";
+                    self.show_toast(text.into(), ctx);
                 }
                 UpdateMessage::Installed(Ok(update::Installed::Opened)) => {
                     self.update = Update::Opened;
@@ -258,7 +257,11 @@ impl App {
             Some(Choice::Page | Choice::Skip) => {
                 self.update = match std::mem::take(&mut self.update) {
                     Update::Available { releases, .. } => Update::Found(releases),
-                    _ => Update::Idle,
+                    Update::Idle
+                    | Update::Checking
+                    | Update::Found(_)
+                    | Update::Installing(_)
+                    | Update::Opened => Update::Idle,
                 };
             }
             Some(Choice::Quit) => self.quit(),
@@ -321,7 +324,11 @@ impl App {
     fn found_version(&self) -> Option<String> {
         match &self.update {
             Update::Found(releases) => Some(releases[0].version.clone()),
-            _ => None,
+            Update::Idle
+            | Update::Checking
+            | Update::Available { .. }
+            | Update::Installing(_)
+            | Update::Opened => None,
         }
     }
 

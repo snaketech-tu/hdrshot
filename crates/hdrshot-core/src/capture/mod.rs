@@ -122,7 +122,6 @@ pub struct Options {
 /// Refuses to take a screenshot without a folder for it, as the
 /// shortcut's thread has before the app has passed it one, rather than
 /// saving it wherever hdrshot was started.
-#[cfg_attr(not(windows), expect(dead_code))]
 pub fn check_folder(options: &Options) -> Result<(), String> {
     if options.folder.as_os_str().is_empty() {
         Err("Choose a folder for screenshots in Settings".to_owned())
@@ -132,7 +131,6 @@ pub fn check_folder(options: &Options) -> Result<(), String> {
 }
 
 /// A screenshot saved.
-#[cfg_attr(not(windows), expect(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shot {
     pub path: PathBuf,
@@ -178,7 +176,7 @@ impl Hotkey {
     /// another app has it already, or off Windows. Windows lets the thread
     /// that gets a hotkey bring its windows to the front, as the region
     /// overlay needs, so `press` should take the screenshot itself.
-    #[cfg_attr(not(windows), expect(unused_variables))]
+    #[cfg_attr(not(windows), allow(unused_variables, reason = "only used on Windows"))]
     pub fn register(
         shortcut: Shortcut,
         kind: HotkeyKind,
@@ -260,7 +258,9 @@ pub fn lexical(path: &std::path::Path) -> PathBuf {
             Component::ParentDir => {
                 clean.pop();
             }
-            part => clean.push(part),
+            part @ (Component::Prefix(_) | Component::RootDir | Component::Normal(_)) => {
+                clean.push(part);
+            }
         }
     }
     #[cfg(windows)]
@@ -445,14 +445,16 @@ pub fn screens_report() -> Vec<String> {
 /// Whether every pixel of a screen's picture is black: no color in any
 /// channel, as half floats of either sign. A desktop always shows
 /// something, such as the taskbar.
-#[cfg_attr(not(windows), expect(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "used by the Windows capture"))]
 fn is_black(pixels: &[[u16; 4]]) -> bool {
-    pixels.iter().all(|&[r, g, b, _]| (r | g | b) & 0x7fff == 0)
+    pixels
+        .iter()
+        .all(|&[r, g, b, _]| (r | g | b).trailing_zeros() >= 15)
 }
 
 /// Refuses to save a screenshot that is only black even after the tries in
 /// `imp::capture`, rather than leave a black file behind.
-#[cfg_attr(not(windows), expect(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "used by the Windows capture"))]
 fn check_not_black(frame: &Frame) -> Result<(), String> {
     if is_black(&frame.pixels) {
         Err(BLACK.to_owned())
@@ -462,13 +464,11 @@ fn check_not_black(frame: &Frame) -> Result<(), String> {
 }
 
 /// What to say when a screenshot came out only black.
-#[cfg_attr(not(windows), expect(dead_code))]
 pub const BLACK: &str = "The screenshot came out completely black, so it wasn't saved. \
                          Please try again.";
 
 /// A rectangle on the desktop in physical pixels, as Windows gives the
 /// places of screens and windows. `right` and `bottom` are just outside.
-#[cfg_attr(not(windows), expect(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {
     pub left: i32,
@@ -477,7 +477,6 @@ pub struct Rect {
     pub bottom: i32,
 }
 
-#[cfg_attr(not(windows), expect(dead_code))]
 impl Rect {
     pub fn width(self) -> i32 {
         (self.right - self.left).max(0)
@@ -501,7 +500,6 @@ impl Rect {
 
 /// A screen's picture, or part of one: half floats, red, green, blue and
 /// alpha, turned the way the screen shows them.
-#[cfg_attr(not(windows), expect(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Frame {
     pub width: usize,
@@ -515,7 +513,6 @@ pub struct Frame {
     pub hdr: bool,
 }
 
-#[cfg_attr(not(windows), expect(dead_code))]
 impl Frame {
     /// Where the picture is on the desktop.
     pub fn bounds(&self) -> Rect {
@@ -552,7 +549,6 @@ impl Frame {
 }
 
 /// The smallest rectangle that holds all of `rects`; `None` without any.
-#[cfg_attr(not(windows), expect(dead_code))]
 pub fn union(rects: impl IntoIterator<Item = Rect>) -> Option<Rect> {
     rects.into_iter().reduce(|a, b| Rect {
         left: a.left.min(b.left),
@@ -565,7 +561,6 @@ pub fn union(rects: impl IntoIterator<Item = Rect>) -> Option<Rect> {
 /// The screens' pictures put together where the screens are on the
 /// desktop, in one picture. Where no screen is, as beside a smaller screen,
 /// it is black. HDR when any screen showed HDR. `None` without any.
-#[cfg_attr(not(windows), expect(dead_code))]
 pub fn stitch(frames: Vec<Frame>) -> Option<Frame> {
     if frames.len() <= 1 {
         return frames.into_iter().next();
@@ -606,7 +601,6 @@ const FULL_SCREEN_SLACK: i32 = 8;
 /// The part of `screen` to keep for a screenshot of the window at
 /// `window`, or `None` to keep the whole screen: when the window is tiny,
 /// off the screen, or (nearly) fills it anyway.
-#[cfg_attr(not(windows), expect(dead_code))]
 pub fn window_area(window: Rect, screen: Rect) -> Option<Rect> {
     let part = window.intersect(screen)?;
     let tiny = part.width() < MIN_WINDOW || part.height() < MIN_WINDOW;
@@ -617,7 +611,6 @@ pub fn window_area(window: Rect, screen: Rect) -> Option<Rect> {
 
 /// Whether a window of class `class` is part of the Windows shell, such as
 /// the desktop, the taskbar or the Start menu, rather than an app's.
-#[cfg_attr(not(windows), expect(dead_code))]
 pub fn is_shell_class(class: &str) -> bool {
     matches!(
         class,
@@ -639,7 +632,6 @@ pub fn is_shell_class(class: &str) -> bool {
 /// says nothing, such as a game engine's name; else the window's `title`;
 /// else "Desktop", as for a screenshot of the desktop. Made fit for file
 /// names.
-#[cfg_attr(not(windows), expect(dead_code))]
 pub fn game_name(description: &str, product: &str, title: &str) -> String {
     [description, product]
         .into_iter()
@@ -650,7 +642,6 @@ pub fn game_name(description: &str, product: &str, title: &str) -> String {
 }
 
 /// Whether a program's name says nothing about which game it is.
-#[cfg_attr(not(windows), expect(dead_code))]
 fn is_generic(name: &str) -> bool {
     const GENERIC: [&str; 18] = [
         "",
@@ -674,7 +665,9 @@ fn is_generic(name: &str) -> bool {
         "application frame host",
     ];
     let name = name.to_lowercase();
-    GENERIC.contains(&name.as_str()) || name.ends_with(".exe") || name.contains("-shipping")
+    GENERIC.contains(&name.as_str())
+        || name.rsplit_once('.').is_some_and(|(_, ext)| ext == "exe")
+        || name.contains("-shipping")
 }
 
 /// The longest name a game gets in file and folder names, in characters.
@@ -704,7 +697,6 @@ fn clean_name(text: &str, max: usize) -> String {
 /// The folder a screenshot of `game` taken in `month` (year, month) goes
 /// in: a subfolder named after the game and in it one for the month, such
 /// as `2026-12`, as far as the options say so.
-#[cfg_attr(not(windows), expect(dead_code))]
 pub fn shot_folder(options: &Options, game: &str, (year, month): (u16, u16)) -> PathBuf {
     let mut folder = options.folder.clone();
     if options.game_folders {
@@ -739,7 +731,7 @@ pub fn is_month_folder(name: &str) -> bool {
 fn game_folder(game: &str) -> String {
     let mut name = clean_name(game, MAX_NAME);
     if name.is_empty() {
-        name = "Desktop".to_owned();
+        "Desktop".clone_into(&mut name);
     }
     // Names Windows keeps for devices, even with an extension.
     let stem = name.split('.').next().unwrap_or_default().to_uppercase();
@@ -755,7 +747,6 @@ fn game_folder(game: &str) -> String {
 /// A file name for a screenshot of `game` (a game's name, usually) taken
 /// at `time` (year, month, day, hour, minute, second), like Game Bar's:
 /// "Game 2026-11-28 13-45-02".
-#[cfg_attr(not(windows), expect(dead_code))]
 pub fn file_stem(game: &str, time: [u16; 6]) -> String {
     let name = clean_name(game, MAX_NAME);
     let name = if name.is_empty() { "Screenshot" } else { &name };
@@ -766,7 +757,6 @@ pub fn file_stem(game: &str, time: [u16; 6]) -> String {
 /// How the desktop image is turned relative to the screen, as DXGI
 /// reports for a monitor in portrait or upside down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(windows), expect(dead_code))]
 pub enum Rotation {
     None,
     /// The screen shows the image turned 90 degrees clockwise.
@@ -777,7 +767,6 @@ pub enum Rotation {
 
 /// Turns `pixels`, `width` by `height`, the way the screen shows them.
 /// Returns the new width and height.
-#[cfg_attr(not(windows), expect(dead_code))]
 pub fn rotate<T: Copy>(
     pixels: &mut Vec<T>,
     width: usize,
@@ -794,7 +783,7 @@ pub fn rotate<T: Copy>(
         let (sx, sy) = match rotation {
             Rotation::Cw90 => (y, height - 1 - x),
             Rotation::Cw180 => (width - 1 - x, height - 1 - y),
-            _ => (width - 1 - y, x),
+            Rotation::None | Rotation::Cw270 => (width - 1 - y, x),
         };
         sy * width + sx
     };
@@ -1304,7 +1293,7 @@ pub mod imp {
         // as long as the screens are there.
         let handles: Vec<isize> = monitors.iter().map(|m| m.0 as isize).collect();
         let frames: Vec<Result<Frame, String>> = std::thread::scope(|scope| {
-            let threads: Vec<_> = handles
+            handles
                 .iter()
                 .map(|&m| {
                     scope.spawn(move || {
@@ -1313,9 +1302,6 @@ pub mod imp {
                         capture(HMONITOR(m as *mut _))
                     })
                 })
-                .collect();
-            threads
-                .into_iter()
                 .map(|t| {
                     t.join()
                         .unwrap_or_else(|_| Err("Couldn't capture a screen".to_owned()))
@@ -1357,16 +1343,18 @@ pub mod imp {
                         .trim_end_matches('\0')
                         .to_owned();
                     let r = desc.DesktopCoordinates;
+                    use std::fmt::Write as _;
                     let mut line = format!("{name}: {}×{}", r.right - r.left, r.bottom - r.top);
                     match output.cast::<IDXGIOutput6>().and_then(|o| o.GetDesc1()) {
                         Ok(d) => {
                             let hdr = d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
-                            line.push_str(&format!(
+                            let _ = write!(
+                                line,
                                 ", HDR {}, {}-bit, up to {} nits",
                                 if hdr { "on" } else { "off" },
                                 d.BitsPerColor,
                                 d.MaxLuminance.round()
-                            ));
+                            );
                         }
                         Err(_) => line.push_str(", HDR unknown"),
                     }
@@ -1411,14 +1399,16 @@ pub mod imp {
             let (output, device, context, duplication) = loop {
                 // `find_outputs` gives at least one, and the last one's
                 // error is returned rather than going on.
-                let (adapter, output) = candidates.next().expect("one left");
+                let Some((adapter, output)) = candidates.next() else {
+                    return Err(missing("screen"));
+                };
                 match duplicate(&adapter, &output) {
                     Ok((device, context, duplication)) => {
                         break (output, device, context, duplication);
                     }
                     // Another chip may list the same screen and be the one
                     // that can capture it (see `find_outputs`).
-                    Err(_) if candidates.len() > 0 => continue,
+                    Err(_) if candidates.len() > 0 => {}
                     Err(e) => return Err(e),
                 }
             };
@@ -1455,6 +1445,7 @@ pub mod imp {
             let mut pixels = Vec::with_capacity(width * height);
             for y in 0..height {
                 let row = (mapped.pData as *const u8).add(y * mapped.RowPitch as usize);
+                #[expect(clippy::cast_ptr_alignment, reason = "Direct3D aligns mapped rows")]
                 let row = std::slice::from_raw_parts(row.cast::<[u16; 4]>(), width);
                 // The alpha channel means nothing on a screen.
                 pixels.extend(row.iter().map(|&[r, g, b, _]| [r, g, b, HALF_ONE]));
@@ -1474,6 +1465,11 @@ pub mod imp {
 
     /// A device on `adapter` and a duplication of `output` on it, which
     /// gives the screen's picture in 16-bit float.
+    /// The error for a Windows call that succeeded without giving `what`.
+    fn missing(what: &str) -> windows::core::Error {
+        windows::core::Error::new(E_FAIL, format!("Windows gave no {what}"))
+    }
+
     unsafe fn duplicate(
         adapter: &IDXGIAdapter1,
         output: &IDXGIOutput,
@@ -1499,8 +1495,9 @@ pub mod imp {
                 None,
                 Some(&raw mut context),
             )?;
-            let device = device.expect("D3D11CreateDevice made a device");
-            let context = context.expect("D3D11CreateDevice made a context");
+            let (Some(device), Some(context)) = (device, context) else {
+                return Err(missing("Direct3D device"));
+            };
             // Float even when HDR is off: Windows converts the desktop.
             let duplication =
                 output.DuplicateOutput1(&device, 0, &[DXGI_FORMAT_R16G16B16A16_FLOAT])?;
@@ -1598,7 +1595,10 @@ pub mod imp {
                                 Some(&raw mut staging),
                             )?;
                         }
-                        context.CopyResource(staging.as_ref().expect("made above"), &texture);
+                        context.CopyResource(
+                            staging.as_ref().ok_or_else(|| missing("copy"))?,
+                            &texture,
+                        );
                         true
                     }
                     _ => false,
@@ -1632,7 +1632,7 @@ pub mod imp {
             let mut encode: Option<IWICBitmapFrameEncode> = None;
             let mut options: Option<IPropertyBag2> = None;
             encoder.CreateNewFrame(&raw mut encode, &raw mut options)?;
-            let encode = encode.expect("CreateNewFrame made a frame");
+            let encode = encode.ok_or_else(|| missing("JPEG XR frame"))?;
             if let Some(options) = &options {
                 // 1.0 is lossless.
                 let name = PROPBAG2 {

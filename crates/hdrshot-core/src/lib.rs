@@ -94,6 +94,7 @@ impl Output {
 
     /// `self` making `kind`, keeping its formats and taking the default
     /// for a format it doesn't have.
+    #[must_use]
     pub fn with_kind(self, kind: OutputKind) -> Self {
         let (hdr, sdr) = (
             self.hdr().unwrap_or_default(),
@@ -238,7 +239,9 @@ impl HdrFormat {
         match self {
             Self::Png(png) if png.for_discord => "HDR PNG for Discord".to_owned(),
             Self::UltraHdr => self.name().to_owned(),
-            other => format!("HDR {}", other.name()),
+            other @ (Self::Png(_) | Self::Avif(_) | Self::Jxl(_)) => {
+                format!("HDR {}", other.name())
+            }
         }
     }
 
@@ -317,6 +320,7 @@ pub struct SdrOptions {
 impl SdrOptions {
     /// These options for `image`: the default white becomes the image's
     /// own SDR white if it has one.
+    #[must_use]
     pub fn for_image(&self, image: &ScRgbImage) -> Self {
         match image.sdr_white {
             Some(white) if self.white_nits == Self::default().white_nits => Self {
@@ -593,6 +597,10 @@ pub fn output_paths(input: &Path, options: &ConvertOptions) -> Outputs {
         .unwrap_or_default();
     let stem = input.file_stem().unwrap_or_default().to_string_lossy();
     let naming = &options.naming;
+    #[expect(
+        clippy::literal_string_with_formatting_args,
+        reason = "naming placeholders"
+    )]
     let path = |kind: &str, extension: &str| {
         let name = naming
             .pattern
@@ -646,6 +654,16 @@ pub fn output_conflicts(
 /// `path` spelled the same way whichever way it was given, as far as that
 /// can be told before it exists: absolute, and in lowercase where file
 /// names ignore case (Windows and macOS).
+/// The big-endian `u32` at `at` in `bytes`, if they reach that far.
+pub(crate) fn be_u32(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_be_bytes(*bytes.get(at..)?.first_chunk()?))
+}
+
+/// The big-endian `u64` at `at` in `bytes`, if they reach that far.
+pub(crate) fn be_u64(bytes: &[u8], at: usize) -> Option<u64> {
+    Some(u64::from_be_bytes(*bytes.get(at..)?.first_chunk()?))
+}
+
 fn file_key(path: &Path) -> PathBuf {
     let dir = match path.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir,
@@ -675,6 +693,7 @@ fn resolve_existing(path: PathBuf, existing: Existing) -> Option<PathBuf> {
         Existing::KeepBoth => {
             let stem = path.file_stem().unwrap_or_default().to_string_lossy();
             let ext = path.extension().unwrap_or_default().to_string_lossy();
+            #[expect(clippy::maybe_infinite_iter, reason = "a free name turns up")]
             (2..)
                 .map(|n| path.with_file_name(format!("{stem} ({n}).{ext}")))
                 .find(|candidate| !candidate.exists())

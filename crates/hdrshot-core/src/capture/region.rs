@@ -18,7 +18,6 @@ use crate::capture::{Options, Rect, Taken};
 
 /// How wide and high a dragged box must be at least to count as one, in
 /// pixels at 100% scale; a thinner drag is a click.
-#[cfg_attr(not(windows), expect(dead_code))]
 pub const MIN_DRAG: i32 = 8;
 
 /// Whether a region is being taken: the screen captured and the overlay
@@ -33,10 +32,10 @@ pub fn showing() -> bool {
 
 /// Marks the overlay as showing while this lives; `None` if it already
 /// is, from the shortcut or the tray menu.
-#[cfg_attr(not(windows), expect(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
 struct Showing;
 
-#[cfg_attr(not(windows), expect(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
 impl Showing {
     fn begin() -> Option<Self> {
         SHOWING
@@ -55,7 +54,6 @@ impl Drop for Showing {
 /// What the user chose on the overlay, in the overlay's coordinates: 0, 0
 /// is the screen's top left pixel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(windows), expect(dead_code))]
 pub enum Pick {
     Cancel,
     /// Clicked without dragging: the window there.
@@ -66,7 +64,6 @@ pub enum Pick {
 
 /// The box between where the drag started, `from`, and the pointer, `to`,
 /// both pixels included, within a screen `width` by `height`.
-#[cfg_attr(not(windows), expect(dead_code))]
 pub fn drag_rect(from: (i32, i32), to: (i32, i32), width: i32, height: i32) -> Rect {
     let clamp = |v: i32, max: i32| v.clamp(0, (max - 1).max(0));
     let (x0, x1) = (clamp(from.0, width), clamp(to.0, width));
@@ -82,7 +79,6 @@ pub fn drag_rect(from: (i32, i32), to: (i32, i32), width: i32, height: i32) -> R
 /// What releasing the button at `to` after pressing it at `from` picks: a
 /// box at least `min` pixels wide and high, else a click where it was
 /// pressed, so that a thin sliver isn't saved by a shaky click.
-#[cfg_attr(not(windows), expect(dead_code))]
 pub fn pick(from: (i32, i32), to: (i32, i32), width: i32, height: i32, min: i32) -> Pick {
     let rect = drag_rect(from, to, width, height);
     if rect.width() >= min && rect.height() >= min {
@@ -94,7 +90,6 @@ pub fn pick(from: (i32, i32), to: (i32, i32), width: i32, height: i32, min: i32)
 
 /// The first of `windows`, listed from the front with their places, that
 /// holds the desktop point `(x, y)`.
-#[cfg_attr(not(windows), expect(dead_code))]
 pub fn window_at<T: Copy>(windows: &[(T, Rect)], (x, y): (i32, i32)) -> Option<(T, Rect)> {
     windows
         .iter()
@@ -103,7 +98,6 @@ pub fn window_at<T: Copy>(windows: &[(T, Rect)], (x, y): (i32, i32)) -> Option<(
 }
 
 /// The size label shown with the box, e.g. "1920 x 1080".
-#[cfg_attr(not(windows), expect(dead_code))]
 pub fn size_label(rect: Rect) -> String {
     format!("{} x {}", rect.width(), rect.height())
 }
@@ -112,7 +106,6 @@ pub fn size_label(rect: Rect) -> String {
 /// `selection` on a screen `width` by `height`: below the box at its left
 /// edge, else above it, else inside its top left corner when the box fills
 /// the screen; `gap` pixels from the box and always on the screen.
-#[cfg_attr(not(windows), expect(dead_code))]
 pub fn label_place(
     selection: Rect,
     label: (i32, i32),
@@ -140,7 +133,6 @@ const KNEE: f32 = 0.9;
 
 /// Highlight roll-off: `value` relative to SDR white (1.0) to 0..1, the
 /// identity up to the knee, then approaching 1 without reaching it.
-#[cfg_attr(not(windows), expect(dead_code))]
 pub fn roll_off(value: f32) -> f32 {
     if value <= KNEE {
         return value.max(0.0);
@@ -156,7 +148,6 @@ const DIM: u32 = 110;
 /// scRGB) as GDI takes it (0x00RRGGBB), and `dim` with the same darkened.
 /// `white` is the scRGB value of SDR white, which shows as white; brighter
 /// pixels are rolled off by their brightest channel, which keeps their hue.
-#[cfg_attr(not(windows), expect(dead_code))]
 pub fn fill_preview(pixels: &[[u16; 4]], white: f32, bright: &mut [u32], dim: &mut [u32]) {
     // sRGB encoding by table, a hundredfold faster than `powf` per pixel.
     const STEPS: usize = 4096;
@@ -209,6 +200,10 @@ pub fn take(options: &Options) -> Option<Taken> {
     taken
 }
 
+#[cfg_attr(
+    not(windows),
+    allow(clippy::unnecessary_wraps, reason = "None is Windows-only")
+)]
 fn take_now(options: &Options) -> Option<Taken> {
     if let Err(e) = super::check_folder(options) {
         return Some(Err(e));
@@ -386,7 +381,7 @@ pub mod imp {
                     .iter()
                     .map(|&(bounds, _)| bounds)
                     .find(|r| window_at(&[((), *r)], point).is_some())
-                    .unwrap_or(frame.bounds());
+                    .unwrap_or_else(|| frame.bounds());
                 match found.and_then(|(_, rect)| window_area(rect, screen)) {
                     Some(rect) => (Some(rect), window, Area::Window),
                     None => (Some(screen), window, Area::Screen),
@@ -775,8 +770,9 @@ pub mod imp {
             }
         }
 
-        fn invalidate(&self, hwnd: HWND, parts: [Rect; 2]) {
-            for part in parts {
+        /// Repaints what was drawn `before` and what is drawn now.
+        fn redraw(&self, hwnd: HWND, before: [Rect; 2]) {
+            for part in before.into_iter().chain(self.drawn()) {
                 // SAFETY: the window is this overlay's.
                 unsafe {
                     let _ = InvalidateRect(Some(hwnd), Some(&rect(part)), false);
@@ -869,6 +865,7 @@ pub mod imp {
         (x, y)
     }
 
+    #[expect(clippy::match_same_arms, reason = "one arm per window message")]
     unsafe extern "system" fn window_proc(
         hwnd: HWND,
         msg: u32,
@@ -891,16 +888,14 @@ pub mod imp {
                     o.anchor.set(Some(point));
                     o.pointer.set(point);
                     SetCapture(hwnd);
-                    o.invalidate(hwnd, before);
-                    o.invalidate(hwnd, o.drawn());
+                    o.redraw(hwnd, before);
                 }
                 WM_MOUSEMOVE => {
                     let point = mouse_point(lparam);
                     if o.anchor.get().is_some() && point != o.pointer.get() {
                         let before = o.drawn();
                         o.pointer.set(point);
-                        o.invalidate(hwnd, before);
-                        o.invalidate(hwnd, o.drawn());
+                        o.redraw(hwnd, before);
                     } else {
                         o.pointer.set(point);
                     }
@@ -997,8 +992,8 @@ pub mod imp {
         let hint_area = parts
             .iter()
             .find(|p| p.pointer)
-            .or(parts.first())
-            .map_or(to_overlay(frame.bounds()), |p| to_overlay(p.bounds));
+            .or_else(|| parts.first())
+            .map_or_else(|| to_overlay(frame.bounds()), |p| to_overlay(p.bounds));
         let layout = parts.iter().map(|p| p.bounds).collect();
         // The previews are in the canvases now.
         drop(parts);
@@ -1324,9 +1319,9 @@ mod tests {
         // White is nearly white, a highlight brighter still and as red.
         let white = bright[1] & 0xff;
         assert!((240..255).contains(&white), "{white}");
-        assert_eq!(bright[1], white * 0x010101);
+        assert_eq!(bright[1], white * 0x0001_0101);
         assert!(
-            bright[2] >> 16 > white && bright[2] & 0xffff == 0,
+            bright[2] >> 16 > white && bright[2].trailing_zeros() >= 16,
             "{:x}",
             bright[2]
         );

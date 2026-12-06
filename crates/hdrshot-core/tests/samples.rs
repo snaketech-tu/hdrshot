@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests fail loudly")]
 //! Converts real `.jxr` files when `HDRSHOT_SAMPLES` points at a folder of them.
 //! Sample captures are large, so they aren't kept in the repository.
 

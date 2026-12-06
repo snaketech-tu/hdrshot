@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests fail loudly")]
 //! The command-line tool as users run it: options, outputs, messages and
 //! exit codes, on the small fixtures of hdrshot-core.
 

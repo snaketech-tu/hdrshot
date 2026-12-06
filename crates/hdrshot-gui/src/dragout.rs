@@ -19,11 +19,11 @@ static DRAGGING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// Starts dragging `files` once the current frame is done. Call it while
 /// the mouse button is held, as in response to `drag_started`.
-#[cfg_attr(not(windows), expect(unused_variables))]
+#[cfg_attr(not(windows), allow(unused_variables, reason = "only used on Windows"))]
 pub(crate) fn start(files: Vec<PathBuf>) {
     #[cfg(windows)]
     {
-        *dragging() = files.clone();
+        (*dragging()).clone_from(&files);
         if !imp::post(files) {
             dragging().clear();
         }

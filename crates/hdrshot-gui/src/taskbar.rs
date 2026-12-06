@@ -12,7 +12,15 @@ pub struct Taskbar {
 }
 
 impl Taskbar {
-    #[cfg_attr(not(windows), expect(unused_variables, clippy::unused_self))]
+    #[cfg_attr(
+        not(windows),
+        allow(
+            unused_variables,
+            clippy::unused_self,
+            clippy::needless_pass_by_ref_mut,
+            reason = "only used on Windows"
+        )
+    )]
     pub fn set_progress(&mut self, window: &Window, progress: Option<f32>) {
         #[cfg(windows)]
         {

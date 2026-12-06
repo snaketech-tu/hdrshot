@@ -7,10 +7,7 @@ const APPLE_GAIN_MAP: &[u8] = b"urn:com:apple:photo:2020:aux:hdrgainmap";
 
 /// The major and compatible brands of the `ftyp` box a file starts with.
 pub(super) fn brands(head: &[u8]) -> Vec<[u8; 4]> {
-    let Some(size) = head
-        .get(..4)
-        .map(|b| u32::from_be_bytes(b.try_into().unwrap()))
-    else {
+    let Some(size) = crate::be_u32(head, 0) else {
         return Vec::new();
     };
     if head.get(4..8) != Some(b"ftyp") {
@@ -55,15 +52,17 @@ fn boxes(file: &[u8], range: std::ops::Range<usize>) -> Vec<([u8; 4], std::ops::
     let mut out = Vec::new();
     let mut at = range.start;
     while at + 8 <= range.end {
-        let size = u32::from_be_bytes(file[at..at + 4].try_into().unwrap()) as u64;
-        let kind: [u8; 4] = file[at + 4..at + 8].try_into().unwrap();
+        let (Some(size), Some(&kind)) = (crate::be_u32(file, at), file[at + 4..].first_chunk())
+        else {
+            break;
+        };
         let (header, size) = match size {
             0 => (8, (range.end - at) as u64),
-            1 => match file.get(at + 8..at + 16) {
-                Some(b) => (16, u64::from_be_bytes(b.try_into().unwrap())),
+            1 => match crate::be_u64(file, at + 8) {
+                Some(size) => (16, size),
                 None => break,
             },
-            s => (8, s),
+            s => (8, u64::from(s)),
         };
         let Some(end) = usize::try_from(size).ok().and_then(|s| at.checked_add(s)) else {
             break;
@@ -257,10 +256,10 @@ impl Meta {
     /// The items that item `from` refers to with references of `kind`,
     /// such as the tiles of a grid (`dimg`).
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn references(&self, kind: &[u8; 4], from: u32) -> Option<&[u32]> {
+    pub(super) fn references(&self, kind: [u8; 4], from: u32) -> Option<&[u32]> {
         self.refs
             .iter()
-            .find(|r| &r.0 == kind && r.1 == from)
+            .find(|r| r.0 == kind && r.1 == from)
             .map(|r| r.2.as_slice())
     }
 
@@ -285,11 +284,11 @@ impl Meta {
         self.items.iter().find(|i| i.0 == id).map(|i| i.1)
     }
 
-    pub(super) fn property(&self, id: u32, kind: &[u8; 4]) -> Option<std::ops::Range<usize>> {
+    pub(super) fn property(&self, id: u32, kind: [u8; 4]) -> Option<std::ops::Range<usize>> {
         let (_, indexes) = self.associations.iter().find(|a| a.0 == id)?;
         indexes.iter().find_map(|&i| {
             let (k, body) = self.properties.get(usize::from(i).checked_sub(1)?)?;
-            (k == kind).then(|| body.clone())
+            (*k == kind).then(|| body.clone())
         })
     }
 
@@ -354,7 +353,7 @@ impl Meta {
             if kind != b"auxl" || !to.contains(&self.primary) {
                 return None;
             }
-            let aux = &file[self.property(*from, b"auxC")?];
+            let aux = &file[self.property(*from, *b"auxC")?];
             // A full box: version and flags, then the type as a C string.
             let urn = aux.get(4..)?.split(|&b| b == 0).next()?;
             is_type(urn).then_some(*from)

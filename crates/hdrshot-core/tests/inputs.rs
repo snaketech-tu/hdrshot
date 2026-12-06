@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests fail loudly")]
 //! Inputs other than opaque HDR captures: an HDR image with transparency and
 //! an 8-bit SDR image. See `fixtures/make_inputs.py`.
 

@@ -163,9 +163,11 @@ mod tests {
 
     #[test]
     fn discord_png_is_a_png_without_cicp_whatever_the_format() {
-        let mut options = ConvertOptions::default();
-        options.output = crate::Output::Hdr(crate::HdrFormat::Avif(crate::AvifOptions::DEFAULT));
-        options.max_height = Some(32);
+        let options = ConvertOptions {
+            output: crate::Output::Hdr(crate::HdrFormat::Avif(crate::AvifOptions::DEFAULT)),
+            max_height: Some(32),
+            ..Default::default()
+        };
         let png = discord_png(Path::new(FIXTURE), &options).unwrap();
         assert!(png.starts_with(b"\x89PNG"));
         assert!(!png.windows(4).any(|w| w == b"cICP"));

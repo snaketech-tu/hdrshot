@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests fail loudly")]
 //! `convert_bytes`, used by the browser version, must make the same files
 //! as `convert_file`.
 

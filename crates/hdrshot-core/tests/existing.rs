@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests fail loudly")]
 //! What `convert_file` does with outputs that already exist, and with the
 //! capture date.
 

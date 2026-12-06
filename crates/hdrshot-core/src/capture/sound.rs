@@ -2,7 +2,7 @@
 //! code, so no sound file has to ship with the app. Windows only.
 
 // Only screenshots, which need Windows, play it.
-#![cfg_attr(not(windows), allow(dead_code))]
+#![cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

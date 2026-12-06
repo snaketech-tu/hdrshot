@@ -311,7 +311,7 @@ pub fn discord_file(
     };
     let ready = discord_path(path);
     made.and_then(|png| {
-        std::fs::create_dir_all(ready.parent().unwrap_or(Path::new(".")))?;
+        std::fs::create_dir_all(ready.parent().unwrap_or_else(|| Path::new(".")))?;
         std::fs::write(&ready, png)
     })
     .map(|()| (ready, true))

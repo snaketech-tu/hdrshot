@@ -33,31 +33,31 @@ const PASTE_TOAST_SECONDS: f64 = 7.0;
 
 /// The screenshot state the app keeps.
 pub(crate) struct Shots {
-    #[cfg_attr(not(windows), expect(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
     hotkey: Option<screenshot::Hotkey>,
     /// The shortcut last registered or tried, `None` before the first try.
-    #[cfg_attr(not(windows), expect(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
     registered: Option<Shortcut>,
     /// Why the shortcut couldn't be registered.
     pub(crate) error: Option<String>,
     /// The same for the region shortcut, registered for the region and
     /// screenshot shortcuts last tried.
-    #[cfg_attr(not(windows), expect(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
     region_hotkey: Option<screenshot::Hotkey>,
-    #[cfg_attr(not(windows), expect(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
     region_registered: Option<(Shortcut, Shortcut)>,
     pub(crate) region_error: Option<String>,
     /// The controller shortcut's listener, for the buttons last started.
-    #[cfg_attr(not(windows), expect(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
     controller: Option<screenshot::Controller>,
-    #[cfg_attr(not(windows), expect(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
     controller_started: Option<screenshot::Buttons>,
     /// Learning new buttons for it, on the Settings page.
     recording: Option<screenshot::Recording>,
     /// What recording last said, such as that no buttons were pressed.
     record_note: Option<String>,
     /// Where and how the shortcut saves, shared with its thread.
-    #[cfg_attr(not(windows), expect(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
     options: std::sync::Arc<std::sync::Mutex<screenshot::Options>>,
     pub(crate) taken: (Sender<Taken>, Receiver<Taken>),
     /// Whether the window was minimized for a screenshot and comes back
@@ -304,11 +304,11 @@ impl App {
         {
             self.shots.recording = None;
             match done {
-                Some(buttons) => {
+                screenshot::Recorded::Buttons(buttons) => {
                     self.settings.controller_shortcut = buttons;
                     self.shots.record_note = None;
                 }
-                None => {
+                screenshot::Recorded::TimedOut => {
                     self.shots.record_note = Some(format!(
                         "No buttons came in time. Check that the controller is connected, \
                          then hold {} or {} buttons together and let go.",
@@ -1055,7 +1055,7 @@ fn saved_note(shot: &screenshot::Shot, after: AfterShot, copy: CopyKind, convert
         Area::Screen if desktop => "Saved a screenshot of the whole screen".to_owned(),
         Area::All => "Saved a screenshot of all screens".to_owned(),
         _ if desktop => "Saved a screenshot of the desktop".to_owned(),
-        _ => format!("Saved a screenshot of {}", shot.game),
+        Area::Window | Area::Screen => format!("Saved a screenshot of {}", shot.game),
     };
     let next = match after {
         // It waits in the list, as converting needs that folder.

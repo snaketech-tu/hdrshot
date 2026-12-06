@@ -4,6 +4,7 @@
 //! then starts it and quits. On macOS the new disk image is opened, since
 //! an app bundle is replaced by dragging it to Applications.
 
+use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -62,10 +63,13 @@ pub enum Checked {
 
 pub enum Installed {
     /// The new version is in place and should be started.
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    #[cfg_attr(target_os = "macos", allow(dead_code, reason = "not used on macOS"))]
     Restart(PathBuf),
     /// The disk image is open for the user to install from (macOS).
-    #[cfg_attr(not(target_os = "macos"), expect(dead_code))]
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "only used on macOS")
+    )]
     Opened,
 }
 
@@ -112,13 +116,13 @@ fn get(url: &str, accept: &str) -> Result<ureq::http::Response<ureq::Body>, ureq
         if !response.status().is_redirection() {
             return Ok(response);
         }
-        url = response
+        response
             .headers()
             .get("location")
             .and_then(|l| l.to_str().ok())
             .filter(|l| l.starts_with("https://"))
             .ok_or(ureq::Error::RedirectFailed)?
-            .to_owned();
+            .clone_into(&mut url);
     }
     Err(ureq::Error::TooManyRedirects)
 }
@@ -265,7 +269,7 @@ fn install_here(download: &Download) -> io::Result<Installed> {
 }
 
 /// `path` with `suffix` added to its file name.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg_attr(target_os = "macos", allow(dead_code, reason = "not used on macOS"))]
 fn sibling(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_owned();
     name.push(suffix);
@@ -336,8 +340,10 @@ fn sha256(path: &Path) -> io::Result<String> {
         .finish()
         .as_ref()
         .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
+        .fold(String::new(), |mut hex, b| {
+            let _ = write!(hex, "{b:02x}");
+            hex
+        }))
 }
 
 /// Starts the updated app, which waits for this one to quit.

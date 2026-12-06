@@ -1,4 +1,4 @@
-fn main() {
+fn main() -> std::io::Result<()> {
     // Embed the icon in the Windows executable, where Explorer, the taskbar
     // and the "Open with" menu read it from.
     println!("cargo:rerun-if-changed=assets/icon.ico");
@@ -8,7 +8,7 @@ fn main() {
             // Shown as the app's name in "Open with" and Task Manager.
             .set("FileDescription", "hdrshot")
             .set("ProductName", "hdrshot")
-            .compile()
-            .expect("embed the Windows icon");
+            .compile()?;
     }
+    Ok(())
 }

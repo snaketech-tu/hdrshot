@@ -127,6 +127,7 @@ fn main() {
     }
 }
 
+#[expect(clippy::expect_used, reason = "the bundled icon is a fixed, valid PNG")]
 fn icon() -> egui::IconData {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(ICON_PNG));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
@@ -419,7 +420,7 @@ impl App {
         // The buttons on the right, as wide as in the last frame.
         let right_id = egui::Id::unique("header buttons width");
         let right = ui.data(|d| d.get_temp::<f32>(right_id)).unwrap_or(70.0);
-        let toggle = screenshot::SUPPORTED.then(|| self.view_toggle_width(ui));
+        let toggle = screenshot::SUPPORTED.then(|| Self::view_toggle_width(ui));
         let font = theme::semibold(19.0);
         let name_width = ui
             .painter()

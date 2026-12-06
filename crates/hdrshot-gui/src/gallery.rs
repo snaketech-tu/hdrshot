@@ -376,7 +376,7 @@ fn is_ultra_hdr_jpeg(image: &Path) -> bool {
 /// The folder a screenshot's file belongs to: its own, or the one above
 /// for an originals, hdr or sdr folder.
 fn home(path: &Path) -> PathBuf {
-    let parent = path.parent().unwrap_or(Path::new(""));
+    let parent = path.parent().unwrap_or_else(|| Path::new(""));
     let up = parent
         .file_name()
         .and_then(|n| n.to_str())
@@ -510,7 +510,7 @@ fn scan(dir: &Path, options: &ConvertOptions) -> Vec<Shot> {
                     .unwrap_or_else(|| folder.join(format!("{name}.jxr")));
                 let relative = place
                     .strip_prefix(dir)
-                    .unwrap_or(Path::new(place.file_name().unwrap_or_default()));
+                    .unwrap_or_else(|_| Path::new(place.file_name().unwrap_or_default()));
                 let (game, taken, number) = describe(relative);
                 let modified = match taken {
                     Some(_) => None,
@@ -948,7 +948,7 @@ impl App {
         }
     }
 
-    pub(crate) fn view_toggle_width(&self, ui: &egui::Ui) -> f32 {
+    pub(crate) fn view_toggle_width(ui: &egui::Ui) -> f32 {
         theme::segmented_width(ui, ["Convert", "Screenshots"])
     }
 
@@ -1143,9 +1143,7 @@ impl App {
                                     origin + Vec2::new(x, top),
                                     Vec2::new(tile_width, tile_height),
                                 );
-                                let texture = thumb.map(|t| t.texture.as_ref());
-                                if let Some(done) = tile(ui, rect, shot, place, texture, copy_kind)
-                                {
+                                if let Some(done) = tile(ui, rect, shot, place, thumb, copy_kind) {
                                     action = Some(done);
                                 }
                             }
@@ -1331,16 +1329,15 @@ fn empty_message(ui: &mut egui::Ui, title: &str, text: &str) {
     });
 }
 
-/// One screenshot's tile: its thumbnail (`None` while loading, `Some(None)`
-/// if it couldn't be read), the game and the time, with buttons over the
-/// thumbnail while pointed at and a right-click menu. `rect` is the
-/// thumbnail with the caption under it.
+/// One screenshot's tile: its thumbnail (`None` while loading), the game
+/// and the time, with buttons over the thumbnail while pointed at and a
+/// right-click menu. `rect` is the thumbnail with the caption under it.
 fn tile(
-    ui: &mut egui::Ui,
+    ui: &egui::Ui,
     rect: egui::Rect,
     shot: &Shot,
     place: usize,
-    texture: Option<Option<&egui::TextureHandle>>,
+    thumb: Option<&Thumbnail>,
     copy_kind: CopyKind,
 ) -> Option<ShotAction> {
     let thumb_height = rect.height() - CAPTION_HEIGHT;
@@ -1378,7 +1375,7 @@ fn tile(
         sw: 0,
         se: 0,
     };
-    match texture {
+    match thumb.map(|t| t.texture.as_ref()) {
         Some(Some(texture)) => {
             let [w, h] = texture.size();
             let uv = cover_uv(w as f32 / h.max(1) as f32, rect.width() / thumb_height);
@@ -1568,12 +1565,7 @@ const COPY_HINT: &str = "Copy the image (the HDR one if made) as a PNG that Disc
      files are unchanged.";
 
 /// A round dark button over a thumbnail, readable on any picture.
-fn tile_button(
-    ui: &mut egui::Ui,
-    rect: egui::Rect,
-    icon: icons::Icon,
-    hint: &str,
-) -> egui::Response {
+fn tile_button(ui: &egui::Ui, rect: egui::Rect, icon: icons::Icon, hint: &str) -> egui::Response {
     let response = ui
         .interact(
             rect,
@@ -1598,7 +1590,7 @@ fn tile_button(
 /// at `at`: a click on its text copies as `kind`, its arrow opens a menu to
 /// copy for Discord or the saved file. Returns the kind to copy as, if
 /// clicked.
-fn copy_pill(ui: &mut egui::Ui, at: egui::Pos2, kind: CopyKind, id: egui::Id) -> Option<CopyKind> {
+fn copy_pill(ui: &egui::Ui, at: egui::Pos2, kind: CopyKind, id: egui::Id) -> Option<CopyKind> {
     let galley = ui.painter().layout_no_wrap(
         "Copy".to_owned(),
         egui::FontId::proportional(12.0),

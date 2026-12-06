@@ -16,7 +16,7 @@ struct Pixels {
 /// Decodes the first layer with RGB channels. Colors use the file's
 /// `chromaticities` attribute, or BT.709 if it has none, as the OpenEXR
 /// spec says. Alpha in OpenEXR is premultiplied and is undone here.
-pub(super) fn decode(bytes: &[u8], options: &InputOptions) -> CoreResult<ScRgbImage> {
+pub(super) fn decode(bytes: &[u8], options: InputOptions) -> CoreResult<ScRgbImage> {
     let image = read()
         .no_deep_data()
         .largest_resolution_level()
@@ -118,7 +118,7 @@ mod tests {
     #[test]
     fn reads_linear_rgb_and_unpremultiplies_alpha() {
         let bytes = write_exr(&[(1.0, 0.5, 0.25, 1.0), (2.0, 2.0, 2.0, 0.5)], 2, None);
-        let image = decode(&bytes, &InputOptions::default()).unwrap();
+        let image = decode(&bytes, InputOptions::default()).unwrap();
         assert_eq!((image.width, image.height), (2, 1));
         assert!(image.hdr);
         for (a, b) in image.pixels[0].iter().zip([1.0, 0.5, 0.25]) {
@@ -143,7 +143,7 @@ mod tests {
     #[test]
     fn white_luminance_sets_brightness() {
         let bytes = write_exr(&[(1.0, 1.0, 1.0, 1.0)], 1, Some(160.0));
-        let image = decode(&bytes, &InputOptions::default()).unwrap();
+        let image = decode(&bytes, InputOptions::default()).unwrap();
         assert!((image.pixels[0][0] - 2.0).abs() < 1e-3);
         assert!(image.alpha.is_none());
     }

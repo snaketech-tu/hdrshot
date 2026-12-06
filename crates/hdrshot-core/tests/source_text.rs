@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests fail loudly")]
 //! Text in the source that reads wrong once compiled: a `\r` escape where
 //! a `\` line continuation was meant leaves a carriage return and the next
 //! line's indent in the string, and a continuation lost in an edit leaves

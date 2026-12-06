@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests fail loudly")]
 //! Converts `fixtures/hdr64.jxr`, a small synthetic HDR capture, and checks
 //! the results, so decoder updates or color changes can't slip through CI.
 //! See `fixtures/make_hdr64.py` for how the file was made and what it shows.
@@ -56,7 +57,10 @@ impl Png {
             png::BitDepth::Sixteen => std::array::from_fn(|c| {
                 u16::from_be_bytes([self.pixels[(i + c) * 2], self.pixels[(i + c) * 2 + 1]])
             }),
-            _ => std::array::from_fn(|c| u16::from(self.pixels[i + c])),
+            png::BitDepth::One
+            | png::BitDepth::Two
+            | png::BitDepth::Four
+            | png::BitDepth::Eight => std::array::from_fn(|c| u16::from(self.pixels[i + c])),
         }
     }
 }

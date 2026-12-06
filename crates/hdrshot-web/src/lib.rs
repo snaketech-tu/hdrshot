@@ -110,7 +110,7 @@ impl Settings {
             },
             hdr_peak_nits: set(self.hdr_peak),
             sdr: SdrOptions {
-                white_nits: set(self.sdr_white).unwrap_or(SdrOptions::default().white_nits),
+                white_nits: set(self.sdr_white).unwrap_or_else(|| SdrOptions::default().white_nits),
                 peak_nits: set(self.sdr_peak),
             },
             max_height: (self.max_height > 0).then_some(self.max_height),

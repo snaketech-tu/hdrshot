@@ -292,8 +292,8 @@ pub fn for_discord(png: &[u8]) -> Vec<u8> {
     }
     let mut out = png[..SIGNATURE].to_vec();
     let mut rest = &png[SIGNATURE..];
-    while rest.len() >= 12 {
-        let len = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
+    while let Some(len) = crate::be_u32(rest, 0).filter(|_| rest.len() >= 12) {
+        let len = len as usize;
         let Some(chunk) = rest.get(..len + 12) else {
             break;
         };
