@@ -545,7 +545,10 @@ pub(crate) fn input_info(path: &Path, size: Option<(u32, u32)>, bytes: Option<u6
     if let Some((w, h)) = size {
         parts.push(format!("{w} × {h}"));
     }
-    if let Some(ext) = path.extension() {
+    // The format's name, as the format choices and docs say it.
+    if let Some(format) = hdrshot_core::input::InputFormat::from_path(path) {
+        parts.push(format.name().to_owned());
+    } else if let Some(ext) = path.extension() {
         parts.push(ext.to_string_lossy().to_uppercase());
     }
     if let Some(bytes) = bytes {
@@ -983,9 +986,9 @@ mod tests {
         let path = Path::new("shot.jxr");
         assert_eq!(
             input_info(path, Some((3840, 2160)), Some(24_100_000)),
-            "3840 × 2160 · JXR · 24.1 MB"
+            "3840 × 2160 · JPEG XR · 24.1 MB"
         );
-        assert_eq!(input_info(path, None, None), "JXR");
+        assert_eq!(input_info(path, None, None), "JPEG XR");
         assert_eq!(output_kind(Path::new("a.jpg"), true), "Ultra HDR JPEG");
         assert_eq!(output_kind(Path::new("a.jxl"), true), "HDR JPEG XL");
         assert_eq!(output_kind(Path::new("a.avif"), true), "HDR AVIF");

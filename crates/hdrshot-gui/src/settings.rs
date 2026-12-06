@@ -70,7 +70,7 @@ impl App {
                 response.clone().on_hover_text(hints[i])
             };
             strip_menu(&response, ids[i], |ui| match i {
-                0 => settings_grid(ui, "output menu", |ui| self.output_rows(ui)),
+                0 => settings_grid(ui, "output menu", |ui| self.output_rows(ui, false)),
                 1 => {
                     if self.save_menu(ui) {
                         ui.close();
@@ -140,9 +140,8 @@ impl App {
                     theme::section(ui, "Output");
                     theme::card(ui, |ui| {
                         settings_grid(ui, "output", |ui| {
-                            self.output_rows(ui);
+                            self.output_rows(ui, true);
                             self.resolution_row(ui);
-                            self.quality_rows(ui);
                         });
                     });
                     theme::section(ui, "Saving");
@@ -219,147 +218,18 @@ impl App {
         ui.end_row();
     }
 
-    /// What to create, in which formats: rows of a two-column grid.
-    pub(crate) fn output_rows(&mut self, ui: &mut egui::Ui) {
-        theme::row_label(ui, "Create");
-        theme::segmented(
-            ui,
-            &mut self.settings.mode,
-            &[
-                (
-                    Mode::Both,
-                    "HDR + SDR",
-                    "An HDR image and a tone-mapped SDR image for each image",
-                ),
-                (
-                    Mode::Hdr,
-                    "HDR only",
-                    "Only the HDR image, in the format chosen below",
-                ),
-                (
-                    Mode::Sdr,
-                    "SDR only",
-                    "Tone-mapped 8-bit image that looks right everywhere",
-                ),
-            ],
-        );
-        ui.end_row();
-
-        theme::row_label(ui, "HDR format");
-        ui.add_enabled_ui(self.settings.mode != Mode::Sdr, |ui| {
-            hdr_format_choice(ui, &mut self.settings.hdr_format);
-        });
-        ui.end_row();
-
-        ui.label("");
-        let png = self.settings.mode != Mode::Sdr && self.settings.hdr_format == Format::Png;
-        ui.horizontal(|ui| {
-            ui.add_enabled(
-                png,
-                egui::Checkbox::new(&mut self.settings.discord_png, "Discord-compatible PNG"),
-            );
-            // Explains the option even while it doesn't apply.
-            theme::info_icon(
-                ui,
-                "Saves HDR PNGs without their cICP and mDCV chunks. Discord turns \
-                 PNGs with cICP yellow; without it, Discord shows them in HDR with \
-                 the right colors.\n\n\
-                 Windows Photos and most other HDR viewers need cICP to show HDR, \
-                 so they show these PNGs in SDR only. Leave this off unless you \
-                 upload the saved files to Discord yourself: Copy for Discord \
-                 already copies a Discord-compatible version.",
-            );
-        });
-        ui.end_row();
-
-        theme::row_label(ui, "SDR format");
-        ui.add_enabled_ui(self.settings.mode != Mode::Hdr, |ui| {
-            sdr_format_choice(ui, &mut self.settings.sdr_format);
-        });
-        ui.end_row();
-    }
-
-    /// The PNG, AVIF and JPEG encoder settings: rows of the Settings page's
-    /// output grid, as the command line's `--png-16bit`, `--avif-quality`,
-    /// `--avif-speed`, `--avif-420` and `--jpeg-quality`.
-    fn quality_rows(&mut self, ui: &mut egui::Ui) {
+    /// What to create, in which formats, with each format's own settings
+    /// right under it: rows of a two-column grid. Only the settings of the
+    /// formats made show, so none looks like it applies when it doesn't.
+    /// `details` adds the formats' settings, which the Format menu under
+    /// the list leaves out.
+    pub(crate) fn output_rows(&mut self, ui: &mut egui::Ui, details: bool) {
         let s = &mut self.settings;
-        let avif = s.mode != Mode::Sdr && s.hdr_format == Format::Avif
-            || s.screenshot_mode.is_some_and(|m| m != Mode::Sdr)
-                && s.screenshot_hdr_format == Format::Avif;
-        let jpeg = s.mode != Mode::Hdr && s.sdr_format == SdrKind::Jpeg
-            || s.screenshot_mode.is_some_and(|m| m != Mode::Hdr)
-                && s.screenshot_sdr_format == SdrKind::Jpeg;
-        let lossless = |f: Format| matches!(f, Format::Png | Format::Jxl);
-        let png = s.mode != Mode::Sdr && lossless(s.hdr_format)
-            || s.screenshot_mode.is_some_and(|m| m != Mode::Sdr)
-                && lossless(s.screenshot_hdr_format);
-        let defaults = AvifOptions::default();
-
-        ui.label("");
-        ui.add_enabled(
-            png,
-            egui::Checkbox::new(&mut s.hdr_png_16bit, "Full 16-bit HDR PNG and JPEG XL"),
-        )
-        .on_hover_text(
-            "Keep all 16 bits of brightness steps instead of 10, the precision HDR \
-             screens show. The files get about twice as large for a difference you \
-             won't see; for editing, the JPEG XR original keeps everything anyway.",
-        );
+        theme::row_label(ui, "Create");
+        theme::segmented(ui, &mut s.mode, &MODE_CHOICES);
         ui.end_row();
-
-        theme::row_label(ui, "AVIF quality");
-        ui.add_enabled_ui(avif, |ui| {
-            ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut s.avif_quality, 1..=100))
-                    .on_hover_text("Higher is closer to the original and larger");
-                if s.avif_quality != defaults.quality && ui.small_button("Reset").clicked() {
-                    s.avif_quality = defaults.quality;
-                }
-            });
-        });
-        ui.end_row();
-
-        theme::row_label(ui, "AVIF speed");
-        ui.add_enabled_ui(avif, |ui| {
-            ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut s.avif_speed, 0..=10))
-                    .on_hover_text("0 is the slowest and gives the smallest file, 10 the fastest");
-                if s.avif_speed != defaults.speed && ui.small_button("Reset").clicked() {
-                    s.avif_speed = defaults.speed;
-                }
-            });
-        });
-        ui.end_row();
-
-        ui.label("");
-        ui.add_enabled(
-            avif,
-            egui::Checkbox::new(&mut s.avif_420, "Smaller AVIF color (4:2:0)"),
-        )
-        .on_hover_text(
-            "Store color at half resolution: smaller files, but colored text and thin \
-             colored edges get softer",
-        );
-        ui.end_row();
-
-        theme::row_label(ui, "SDR JPEG quality");
-        ui.add_enabled_ui(jpeg, |ui| {
-            ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut s.jpeg_quality, 1..=100))
-                    .on_hover_text(
-                        "Quality of SDR JPEGs; higher is sharper and larger. HDR PNG and \
-                         JPEG XL are lossless, so they have no quality setting.",
-                    );
-                let default = SdrFormat::DEFAULT_JPEG_QUALITY;
-                if s.jpeg_quality != default && ui.small_button("Reset").clicked() {
-                    s.jpeg_quality = default;
-                }
-            });
-        });
-        ui.end_row();
+        format_rows(ui, s, s.mode, OutputFor::Converting, details);
     }
-
     /// The Resolution row of the Settings page's grid.
     pub(crate) fn resolution_row(&mut self, ui: &mut egui::Ui) {
         theme::row_label(ui, "Resolution");
@@ -627,6 +497,192 @@ impl App {
     }
 }
 
+/// The choices for what to create.
+pub(crate) const MODE_CHOICES: [(Mode, &str, &str); 3] = [
+    (
+        Mode::Both,
+        "HDR + SDR",
+        "Two files per image: the HDR image and a tone-mapped SDR copy",
+    ),
+    (
+        Mode::Hdr,
+        "HDR only",
+        "One file per image: the HDR image, in the format chosen below",
+    ),
+    (
+        Mode::Sdr,
+        "SDR only",
+        "One file per image: a tone-mapped 8-bit image that looks right everywhere",
+    ),
+];
+
+/// Which output the format rows set: the one for converting, or the
+/// screenshots' own.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum OutputFor {
+    Converting,
+    Screenshots,
+}
+
+/// The HDR and SDR format rows for `mode`, each followed by the settings
+/// of the format chosen: where it shows in HDR, and its quality, or that
+/// it is lossless. A format not made says so instead of offering a choice
+/// that does nothing. With `details` off, only the format choices.
+pub(crate) fn format_rows(
+    ui: &mut egui::Ui,
+    s: &mut Settings,
+    mode: Mode,
+    target: OutputFor,
+    details: bool,
+) {
+    let not_made = |ui: &mut egui::Ui, text: &str| {
+        ui.label(RichText::new(text).weak());
+    };
+    theme::row_label(ui, "HDR format");
+    if mode == Mode::Sdr {
+        not_made(ui, "None: SDR only is chosen above");
+    } else {
+        let format = match target {
+            OutputFor::Converting => &mut s.hdr_format,
+            OutputFor::Screenshots => &mut s.screenshot_hdr_format,
+        };
+        hdr_format_choice(ui, format);
+    }
+    ui.end_row();
+    if mode != Mode::Sdr {
+        let format = match target {
+            OutputFor::Converting => s.hdr_format,
+            OutputFor::Screenshots => s.screenshot_hdr_format,
+        };
+        ui.label("");
+        ui.add(
+            egui::Label::new(
+                RichText::new(HdrFormat::from(format).shows_hdr_in())
+                    .weak()
+                    .size(12.0),
+            )
+            .wrap(),
+        );
+        ui.end_row();
+        if details {
+            hdr_detail_rows(ui, s, format);
+        }
+    }
+
+    theme::row_label(ui, "SDR format");
+    if mode == Mode::Hdr {
+        not_made(ui, "None: HDR only is chosen above");
+    } else {
+        let kind = match target {
+            OutputFor::Converting => &mut s.sdr_format,
+            OutputFor::Screenshots => &mut s.screenshot_sdr_format,
+        };
+        sdr_format_choice(ui, kind);
+    }
+    ui.end_row();
+    let kind = match target {
+        OutputFor::Converting => s.sdr_format,
+        OutputFor::Screenshots => s.screenshot_sdr_format,
+    };
+    if details && mode != Mode::Hdr && kind == SdrKind::Jpeg {
+        jpeg_quality_row(ui, s);
+    }
+}
+
+/// The settings of the HDR format `format`, under its choice.
+fn hdr_detail_rows(ui: &mut egui::Ui, s: &mut Settings, format: Format) {
+    let defaults = AvifOptions::default();
+    match format {
+        Format::Png | Format::Jxl => {
+            ui.label("");
+            ui.label(RichText::new("Lossless, so there is no quality to set.").weak());
+            ui.end_row();
+        }
+        Format::Avif => {
+            theme::row_label(ui, "AVIF quality");
+            ui.horizontal(|ui| {
+                ui.add(egui::Slider::new(&mut s.avif_quality, 1..=100))
+                    .on_hover_text("Higher is closer to the original and larger");
+                if s.avif_quality != defaults.quality && ui.small_button("Reset").clicked() {
+                    s.avif_quality = defaults.quality;
+                }
+            });
+            ui.end_row();
+
+            theme::row_label(ui, "AVIF speed");
+            ui.horizontal(|ui| {
+                ui.add(egui::Slider::new(&mut s.avif_speed, 0..=10))
+                    .on_hover_text("0 is the slowest and gives the smallest file, 10 the fastest");
+                if s.avif_speed != defaults.speed && ui.small_button("Reset").clicked() {
+                    s.avif_speed = defaults.speed;
+                }
+            });
+            ui.end_row();
+
+            ui.label("");
+            ui.checkbox(&mut s.avif_420, "Smaller AVIF color (4:2:0)")
+                .on_hover_text(
+                    "Store color at half resolution: smaller files, but colored text and \
+                     thin colored edges get softer",
+                );
+            ui.end_row();
+        }
+        Format::UltraHdr => {
+            ui.label("");
+            ui.label(RichText::new("Its quality is set for screenshots, with sharp text.").weak());
+            ui.end_row();
+        }
+    }
+    if format == Format::Png {
+        ui.label("");
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut s.discord_png, "Discord-compatible PNG");
+            theme::info_icon(
+                ui,
+                "Saves HDR PNGs without their cICP and mDCV chunks. Discord turns \
+                 PNGs with cICP yellow; without it, Discord shows them in HDR with \
+                 the right colors.\n\n\
+                 Windows Photos and most other HDR viewers need cICP to show HDR, \
+                 so they show these PNGs in SDR only. Leave this off unless you \
+                 upload the saved files to Discord yourself: Copy for Discord \
+                 already copies a Discord-compatible version.",
+            );
+        });
+        ui.end_row();
+    }
+    if HdrFormat::from(format).lossless() {
+        ui.label("");
+        ui.checkbox(
+            &mut s.hdr_png_16bit,
+            match format {
+                Format::Jxl => "Full 16-bit JPEG XL",
+                _ => "Full 16-bit HDR PNG",
+            },
+        )
+        .on_hover_text(
+            "Keep all 16 bits of brightness steps instead of 10, the precision HDR \
+             screens show. The files get about twice as large for a difference you \
+             won't see; for editing, the JPEG XR original keeps everything anyway. \
+             Applies to both HDR PNG and JPEG XL.",
+        );
+        ui.end_row();
+    }
+}
+
+/// The SDR JPEG quality, under the SDR format when it is JPEG.
+fn jpeg_quality_row(ui: &mut egui::Ui, s: &mut Settings) {
+    theme::row_label(ui, "SDR JPEG quality");
+    ui.horizontal(|ui| {
+        ui.add(egui::Slider::new(&mut s.jpeg_quality, 1..=100))
+            .on_hover_text("Quality of SDR JPEGs; higher is sharper and larger");
+        let default = SdrFormat::DEFAULT_JPEG_QUALITY;
+        if s.jpeg_quality != default && ui.small_button("Reset").clicked() {
+            s.jpeg_quality = default;
+        }
+    });
+    ui.end_row();
+}
+
 /// The HDR format choice of the output rows.
 pub(crate) fn hdr_format_choice(ui: &mut egui::Ui, format: &mut Format) {
     theme::segmented(
@@ -636,26 +692,24 @@ pub(crate) fn hdr_format_choice(ui: &mut egui::Ui, format: &mut Format) {
             (
                 Format::Png,
                 "PNG",
-                "16-bit lossless PNG, shown in HDR by Windows Photos, Chrome \
-                 and Edge. The largest files.",
+                "Lossless PNG. The largest files, shown in HDR almost everywhere.",
             ),
             (
                 Format::Avif,
                 "AVIF",
-                "10-bit AVIF, about a twentieth of the PNG's size, shown in HDR \
-                 by Chrome, Edge and Firefox. Takes a few seconds per image.",
+                "10-bit AVIF, about a twentieth of the PNG's size. Takes a few \
+                 seconds per image.",
             ),
             (
                 Format::UltraHdr,
                 "Ultra HDR JPEG",
-                "A JPEG that every app shows in SDR and that Chrome, Edge \
-                 and Android show in HDR.",
+                "A JPEG with a gain map: SDR in every app, HDR where gain maps \
+                 are read.",
             ),
             (
                 Format::Jxl,
                 "JPEG XL",
-                "Lossless JPEG XL, shown in HDR by Chrome and by viewers with \
-                 JPEG XL support. Smaller than the PNG for games and photos; \
+                "Lossless JPEG XL. Smaller than the PNG for games and photos; \
                  desktop screenshots can come out larger.",
             ),
         ],
@@ -677,8 +731,7 @@ pub(crate) fn sdr_format_choice(ui: &mut egui::Ui, kind: &mut SdrKind) {
                 SdrKind::Jpeg,
                 "JPEG",
                 "JPEG, a fraction of the PNG's size, for chats and forums \
-                 that don't show HDR. Transparency is lost. The quality is \
-                 under Output in Settings.",
+                 that don't show HDR. Transparency is lost.",
             ),
         ],
     );

@@ -360,3 +360,36 @@ fn controller_shortcut_is_checked() {
     assert_eq!(out.status.code(), Some(2));
     assert!(text(&out.stderr).contains("unknown button"));
 }
+
+#[test]
+fn warns_about_format_options_no_output_uses() {
+    let dir = temp_dir("unused-options");
+    let shot = with_shot(&dir, "shot.jxr");
+    let out = hdrshot(args!["--jpeg-quality", "80", "--avif-speed", "3", &shot]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("--jpeg-quality has no effect"), "{stderr}");
+    assert!(stderr.contains("--avif-speed has no effect"), "{stderr}");
+    assert!(stderr.contains("the output is HDR PNG"), "{stderr}");
+
+    // Used: no warning.
+    let out = hdrshot(args![
+        "--both", "--sdr-format", "jpeg", "--jpeg-quality", "80", "--overwrite", &shot
+    ]);
+    assert!(!text(&out.stderr).contains("warning"), "{}", text(&out.stderr));
+}
+
+#[test]
+fn warns_about_black_images() {
+    let dir = temp_dir("black");
+    let black = dir.join("black.hdr");
+    // A 2×1 Radiance HDR image whose pixels are all zero.
+    let mut bytes = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n".to_vec();
+    bytes.extend_from_slice(&[0; 8]);
+    std::fs::write(&black, bytes).unwrap();
+    let out = hdrshot(args!["--json", &black]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(text(&out.stdout).contains("\"black\":true"), "{}", text(&out.stdout));
+    let out = hdrshot(args!["--overwrite", &black]);
+    assert!(text(&out.stderr).contains("only black"), "{}", text(&out.stderr));
+}

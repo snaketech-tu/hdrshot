@@ -13,6 +13,12 @@
   browser version), the screenshot note warns, and the command line prints
   a warning and adds `"black"` to `--json` output.
 
+- Under the HDR format choice, the app now says where that format shows in
+  HDR (for example, JPEG XL in Chrome and in BandiView only in its Pro
+  edition); the same list is in the docs.
+- The command line warns about format options no output uses, such as
+  `--jpeg-quality` without an SDR JPEG or `--avif-speed` with PNG.
+
 ### Fixed
 
 - After saving, each file is checked to be on disk and not empty before
@@ -26,6 +32,13 @@
 
 ### Changed
 
+- Settings show each format's own settings right under it, and only for
+  the formats made: AVIF quality and speed only with AVIF, SDR JPEG quality
+  only when an SDR JPEG is made, Discord-compatible PNG only with PNG. HDR
+  PNG and JPEG XL say they are lossless. A format that isn't made says so
+  instead of showing a choice that does nothing.
+- Rows name the original's format as the format choices do ("JPEG XR"
+  instead of "JXR").
 - New installs save only the HDR image by default, in the app, on the
   command line and in the browser version; an SDR copy is one click (or
   `--both`) away. Settings saved by an earlier version keep their choice.

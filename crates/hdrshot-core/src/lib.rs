@@ -77,6 +77,49 @@ pub enum HdrFormat {
 }
 
 impl HdrFormat {
+    pub const ALL: [Self; 4] = [Self::Png, Self::Avif, Self::UltraHdr, Self::Jxl];
+
+    /// Its name as the app and the docs show it, e.g. "JPEG XL".
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Png => "PNG",
+            Self::Avif => "AVIF",
+            Self::UltraHdr => "Ultra HDR JPEG",
+            Self::Jxl => "JPEG XL",
+        }
+    }
+
+    /// Where a file in this format is shown in HDR, in one sentence, so
+    /// users can tell a viewer without support from a broken file. The
+    /// app's format choice, the command line's `--help` and the docs'
+    /// table use these same words (a test checks the docs).
+    pub fn shows_hdr_in(self) -> &'static str {
+        match self {
+            Self::Png => {
+                "Shown in HDR by Windows Photos, Chrome, Edge and most HDR viewers. \
+                 For Discord, use Copy for Discord."
+            }
+            Self::Avif => {
+                "Shown in HDR by Chrome, Edge and Firefox. Discord shows it too \
+                 bright, so Copy for Discord gives a PNG."
+            }
+            Self::UltraHdr => {
+                "Shown in HDR by Chrome, Edge and Android, and in SDR by every \
+                 other app."
+            }
+            Self::Jxl => {
+                "Shown in HDR by Chrome and viewers with JPEG XL HDR support \
+                 (BandiView only in its Pro edition). Discord can't show it."
+            }
+        }
+    }
+
+    /// Whether files in this format are lossless, so there is no quality
+    /// to set.
+    pub fn lossless(self) -> bool {
+        matches!(self, Self::Png | Self::Jxl)
+    }
+
     /// File extension, without the dot.
     pub fn extension(self) -> &'static str {
         match self {
@@ -770,6 +813,19 @@ fn same_file(a: &Path, b: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn docs_say_where_each_format_shows_hdr() {
+        // Read at run time: the published crate has no docs folder.
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/desktop-app.md");
+        let Ok(docs) = std::fs::read_to_string(path) else {
+            return;
+        };
+        for format in HdrFormat::ALL {
+            let row = format!("| {} | {} |", format.name(), format.shows_hdr_in());
+            assert!(docs.contains(&row), "docs/desktop-app.md lacks: {row}");
+        }
+    }
 
     #[test]
     fn black_images_are_flagged() {

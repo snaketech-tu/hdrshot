@@ -378,7 +378,7 @@ impl App {
             return;
         }
         if ui
-            .button("Open .jxr files with hdrshot")
+            .button("Open JPEG XR (.jxr) files with hdrshot")
             .on_hover_text(if cfg!(windows) {
                 "Make hdrshot the app that opens .jxr files when you double-click them, \
                  list it under Open with for .wdp, .exr, .jxl, .hdr and .heic files, and add \

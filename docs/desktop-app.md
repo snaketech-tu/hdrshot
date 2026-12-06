@@ -87,6 +87,19 @@ new file in the watch folder.
 - Video protected against copying comes out black, and a few older games
   in exclusive full screen may too.
 
+## Where each HDR format shows in HDR
+
+The app shows the same sentence under the HDR format choice. A viewer not
+listed may show a file in SDR even though the file is HDR; the large
+preview's file details say whether a file carries HDR.
+
+| HDR format | Where it shows in HDR |
+|---|---|
+| PNG | Shown in HDR by Windows Photos, Chrome, Edge and most HDR viewers. For Discord, use Copy for Discord. |
+| AVIF | Shown in HDR by Chrome, Edge and Firefox. Discord shows it too bright, so Copy for Discord gives a PNG. |
+| Ultra HDR JPEG | Shown in HDR by Chrome, Edge and Android, and in SDR by every other app. |
+| JPEG XL | Shown in HDR by Chrome and viewers with JPEG XL HDR support (BandiView only in its Pro edition). Discord can't show it. |
+
 ## Converting and other options
 
 - **Copy for Discord.** After converting, the last PNG (the HDR one if made)

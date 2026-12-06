@@ -417,7 +417,11 @@ fn main() -> ExitCode {
             };
         }
     }
-    let args = Args::parse_from(raw);
+    let matches = <Args as clap::CommandFactory>::command().get_matches_from(raw);
+    let args = match <Args as clap::FromArgMatches>::from_arg_matches(&matches) {
+        Ok(args) => args,
+        Err(e) => e.exit(),
+    };
     let options = convert_options(&args);
     if let Err(e) = options.naming.check(options.mode) {
         eprintln!("--name: {e}");
@@ -433,6 +437,17 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     capture::sound::set_shutter(args.shutter_sound);
+    if !args.quiet && !args.json {
+        let capturing = args.capture || args.shortcuts;
+        let outputs: Vec<&ConvertOptions> = if capturing {
+            vec![&options, &shots.convert]
+        } else {
+            vec![&options]
+        };
+        for warning in unused_options(&matches, &outputs) {
+            eprintln!("warning: {warning}");
+        }
+    }
 
     let mut missing = false;
     let mut files = Vec::new();
@@ -651,6 +666,57 @@ fn last_output(outputs: &Outputs) -> Option<PathBuf> {
 /// What to say when a screenshot was taken while Windows had HDR off.
 const HDR_OFF: &str = "HDR is off on this screen, so the screenshot is SDR. Turn on HDR in \
                        Windows display settings for an HDR screenshot.";
+
+/// Format options given on the command line that no output uses, such as
+/// --jpeg-quality without an SDR JPEG, so they don't look like they did
+/// something. `outputs` are the options files are converted with.
+fn unused_options(matches: &clap::ArgMatches, outputs: &[&ConvertOptions]) -> Vec<String> {
+    let given = |id: &str| {
+        matches.value_source(id) == Some(clap::parser::ValueSource::CommandLine)
+    };
+    let hdr = |format: HdrFormat| {
+        outputs
+            .iter()
+            .any(|o| o.mode.hdr() && o.hdr.format == format)
+    };
+    let lossless = outputs
+        .iter()
+        .any(|o| o.mode.hdr() && o.hdr.format.lossless());
+    let sdr_jpeg = outputs
+        .iter()
+        .any(|o| o.mode.sdr() && matches!(o.sdr_format, SdrFormat::Jpeg { .. }));
+    let made = || {
+        outputs
+            .iter()
+            .map(|o| {
+                let hdr = o.mode.hdr().then(|| format!("HDR {}", o.hdr.format.name()));
+                let sdr = o.mode.sdr().then(|| match o.sdr_format {
+                    SdrFormat::Png => "SDR PNG".to_owned(),
+                    SdrFormat::Jpeg { .. } => "SDR JPEG".to_owned(),
+                });
+                [hdr, sdr].into_iter().flatten().collect::<Vec<_>>().join(" + ")
+            })
+            .collect::<Vec<_>>()
+            .join(", screenshots: ")
+    };
+    let mut warnings = Vec::new();
+    let mut check = |id: &str, flag: &str, used: bool, needs: &str| {
+        if given(id) && !used {
+            warnings.push(format!(
+                "{flag} has no effect: it applies to {needs}, and the output is {}",
+                made()
+            ));
+        }
+    };
+    let avif = hdr(HdrFormat::Avif);
+    check("avif_quality", "--avif-quality", avif, "HDR AVIF");
+    check("avif_speed", "--avif-speed", avif, "HDR AVIF");
+    check("avif_420", "--avif-420", avif, "HDR AVIF");
+    check("jpeg_quality", "--jpeg-quality", sdr_jpeg, "SDR JPEG (--sdr-format jpeg with --sdr or --both)");
+    check("for_discord", "--for-discord", hdr(HdrFormat::Png), "HDR PNG");
+    check("png_16bit", "--png-16bit", lossless, "HDR PNG and JPEG XL");
+    warnings
+}
 
 /// Where screenshots go and what they are converted to.
 struct Shots {

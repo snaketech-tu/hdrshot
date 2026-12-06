@@ -671,17 +671,7 @@ impl App {
         ui.end_row();
 
         if let Some(mode) = s.screenshot_mode {
-            theme::row_label(ui, "HDR format");
-            ui.add_enabled_ui(mode != Mode::Sdr, |ui| {
-                hdr_format_choice(ui, &mut s.screenshot_hdr_format);
-            });
-            ui.end_row();
-
-            theme::row_label(ui, "SDR format");
-            ui.add_enabled_ui(mode != Mode::Hdr, |ui| {
-                sdr_format_choice(ui, &mut s.screenshot_sdr_format);
-            });
-            ui.end_row();
+            format_rows(ui, s, mode, OutputFor::Screenshots, true);
         }
 
         theme::row_label(ui, "Afterwards");
