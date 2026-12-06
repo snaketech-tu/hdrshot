@@ -53,9 +53,16 @@ new file in the watch folder.
   folder per game (**Save in a folder per game**, on by default), named
   after the game and the time. **Save in a folder per month** adds a
   folder per month, such as `2026-12`, inside the game's folder. **Save in** chooses another folder.
-- **Screenshot output.** Screenshots have their own output choice in
-  Settings: an HDR format and an SDR format, as for converting, or **Same
-  as converting** to follow the batch settings. So screenshots can always
+  **Keep the JPEG XR originals in an "originals" folder** (on for new
+  installs) puts each screenshot's JPEG XR file in an `originals`
+  subfolder and its converted images in the folder above, so the folder
+  you open holds only the images made. hdrshot keeps the JPEG XR, the full
+  HDR data, to convert it again later and for the Screenshots view.
+- **Screenshot output.** **Saves as** under Screenshots in Settings says
+  what screenshots become, such as "HDR PNG, as for converting". **Use a
+  different output for screenshots** gives them their own choice of what
+  to create and of formats, with each format's settings under it. So
+  screenshots can always
   become, for example, HDR AVIF and SDR JPEG, whatever you pick for the
   files you convert by hand. Where they are saved and fine-tuning stay as
   for converting, and so do the names, except that an HDR and an SDR file
@@ -65,6 +72,11 @@ new file in the watch folder.
   with other files, the screenshots follow as a batch of their own once
   the others are done. **Replace the original** never moves these JPEG XR
   files to the Recycle Bin, as the gallery and converting again need them.
+- **What gets saved**, under the screenshot settings, shows the exact
+  files a screenshot becomes and where its JPEG XR goes. After each
+  screenshot is converted, its note names every file written, with type
+  and size, and where the JPEG XR original is kept. An image that is only
+  black is flagged there and in its row.
 - **Afterwards**, what happens after a screenshot: **Copy for Discord** (the default) puts the
   converted image on the clipboard, ready to paste, **Open the folder**
   shows it in Explorer, and **Nothing** does neither. For screenshots this
@@ -120,11 +132,26 @@ preview's file details say whether a file carries HDR.
   for Discord** gives; with several rows selected, all of them go. When an
   AVIF, Ultra HDR or JPEG XL image's PNG for Discord isn't made yet, the first drag
   makes it and the app says when it is ready to drag.
+- **Settings** are ordered by job: **Screenshots** (Windows), **Converting
+  files** (output, saving, after converting), **Watch folder**, **App**
+  (theme, updates, feedback, background) and **Advanced** (file names,
+  fine-tuning).
+- **The format choices.** Under the HDR format, a line says where that
+  format shows in HDR (see the table above). Each format's own settings
+  sit right under it and show only when that format is made: AVIF quality
+  and speed with AVIF, **SDR JPEG quality** when an SDR JPEG is made,
+  **Discord-compatible PNG** with PNG, and **Full 16-bit** with PNG and
+  JPEG XL, which are lossless. A format not made says so.
+- **What gets saved**, under the output choices, shows the exact names
+  and types of the files an image becomes with the current settings (using
+  the first listed image, or a sample name), and what happens to the
+  original.
 - **Discord-compatible PNG**, below the HDR format, saves HDR PNGs without
   the `cICP` and `mDCV` chunks, like the Discord copy, for uploading the
   saved files to Discord yourself. Windows Photos and most HDR viewers then
-  show them in SDR only, so it is off by default.
-- **Full 16-bit HDR PNG and JPEG XL**, under **Output** in Settings, keeps
+  show them in SDR only, so it is off by default; when on, a warning under
+  it says so.
+- **Full 16-bit HDR PNG** (or **JPEG XL**), under the HDR format, keeps
   all 16 bits of brightness steps in HDR PNG and JPEG XL files. By default hdrshot keeps 10, the
   precision HDR screens show, which makes the files about half the size
   with no visible difference. Off by default.
@@ -134,13 +161,14 @@ preview's file details say whether a file carries HDR.
 - **SDR format** **JPEG** saves the SDR image as a JPEG, a fraction of
   the PNG's size, for chats and forums that don't show HDR. JPEG has no
   transparency, so transparent areas are shown over black.
-- **Quality**, under **Output** in Settings: **AVIF quality** (90 by
+- **Quality**, under the format it applies to: **AVIF quality** (90 by
   default; higher is closer to the original and larger), **AVIF speed** (8
   by default; 0 is slowest with the smallest file), **Smaller AVIF color
   (4:2:0)** (off by default; smaller files, softer colored text and edges)
   and **SDR JPEG quality** (90 by default, for SDR JPEGs only). They apply
   to screenshots too and are remembered. HDR PNG and JPEG XL are lossless,
-  so they have no quality setting.
+  so they have no quality setting; Ultra HDR JPEG has a fixed quality
+  tuned for screenshots.
 - **Originals: Replace the original** moves each original to the Recycle
   Bin (the Trash on macOS and Linux) once all of its files are saved, so
   only the converted files are left in the folder and the original can
@@ -174,6 +202,19 @@ preview's file details say whether a file carries HDR.
   windows; click it to open hdrshot. All of these are off by default,
   except the notifications once the tray is on. Keep the tray on to have
   the screenshot shortcuts ready at all times.
+- **First start.** On a new install, the empty window first asks where
+  the images will be looked at or shared: **Discord and chats** (HDR PNG,
+  copied for Discord after a screenshot), **Windows Photos and browsers**
+  (HDR PNG, the folder opens after a screenshot) or **An HDR image
+  viewer** (JPEG XL, the folder opens). **Not now** keeps the defaults.
+  Everything it sets can be changed in Settings.
+- **Is my file HDR?** The line under the large preview says what the file
+  made from the image is, for example `shot_hdr.png: HDR · PNG · PQ
+  (BT.2100), 16-bit · peak 913 nits` (before converting, the original's).
+  When it says HDR but a viewer shows SDR, the viewer is the cause; see
+  the table above. A PNG without `cICP` (Discord-compatible PNG) gets a
+  warning, as most viewers show it in SDR. The command line's `--info`
+  says the same about any file.
 - **Previews.** Each file gets a thumbnail; hover it for a larger SDR
   preview. When the fine-tuning settings are changed, the preview shows the
   automatic result and the result with your settings, so you can compare.
@@ -226,22 +267,28 @@ preview's file details say whether a file carries HDR.
   On macOS, hdrshot is listed under **Open With** for all of these; to make
   it the default for a type, choose it in a file's **Get Info** window and
   click **Change All**.
-- **Settings** also has **Keep the capture date** (on by default), which gives
+- **Settings** also has, under Saving, **Keep the capture date** (on by default), which gives
   each PNG the date of its screenshot so folders sorted by date stay in
-  capture order. **Save HDR and SDR images in subfolders** writes them
+  capture order. Under **Advanced**, **File names**: **Save HDR and SDR images in subfolders** writes them
   to `hdr` and `sdr` subfolders, and with that on, **End file names in _hdr
   and _sdr** can be turned off. **Custom file names** names files by a
   pattern instead, as the command line's `--name`: `{name}` is the
   original's name and `{type}` is `hdr` or `sdr`. The pattern needs
   `{name}`, and `{type}` when both images go to one folder; until it works,
-  the usual names are used and the page says why. Below these, it shows the exact names an
-  image gets with the current settings, using the first listed file.
-  **Theme** picks light or dark, or follows the system (the default).
-  Under **Fine-tuning** it holds the tuning
+  the usual names are used and the page says why; **What gets saved**
+  under the output choices shows the result.
+  **Theme**, under App, picks light or dark, or follows the system (the default).
+  Under **Advanced**, **Fine-tuning** holds the tuning
   options from the command line. They are off by default and reset every
   time the app starts, so results always match the original screenshot
   unless you change them; while they are changed, a **Custom tuning**
   button shows under the list.
+- **Report a problem**, under App in Settings, copies the diagnostics and
+  opens a bug report on GitHub; paste them there and attach the file with
+  the problem. **Copy diagnostics** copies them alone: the version, the
+  Windows version and build, each screen's HDR state and peak, the
+  settings and how the last 20 screenshots went (kept in memory only).
+  They hold no images or folder names.
 - **Check for updates**, at the bottom right, looks for a newer release on
   GitHub and shows its release notes. **Update** downloads it and checks it
   against the release's `SHA256SUMS.txt`: on Windows and Linux it replaces

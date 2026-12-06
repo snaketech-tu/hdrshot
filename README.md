@@ -58,7 +58,8 @@ On Windows 10 and 11, the desktop app takes the screenshots itself, in the
 - **Ready to share.** Each screenshot is saved in a folder per game (and,
   if you like, per month) under `Pictures\hdrshot`, converted to the formats you choose for screenshots
   (for example HDR AVIF and SDR JPEG), and copied for Discord. A
-  notification confirms each one.
+  notification names every file written. The JPEG XR original, which
+  holds the full HDR data, is kept in an `originals` folder.
 - **Gallery.** The **Screenshots** view lists your screenshots by date and
   game, with a large preview, Copy for Discord and Convert.
 - **Always ready.** The shortcut works while hdrshot runs, so on first
@@ -90,6 +91,13 @@ On Windows 10 and 11, the desktop app takes the screenshots itself, in the
   colors that keep their hue.
 - **No settings needed.** Brightness, peak and white level come from the
   image itself. Drop files or folders, pick HDR, SDR or both, press Convert.
+  On first start, the app asks where you look at your images and picks a
+  format that shows in HDR there.
+- **No surprises.** Settings show the exact files an image becomes, and
+  only the settings of the formats made. The large preview (and `hdrshot
+  --info`) says whether a file is HDR and how bright it gets, and where
+  each format shows in HDR is listed in
+  [the guide](https://github.com/snaketech-tu/hdrshot/blob/main/docs/desktop-app.md#where-each-hdr-format-shows-in-hdr).
 - **Copy for Discord.** One click puts the image on the clipboard in a
   form Discord shows with correct colors. On Windows you can also drag it
   straight from the list into Discord.
@@ -244,6 +252,8 @@ hdrshot --name "{name}-{type}" shot.jxr  # writes shot-hdr.png
 hdrshot --copy-small shot.jxr            # convert, then copy for Discord
 hdrshot --watch Captures/ --copy         # convert each new screenshot, copy it
 hdrshot --json Captures/ > results.jsonl # one JSON line per input, for scripts
+hdrshot --dry-run Captures/              # list the files it would write, write nothing
+hdrshot --info shot_hdr.png              # is this file HDR?
 ```
 
 All options, the JSON output, exit codes and shell completions are in
@@ -289,7 +299,9 @@ See [CONTRIBUTING.md](https://github.com/snaketech-tu/hdrshot/blob/main/CONTRIBU
 
 To report a problem or ask for a feature,
 [open an issue](https://github.com/snaketech-tu/hdrshot/issues/new/choose).
-Questions and ideas are welcome in
+In the desktop app, **Report a problem** in Settings opens one and copies
+the details it needs; on the command line, `hdrshot --diagnostics` prints
+them. Questions and ideas are welcome in
 [Discussions](https://github.com/snaketech-tu/hdrshot/discussions). To report a
 security problem privately, see
 [SECURITY.md](https://github.com/snaketech-tu/hdrshot/blob/main/SECURITY.md).

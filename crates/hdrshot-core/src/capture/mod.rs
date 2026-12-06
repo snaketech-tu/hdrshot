@@ -1652,10 +1652,17 @@ mod tests {
             area: Area::Window,
             game_folders: true,
             month_folders: false,
+            originals_folder: false,
             delay: Default::default(),
         };
         let folder = |options: &Options, game: &str| shot_folder(options, game, (2026, 12));
         assert_eq!(folder(&options, "Some Game"), Path::new("shots/Some Game"));
+        options.originals_folder = true;
+        assert_eq!(
+            folder(&options, "Some Game"),
+            Path::new("shots/Some Game/originals")
+        );
+        options.originals_folder = false;
         assert_eq!(folder(&options, "A/B: C."), Path::new("shots/A B C"));
         assert_eq!(folder(&options, "..."), Path::new("shots/Desktop"));
         assert_eq!(folder(&options, "con"), Path::new("shots/con_"));
@@ -1718,6 +1725,7 @@ mod tests {
             area: Area::Window,
             game_folders: true,
             month_folders: true,
+            originals_folder: false,
             delay: Default::default(),
         };
         assert_eq!(

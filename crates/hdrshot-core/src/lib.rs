@@ -21,6 +21,7 @@ pub mod avif;
 pub mod capture;
 pub mod color;
 pub mod decode;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod diagnostics;
 pub mod encode;
 pub mod icc;

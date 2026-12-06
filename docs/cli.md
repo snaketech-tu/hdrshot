@@ -39,6 +39,9 @@ hdrshot --name "{name}-{type}" shot.jxr  # writes shot-hdr.png
 hdrshot --copy-small shot.jxr            # convert, then copy for Discord
 hdrshot --watch Captures/ --copy         # convert each new screenshot, copy it
 hdrshot --json Captures/ > results.jsonl # one JSON line per input, for scripts
+hdrshot --dry-run --both Captures/       # list the files it would write, write nothing
+hdrshot --info shot_hdr.png              # is this file HDR? how bright? where does it show HDR?
+hdrshot --diagnostics                    # details for a bug report
 hdrshot --capture --delay 3 --copy       # HDR screenshot of the window in front in 3 s
 hdrshot --capture --area region          # drag a box on the frozen screen
 hdrshot --shortcuts --copy               # Ctrl+Shift+PrtScn in a game, until Ctrl+C
@@ -56,7 +59,9 @@ folders sorted by date stay in capture order. A failed conversion never
 leaves a half-written file behind, and neither does Ctrl+C. If two inputs
 would make the same file, for example `a.jxr` and `a.exr`, or two `shot.jxr`
 from different folders with `-o`, the second is not converted and the error
-says why. An SDR input only gets an SDR output.
+says why. An SDR input only gets an SDR output. An image that is only
+black is still converted, with a warning. A format option that no output
+uses, such as `--jpeg-quality` without an SDR JPEG, gets a warning too.
 
 Everything is automatic; the options below are only for tuning. Brightness
 values are in nits and must be above 0.
@@ -83,6 +88,7 @@ values are in nits and must be above 0.
 | `--overwrite` | Replace files that already exist; by default they are skipped |
 | `--keep-both` | Keep files that already exist and save the new ones next to them with a number, e.g. `shot_hdr (2).png` |
 | `--no-keep-date` | Give the files the current time instead of the input's modified date |
+| `--dry-run` | List the files each input would get, with their type and whether they exist already, and what happens to the original, without writing anything. Screenshots, `--watch` and `--copy` are skipped |
 
 ## HDR image
 
@@ -143,8 +149,9 @@ screenshot is SDR and hdrshot says so.
 | `--screenshot-dir <FOLDER>` | Save screenshots in this folder (default `Pictures\hdrshot`) |
 | `--no-game-folders` | Save screenshots in the folder itself, not in a subfolder per game |
 | `--month-folders` | Save screenshots in a subfolder per month, such as `2026-12`, inside the game's subfolder |
+| `--originals-folder` | Keep screenshots' JPEG XR files in an `originals` subfolder; their converted images go to the folder above it. Screenshots already in an `originals` folder always write their images above it |
 | `--screenshot-output <both\|hdr\|sdr>` | What screenshots become (default: as for other images) |
-| `--screenshot-format <png\|avif\|ultrahdr>` | HDR format of screenshots (default: `--format`) |
+| `--screenshot-format <png\|avif\|ultrahdr\|jxl>` | HDR format of screenshots (default: `--format`) |
 | `--screenshot-sdr-format <png\|jpeg>` | SDR format of screenshots (default: `--sdr-format`) |
 | `--shutter-sound` | Play a soft click when a screenshot is taken |
 
@@ -162,15 +169,24 @@ line before its conversion:
 | --- | --- |
 | `-q, --quiet` | Print only errors. Cannot be combined with `--json` |
 | `--json` | Print one JSON object per input file instead of text |
+| `--info` | Say what each input is instead of converting it: format, size, whether it is HDR and how (PQ, HLG, gain map), its peak brightness, where its format shows in HDR, and anything that makes viewers show it in SDR, such as a PNG without `cICP`. Works on any image hdrshot reads or writes; with `--json`, one object per file |
+| `--diagnostics` | Print the details a bug report needs and exit: the version, the system, each screen's HDR state and the options given |
 | `-h, --help` | Print the help |
 | `-V, --version` | Print the version |
 | `--generate <SHELL\|man>` | Print a shell completion script (`bash`, `zsh`, `fish`, `powershell` or `elvish`) or the man page (`man`) and exit. It must be the only argument besides its value |
 
 With `--json`, each line is one object. A converted input looks like this,
-where `sdr_input` is `true` for SDR inputs:
+where `sdr_input` is `true` for SDR inputs and `black` for images that are
+only black:
 
 ```json
-{"input":"shot.jxr","written":["shot_hdr.png","shot_sdr.png"],"skipped":[],"sdr_input":false}
+{"input":"shot.jxr","written":["shot_hdr.png","shot_sdr.png"],"skipped":[],"sdr_input":false,"black":false}
+```
+
+With `--info`:
+
+```json
+{"input":"shot_hdr.png","format":"PNG","width":3840,"height":2160,"hdr":true,"encoding":"PQ (BT.2100), 16-bit","peak_nits":913,"stated_peak_nits":913,"warnings":[]}
 ```
 
 An input that failed or was not found has an `error` instead:

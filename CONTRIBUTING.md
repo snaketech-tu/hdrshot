@@ -69,3 +69,20 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+## User experience
+
+Issues such as [#74](https://github.com/snaketech-tu/hdrshot/issues/74)
+come from the app doing something users don't expect without saying so.
+The pull request template has a checklist for this; in short:
+
+- Say what is written. "What gets saved" in Settings, `--dry-run` and the
+  note after a screenshot name every file, including the JPEG XR kept.
+- No control that does nothing. Settings that only apply to some formats
+  show only under those formats.
+- Never report success for a bad result. Check it, and say what happened
+  and what to do next.
+- Say where each format shows in HDR (`HdrFormat::shows_hdr_in`, also in
+  `docs/desktop-app.md`), and let users check a file with `--info` or the
+  large preview.
+- Use the words users search for: the format names of the format choices.
+
