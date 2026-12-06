@@ -47,7 +47,7 @@ feature lives when it isn't a saved setting.
 | Copy for Discord | `--copy` | `copy_to_clipboard`, Copy for Discord button |
 | Copy a smaller version | `--copy-small` | Copy a smaller version button |
 | Copy the saved file as it is | `--copy-file` | `copy_kind` (Copy gives), the arrow next to a Copy button, Copy HDR image and Copy SDR image (right-click menu) |
-| Show the result in its folder | `--reveal` | Show in folder (row menu), `after_screenshot` |
+| Show the result in its folder | `--reveal` | Show in folder (row menu), `after_shot` |
 | Watch folder | `--watch` | `watch`, `watch_dir` |
 
 ## Screenshots (Windows)
@@ -68,7 +68,7 @@ feature lives when it isn't a saved setting.
 | Screenshot output | `--screenshot-output` | `screenshot_mode` |
 | Screenshot HDR format | `--screenshot-format` | `screenshot_hdr_format` |
 | Screenshot SDR format | `--screenshot-sdr-format` | `screenshot_sdr_format` |
-| Afterwards: copy, open the folder, nothing | `--copy`, `--copy-small`, `--reveal` | `after_screenshot` |
+| Afterwards: copy, open the folder, nothing | `--copy`, `--copy-small`, `--reveal` | `after_shot` |
 | Shutter sound | `--shutter-sound` | `shutter_sound` |
 | HDR off warning | Printed | Toast or notification |
 

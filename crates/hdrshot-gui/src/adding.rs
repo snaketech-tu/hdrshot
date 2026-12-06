@@ -18,31 +18,12 @@ const FORMATS: [&str; 8] = [
 
 /// Names of the tips under the empty drop area, kept in the settings once
 /// hidden.
-const WATCH_TIP: &str = "watch-folder";
+pub(crate) const WATCH_TIP: &str = "watch-folder";
 const SCREENSHOT_TIP: &str = "screenshots";
-
-/// The first setup step's buttons: `None` skips the setup.
-const COPY_CHOICES: [(&str, Option<CopyKind>); 3] = [
-    ("PNG for Discord", Some(CopyKind::Discord)),
-    ("The saved file", Some(CopyKind::File)),
-    ("Skip setup", None),
-];
-
-/// A button of the setup's watch folder step.
-#[derive(Clone, Copy)]
-enum WatchChoice<'a> {
-    /// A screenshot folder found on this computer.
-    Folder(&'a Path),
-    /// One chosen with the folder dialog.
-    Other,
-    None,
-}
 
 /// A tip under the empty drop area. Only one shows at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tip {
-    /// A step of the first-run setup. New installs only.
-    Setup(SetupStep),
     /// How to take screenshots. `offer_tray` adds a button that keeps
     /// hdrshot in the tray and starts it with Windows, so the shortcut is
     /// always ready.
@@ -58,7 +39,6 @@ enum Tip {
 /// whether this platform has a tray, and `watch_applies` whether the watch
 /// folder tip applies.
 fn choose_tip(
-    setup: Option<SetupStep>,
     hidden: &[String],
     shortcut_on: bool,
     always_running: bool,
@@ -66,9 +46,7 @@ fn choose_tip(
     watch_applies: bool,
 ) -> Option<Tip> {
     let hidden = |name: &str| hidden.iter().any(|t| t == name);
-    if let Some(step) = setup {
-        Some(Tip::Setup(step))
-    } else if shortcut_on && !hidden(SCREENSHOT_TIP) {
+    if shortcut_on && !hidden(SCREENSHOT_TIP) {
         Some(Tip::Screenshot {
             offer_tray: can_run_in_background && !always_running,
         })
@@ -153,8 +131,6 @@ impl App {
         match tip {
             Some(Tip::Screenshot { offer_tray }) => self.screenshot_tip(ui, offer_tray),
             Some(Tip::Watch) => self.watch_tip(ui),
-            Some(Tip::Setup(SetupStep::Copy)) => self.setup_copy_tip(ui),
-            Some(Tip::Setup(SetupStep::Watch)) => self.setup_watch_tip(ui),
             None => return,
         }
         let used = ui.cursor().top() - top;
@@ -168,7 +144,6 @@ impl App {
     fn current_tip(&self) -> Option<Tip> {
         let s = &self.settings;
         choose_tip(
-            s.setup,
             &s.hidden_tips,
             self.shortcut_name().is_some(),
             s.tray && (s.start_with_windows || !startup::SUPPORTED),
@@ -239,79 +214,6 @@ impl App {
             }
             Some(_) => self.settings.hidden_tips.push(SCREENSHOT_TIP.into()),
             None => {}
-        }
-    }
-
-    /// The first step of the first-run setup: what Copy gives.
-    fn setup_copy_tip(&mut self, ui: &mut egui::Ui) {
-        let choice = stacked_tip(
-            ui,
-            icons::image,
-            "Setup, 1 of 2: what should Copy give?",
-            "PNG for Discord shows in HDR on Discord. The saved file is the image \
-             as saved, for HDR viewers, Windows Photos or a folder. Copy buttons, \
-             Ctrl+C and copying after converting use it; change it later under \
-             Settings, Copy gives.",
-            &COPY_CHOICES.map(|(label, _)| label),
-            false,
-        );
-        let Some(choice) = choice else { return };
-        self.settings.setup = COPY_CHOICES[choice].1.map(|kind| {
-            self.settings.copy_kind = kind;
-            SetupStep::Watch
-        });
-    }
-
-    /// The last step of the first-run setup: which folder to watch, if
-    /// any. Only screenshot folders that exist are offered.
-    fn setup_watch_tip(&mut self, ui: &mut egui::Ui) {
-        let choices: Vec<(String, WatchChoice)> = watching::capture_folders()
-            .iter()
-            .map(|f| {
-                (
-                    format!("{} screenshots", f.app),
-                    WatchChoice::Folder(&f.dir),
-                )
-            })
-            .chain([
-                ("Another folder…".to_owned(), WatchChoice::Other),
-                ("None".to_owned(), WatchChoice::None),
-            ])
-            .collect();
-        let labels: Vec<&str> = choices.iter().map(|(label, _)| label.as_str()).collect();
-        let choice = stacked_tip(
-            ui,
-            icons::eye,
-            "Setup, 2 of 2: watch a folder for new screenshots?",
-            "hdrshot converts each new image saved in it while it runs. Change it \
-             later under Settings, Watch folder.",
-            &labels,
-            false,
-        );
-        let Some(choice) = choice else { return };
-        let dir = match choices[choice].1 {
-            WatchChoice::Folder(dir) => Some(dir.to_path_buf()),
-            WatchChoice::Other => {
-                // Cancelled: the step stays.
-                let Some(dir) = rfd::FileDialog::new()
-                    .set_title("Watch folder")
-                    .pick_folder()
-                else {
-                    return;
-                };
-                Some(dir)
-            }
-            WatchChoice::None => None,
-        };
-        let s = &mut self.settings;
-        s.setup = None;
-        // Decided here, so the later tip doesn't ask again.
-        s.hidden_tips.push(WATCH_TIP.into());
-        if let Some(dir) = dir {
-            let ctx = ui.ctx().clone();
-            self.show_toast(format!("Watching {}", dir.display()), &ctx);
-            self.settings.watch_dir = Some(dir);
-            self.settings.watch = true;
         }
     }
 
@@ -624,16 +526,6 @@ fn stacked_tip(
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_setup_comes_first_on_new_installs() {
-        for step in [SetupStep::Copy, SetupStep::Watch] {
-            assert_eq!(
-                choose_tip(Some(step), &[], true, false, true, true),
-                Some(Tip::Setup(step))
-            );
-        }
-    }
-
     fn hidden(names: &[&str]) -> Vec<String> {
         names.iter().map(|n| (*n).to_owned()).collect()
     }
@@ -641,7 +533,7 @@ mod tests {
     #[test]
     fn screenshot_tip_comes_before_watch_tip() {
         assert_eq!(
-            choose_tip(None, &[], true, false, true, true),
+            choose_tip(&[], true, false, true, true),
             Some(Tip::Screenshot { offer_tray: true })
         );
     }
@@ -650,12 +542,12 @@ mod tests {
     fn screenshot_tip_offers_tray_only_when_useful() {
         // Already in the tray and starting with Windows.
         assert_eq!(
-            choose_tip(None, &[], true, true, true, false),
+            choose_tip(&[], true, true, true, false),
             Some(Tip::Screenshot { offer_tray: false })
         );
         // No tray on this platform.
         assert_eq!(
-            choose_tip(None, &[], true, false, false, false),
+            choose_tip(&[], true, false, false, false),
             Some(Tip::Screenshot { offer_tray: false })
         );
     }
@@ -664,21 +556,21 @@ mod tests {
     fn hidden_or_unusable_screenshot_tip_leaves_watch_tip() {
         let watch = Some(Tip::Watch);
         assert_eq!(
-            choose_tip(None, &hidden(&[SCREENSHOT_TIP]), true, false, true, true),
+            choose_tip(&hidden(&[SCREENSHOT_TIP]), true, false, true, true),
             watch
         );
         // No shortcut registered, e.g. turned off or taken by another app.
-        assert_eq!(choose_tip(None, &[], false, false, true, true), watch);
+        assert_eq!(choose_tip(&[], false, false, true, true), watch);
     }
 
     #[test]
     fn no_tip_once_all_are_hidden_or_moot() {
         let both = hidden(&[SCREENSHOT_TIP, WATCH_TIP]);
-        assert_eq!(choose_tip(None, &both, true, false, true, true), None);
+        assert_eq!(choose_tip(&both, true, false, true, true), None);
         assert_eq!(
-            choose_tip(None, &hidden(&[WATCH_TIP]), false, false, true, true),
+            choose_tip(&hidden(&[WATCH_TIP]), false, false, true, true),
             None
         );
-        assert_eq!(choose_tip(None, &[], false, false, true, false), None);
+        assert_eq!(choose_tip(&[], false, false, true, false), None);
     }
 }

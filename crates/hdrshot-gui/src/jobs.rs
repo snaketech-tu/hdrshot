@@ -174,7 +174,7 @@ impl App {
         // on the clipboard.
         let keep_clipboard = std::mem::take(&mut self.keep_clipboard);
         let copy = if screenshots {
-            self.settings.after_screenshot() == AfterShot::Copy && !keep_clipboard
+            self.settings.after_shot == AfterShot::Copy && !keep_clipboard
         } else {
             self.settings.copy_to_clipboard
         };
@@ -258,7 +258,7 @@ impl App {
             let quiet = self.batch.screenshots && self.batch.outcome() != Outcome::Problem;
             if self.batch.screenshots
                 && !self.batch.stopped
-                && self.settings.after_screenshot() == AfterShot::Reveal
+                && self.settings.after_shot == AfterShot::Reveal
                 && let Some(output) = &self.batch.last_output
             {
                 show_in_folder(output);

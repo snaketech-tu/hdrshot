@@ -128,7 +128,7 @@ impl App {
                 *options = wanted;
             }
             let region = (
-                self.settings.region_shortcut(),
+                self.settings.region_shortcut,
                 self.settings.screenshot_shortcut,
             );
             let region_changed = self.shots.region_registered != Some(region);
@@ -210,7 +210,7 @@ impl App {
                     let convert = !self.settings.save_folder_missing();
                     let note = saved_note(
                         &shot,
-                        self.settings.after_screenshot(),
+                        self.settings.after_shot,
                         self.settings.copy_kind,
                         convert,
                     );
@@ -527,7 +527,7 @@ impl App {
 
             theme::row_label(ui, "Region shortcut");
             ui.vertical(|ui| {
-                let current = self.settings.region_shortcut();
+                let current = self.settings.region_shortcut;
                 theme::explained(
                     ui,
                     "Freezes the screen with the mouse pointer: drag a box to save that \
@@ -539,7 +539,7 @@ impl App {
                                 for shortcut in Shortcut::ALL {
                                     ui.selectable_value(
                                         &mut self.settings.region_shortcut,
-                                        Some(shortcut),
+                                        shortcut,
                                         shortcut.label(),
                                     );
                                 }
@@ -758,7 +758,7 @@ impl App {
     pub(crate) fn screenshot_after_rows(&mut self, ui: &mut egui::Ui) {
         let s = &mut self.settings;
         theme::row_label(ui, "Afterwards");
-        let mut after = s.after_screenshot();
+        let mut after = s.after_shot;
         theme::explained(
             ui,
             "Once converted: copy it (for Discord or the saved file, as Copy gives \
@@ -774,7 +774,7 @@ impl App {
                     .response
             },
         );
-        s.after_screenshot = Some(after);
+        s.after_shot = after;
         ui.end_row();
     }
 }

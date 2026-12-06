@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Removed
+
+- Code kept for old versions:
+  - Settings are no longer read from jxr2png's folder, and the jxr2png
+    file association, registry keys and Linux desktop file are no longer
+    cleaned up.
+  - Releases no longer carry `hdrshot-gui.exe`, which the Update button of
+    2.1.0 and older looked for: on those versions, download the new
+    version by hand.
+  - Settings saved by 2.4.x and older no longer get their region shortcut
+    moved off the screenshot shortcut or their "Afterwards" choice taken
+    from the clipboard setting, and the Afterwards choice is saved under a
+    new name, so it starts at **Copy to the clipboard** once.
+  - Settings saved before the originals folder existed now get it on too.
+
 ### Added
 
 - **Copy the saved file** as it is, for HDR viewers, Photos or a folder,
@@ -56,12 +71,13 @@
   On for new installs; earlier installs keep the old way until they turn it
   on. On the command line, `--originals-folder` with `--capture` or
   `--shortcuts`.
-- A first-run setup in the empty window of a new install: first what Copy
-  gives (the PNG for Discord or the saved file), then which folder to
-  watch for new screenshots: a Game Bar or NVIDIA app folder found on the
-  computer, another folder, or none (the default). **Skip setup** keeps
-  the defaults. Existing installs aren't asked. On the command line,
-  `--copy`, `--copy-file` and `--watch` do the same.
+- A first-run setup, a dialog a new install shows on start in either
+  view: step 1, what Copy gives (the PNG for Discord or the saved file);
+  step 2, which folder to watch for new screenshots: a Game Bar or NVIDIA
+  app folder found on the computer, another folder, or none. **Back**
+  returns to step 1 and **Skip setup** keeps the defaults. Existing
+  installs aren't asked; starting the app with `--setup` shows it again.
+  On the command line, `--copy`, `--copy-file` and `--watch` do the same.
 - The Screenshots view says what new screenshots are saved as, with a link
   to change it.
 

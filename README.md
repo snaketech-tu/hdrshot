@@ -204,10 +204,6 @@ The desktop app is faster and does more:
 | Copy for Discord | Clipboard, and drag out on Windows | Download, then drop the file into Discord; browsers can't copy HDR images |
 | HDR screenshots, watch folder, tray, right-click convert, Recycle Bin | Yes | No |
 
-hdrshot was called jxr2png up to version 1.2. Settings and the `.jxr` file
-association carry over, and version 1.2 updates to it from **Check for
-updates**.
-
 ## Desktop app
 
 1. Drop `.jxr` files or folders on the window, click the drop area or

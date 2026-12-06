@@ -17,6 +17,7 @@ mod region;
 mod screenshot;
 mod selection;
 mod settings;
+mod setup;
 mod shots;
 mod single;
 mod sound;
@@ -80,6 +81,13 @@ fn main() {
         single::wait_for_exit(std::time::Duration::from_secs(10));
     }
     update::clean_up();
+    // Shows the first-run setup again, for testing it.
+    let setup = files
+        .first()
+        .is_some_and(|f| f.as_os_str() == setup::SETUP_FLAG);
+    if setup {
+        files.remove(0);
+    }
     // From Explorer's "Convert with hdrshot", to convert the files right
     // away, or the start at sign-in.
     let launch = match files.first().and_then(|f| f.to_str()) {
@@ -106,7 +114,7 @@ fn main() {
         .with_drag_and_drop(true)
         .with_icon(icon());
     if let Err(e) = window::run(viewport, |ctx| {
-        App::new(ctx, files, launch, listener, updated)
+        App::new(ctx, files, launch, listener, updated, setup)
     }) {
         eprintln!("hdrshot: {e}");
         std::process::exit(1);
@@ -243,9 +251,12 @@ impl App {
         launch: single::Launch,
         listener: Option<single::Listener>,
         updated: bool,
+        setup: bool,
     ) -> Self {
         let mut settings: Settings = storage::load(SETTINGS_KEY).unwrap_or_default();
-        settings.settle();
+        if setup {
+            settings.setup = Some(SetupStep::Copy);
+        }
         let hidden = launch == single::Launch::Tray && settings.tray && tray::SUPPORTED;
         let (open, opened) = channel();
         let watched = channel();
@@ -530,6 +541,7 @@ impl window::App for App {
         drop_overlay(&ctx);
         self.existing_dialog(&ctx);
         self.update_dialog(&ctx);
+        self.setup_dialog(&ctx);
         self.toast_ui(&ctx);
     }
 

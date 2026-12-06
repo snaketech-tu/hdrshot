@@ -34,9 +34,8 @@ pub enum Shortcut {
 
 impl Shortcut {
     /// The choices, in the order the Settings page offers them, for both
-    /// shortcuts. Ctrl+Alt+PrtScn, the region shortcut's default, stays a
-    /// choice for the screenshot shortcut, which 2.4.0 offered it for; the
-    /// region shortcut then says to choose another.
+    /// shortcuts. When both are the same, the region shortcut says to
+    /// choose another.
     pub const ALL: [Self; 5] = [
         Self::CtrlShiftPrintScreen,
         Self::CtrlPrintScreen,

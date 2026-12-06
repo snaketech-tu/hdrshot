@@ -47,18 +47,13 @@ mod imp {
     use std::io;
 
     use winreg::RegKey;
-    use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
+    use winreg::enums::HKEY_CURRENT_USER;
 
     use super::Outcome;
 
     const PROG_ID: &str = "hdrshot.jxr";
     const CLASSES: &str = r"Software\Classes";
     const CAPABILITIES: &str = r"Software\hdrshot\Capabilities";
-    /// The registration of versions before the rename. Its file type is kept
-    /// and pointed at this program, because Windows remembers the user's
-    /// choice by this name and doesn't let programs change that choice.
-    const OLD_PROG_ID: &str = "jxr2png.jxr";
-    const OLD_APP: &str = r"Software\jxr2png";
     /// The right-click menu entry's key.
     const CONVERT_VERB: &str = "hdrshot.convert";
 
@@ -101,7 +96,6 @@ mod imp {
             TYPES
                 .iter()
                 .any(|&(e, prog_id, ..)| e == ext && prog_id == id)
-                || id == OLD_PROG_ID
         };
         let user = RegKey::predef(HKEY_CURRENT_USER);
         let choice = user
@@ -123,8 +117,7 @@ mod imp {
     /// it was moved since.
     pub fn refresh() {
         let user = RegKey::predef(HKEY_CURRENT_USER);
-        let registered = |id: &str| user.open_subkey(format!(r"{CLASSES}\{id}")).is_ok();
-        if registered(PROG_ID) || registered(OLD_PROG_ID) {
+        if user.open_subkey(format!(r"{CLASSES}\{PROG_ID}")).is_ok() {
             let _ = register();
         }
     }
@@ -156,19 +149,6 @@ mod imp {
                 .0
                 .set_value("", &format!("\"{exe}\" \"%1\""))
         };
-        set_command(PROG_ID, "JPEG XR image")?;
-        if user
-            .open_subkey(format!(r"{CLASSES}\{OLD_PROG_ID}"))
-            .is_ok()
-        {
-            set_command(OLD_PROG_ID, "JPEG XR image")?;
-            // Listed once in Settings, under the new name.
-            let _ = user
-                .open_subkey_with_flags(r"Software\RegisteredApplications", KEY_SET_VALUE)
-                .and_then(|k| k.delete_value("jxr2png"));
-            let _ = user.delete_subkey_all(OLD_APP);
-        }
-
         for (ext, prog_id, name, role) in TYPES {
             set_command(prog_id, name)?;
             let (key, _) = user.create_subkey(format!(r"{CLASSES}\{ext}"))?;
@@ -232,8 +212,6 @@ mod imp {
     use super::Outcome;
 
     const DESKTOP_FILE: &str = "hdrshot.desktop";
-    /// The file of versions before the rename, replaced by the new one.
-    const OLD_DESKTOP_FILE: &str = "jxr2png.desktop";
     /// The HDR-only types, which hdrshot is made the default for.
     const DEFAULT_TYPES: [&str; 4] = [
         "image/vnd.ms-photo",
@@ -259,28 +237,11 @@ mod imp {
     pub fn is_default() -> bool {
         ["image/vnd.ms-photo", "image/x-exr", "image/vnd.radiance"]
             .into_iter()
-            .all(|mime| {
-                default_app(mime).is_some_and(|app| app == DESKTOP_FILE || app == OLD_DESKTOP_FILE)
-            })
+            .all(|mime| default_app(mime).is_some_and(|app| app == DESKTOP_FILE))
     }
 
     pub fn refresh() {
-        let old = data_home().map(|d| d.join("applications").join(OLD_DESKTOP_FILE));
-        if let Some(old) = old.filter(|p| p.exists()) {
-            if write_desktop_file().is_err() {
-                return;
-            }
-            if default_app(DEFAULT_TYPES[0]).is_some_and(|app| app == OLD_DESKTOP_FILE) {
-                let _ = Command::new("xdg-mime")
-                    .args(["default", DESKTOP_FILE])
-                    .args(DEFAULT_TYPES)
-                    .status();
-            }
-            let _ = std::fs::remove_file(old);
-            if let Some(data) = data_home() {
-                let _ = std::fs::remove_file(data.join("icons/hicolor/256x256/apps/jxr2png.png"));
-            }
-        } else if desktop_file().is_some_and(|p| p.exists()) {
+        if desktop_file().is_some_and(|p| p.exists()) {
             let _ = write_desktop_file();
         }
     }

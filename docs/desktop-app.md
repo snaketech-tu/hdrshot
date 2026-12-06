@@ -216,13 +216,16 @@ preview's file details say whether a file carries HDR.
   windows; click it to open hdrshot. All of these are off by default,
   except the notifications once the tray is on. Keep the tray on to have
   the screenshot shortcuts ready at all times.
-- **First start.** On a new install, the empty window walks through a
-  two-step setup. First, what Copy gives: **PNG for Discord** or **The
-  saved file** (the same as **Copy gives** in Settings). Then which folder
-  to watch for new screenshots: the **Game Bar** or **NVIDIA app**
-  screenshot folder, offered only when it exists on the computer,
-  **Another folder…**, or **None**, which leaves watching off. **Skip
-  setup** keeps the defaults. Both can be changed in Settings later.
+- **First start.** On a new install, a dialog walks through a two-step
+  setup, over whichever view opens. Step 1, what Copy gives: **PNG for
+  Discord** or **The saved file** (the same as **Copy gives** in
+  Settings). Step 2, which folder to watch for new screenshots: the **Game
+  Bar** or **NVIDIA app** screenshot folder, offered only when it exists
+  on the computer, **Another folder…**, or **Don't watch a folder**.
+  **Back** returns to step 1; **Skip setup** keeps the defaults. Both can
+  be changed in Settings later. To see the setup again, start the app
+  with `--setup` (for example `hdrshot.exe --setup`) while it isn't
+  already running.
 - **Is my file HDR?** The line under the large preview says what the file
   made from the image is, for example `shot_hdr.png: HDR · PNG · PQ
   (BT.2100), 16-bit · peak 913 nits` (before converting, the original's).
