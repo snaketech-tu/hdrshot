@@ -19,6 +19,9 @@
 
 ### Added
 
+- The Settings page slides in from the right as it fades in, and out the
+  same way when closed. With Windows' **Animation effects** off, it and
+  the other animations switch at once.
 - **Copy the saved file** as it is, for HDR viewers, Photos or a folder,
   besides Copy for Discord's PNG: the arrow next to a Copy button picks
   either, and the button then keeps that choice, as does Ctrl+C and the

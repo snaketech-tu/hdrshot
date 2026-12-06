@@ -585,10 +585,59 @@ pub fn subsection(ui: &mut egui::Ui, text: &str) {
 /// How long hover effects take to fade in and out, in seconds.
 const FADE: f32 = 0.12;
 
+/// How long the Settings page takes to slide in or out, in seconds.
+const SLIDE: f32 = 0.18;
+
 /// How far the widget `id` has faded towards its hovered look, from 0 to 1.
 pub fn fade(ui: &egui::Ui, id: egui::Id, hovered: bool) -> f32 {
     ui.ctx()
-        .animate_bool_with_time(id.with("hover fade"), hovered, FADE)
+        .animate_bool_with_time(id.with("hover fade"), hovered, motion(ui.ctx(), FADE))
+}
+
+/// How far the page `id` has slid in, from 0 (gone) to 1 (in place),
+/// easing out. egui repaints only while it moves.
+pub fn slide(ctx: &egui::Context, id: egui::Id, shown: bool) -> f32 {
+    ctx.animate_bool_with_time_and_easing(
+        id,
+        shown,
+        motion(ctx, SLIDE),
+        egui::emath::easing::cubic_out,
+    )
+}
+
+/// `seconds`, or none when animations are off.
+fn motion(ctx: &egui::Context, seconds: f32) -> f32 {
+    if ctx.global_style().animation_time > 0.0 {
+        seconds
+    } else {
+        0.0
+    }
+}
+
+/// Turns animations, popups' fades included, on or off as the system's
+/// setting says: on Windows, "Animation effects" in Settings,
+/// Accessibility, Visual effects.
+pub fn sync_motion(ctx: &egui::Context) {
+    let time = if animations_on() { 1.0 / 12.0 } else { 0.0 };
+    ctx.all_styles_mut(|style| style.animation_time = time);
+}
+
+#[cfg(windows)]
+fn animations_on() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+    };
+    let mut on = 1i32;
+    // SAFETY: the call writes one BOOL to the pointer, which lives
+    // through it.
+    let ok =
+        unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0) };
+    ok == 0 || on != 0
+}
+
+#[cfg(not(windows))]
+fn animations_on() -> bool {
+    true
 }
 
 /// The color `t` of the way from `a` to `b`.

@@ -114,6 +114,28 @@ impl App {
     }
 
     /// The Settings page, in place of the file list.
+    /// The Settings page over the window, `shown` of the way in: it slides
+    /// in from the right as it fades in. Only in place does it take clicks.
+    pub(crate) fn settings_layer(&mut self, ctx: &egui::Context, frame: egui::Frame, shown: f32) {
+        let screen = ctx.content_rect();
+        let offset = (1.0 - shown) * screen.width() * 0.15;
+        egui::Area::new(egui::Id::unique("settings page"))
+            .order(egui::Order::Middle)
+            .fixed_pos(screen.min + Vec2::new(offset, 0.0))
+            .constrain(false)
+            .fade_in(false)
+            .interactable(self.settings_open)
+            .show(ctx, |ui| {
+                ui.set_opacity(shown);
+                frame.show(ui, |ui| {
+                    let size = screen.size() - frame.total_margin().sum();
+                    ui.set_min_size(size);
+                    ui.set_max_size(size);
+                    self.settings_page(ui);
+                });
+            });
+    }
+
     pub(crate) fn settings_page(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             if theme::icon_button(ui, icons::back)

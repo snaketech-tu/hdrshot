@@ -267,6 +267,7 @@ impl App {
         macos::receive_opened_files(open.clone(), ctx.clone());
         drop(open);
         theme::apply(ctx);
+        theme::sync_motion(ctx);
         let logo = {
             let icon = icon();
             ctx.load_texture(
@@ -469,6 +470,7 @@ impl window::App for App {
             if assoc::SUPPORTED {
                 self.is_default_app = assoc::is_default();
             }
+            theme::sync_motion(&ctx);
             // Windows puts the title bar back to the system's theme when
             // any system setting changes.
             if self.settings.theme != ThemeChoice::System {
@@ -506,10 +508,11 @@ impl window::App for App {
         let margin = egui::Margin::same(16);
         let panel_fill = ui.visuals().panel_fill;
         let frame = egui::Frame::new().inner_margin(margin).fill(panel_fill);
-        if self.settings_open {
-            egui::CentralPanel::default()
-                .frame(frame)
-                .show(ui, |ui| self.settings_page(ui));
+        // The Settings page slides in over the view and out again; the
+        // view stays put under it, and isn't drawn while it is covered.
+        let settings = theme::slide(&ctx, egui::Id::unique("settings slide"), self.settings_open);
+        if settings == 1.0 {
+            egui::CentralPanel::default().frame(frame).show(ui, |_| {});
         } else if self.showing_gallery() {
             egui::Panel::bottom("actions")
                 .show_separator_line(false)
@@ -536,6 +539,9 @@ impl window::App for App {
                     self.file_list(ui);
                 }
             });
+        }
+        if settings > 0.0 {
+            self.settings_layer(&ctx, frame, settings);
         }
         self.viewer_ui(&ctx);
         drop_overlay(&ctx);
