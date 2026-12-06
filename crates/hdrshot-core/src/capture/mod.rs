@@ -1033,7 +1033,10 @@ pub mod imp {
              the lock screen shows"
                 .to_owned()
         } else if code == DXGI_ERROR_UNSUPPORTED {
-            "Windows can't capture this screen with this graphics driver".to_owned()
+            "Windows can't capture this screen with this graphics driver. On a laptop \
+             with two graphics chips, set hdrshot to Power saving under Settings > \
+             System > Display > Graphics."
+                .to_owned()
         } else if code == DXGI_ERROR_NOT_CURRENTLY_AVAILABLE {
             "Too many apps are capturing the screen right now".to_owned()
         } else if code == DXGI_ERROR_SESSION_DISCONNECTED || code == DXGI_ERROR_ACCESS_LOST {
@@ -1145,7 +1148,21 @@ pub mod imp {
         // SAFETY: COM calls on objects made here; the mapped memory is
         // read within its row pitch and unmapped before it's released.
         unsafe {
-            let (adapter, output) = find_output(monitor)?;
+            let mut candidates = find_outputs(monitor)?.into_iter();
+            let (output, device, context, duplication) = loop {
+                let (adapter, output) = candidates.next().expect("at least one, tried below");
+                match duplicate(&adapter, &output) {
+                    Ok((device, context, duplication)) => {
+                        break (output, device, context, duplication);
+                    }
+                    // Another chip may list the same screen (see
+                    // `find_outputs`).
+                    Err(e) if e.code() == DXGI_ERROR_UNSUPPORTED && candidates.len() > 0 => {
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                }
+            };
             // Where the screen is on the desktop, as shown, so turned
             // like the picture once `rotate` has turned it.
             let place = output.GetDesc()?.DesktopCoordinates;
@@ -1158,30 +1175,6 @@ pub mod imp {
                 .map_or(true, |d| {
                     d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
                 });
-            let output: IDXGIOutput5 = output.cast().map_err(|_| {
-                windows::core::Error::new(
-                    DXGI_ERROR_UNSUPPORTED,
-                    "HDR screenshots need Windows 10 version 1703 or later",
-                )
-            })?;
-            let mut device: Option<ID3D11Device> = None;
-            let mut context: Option<ID3D11DeviceContext> = None;
-            D3D11CreateDevice(
-                &adapter,
-                D3D_DRIVER_TYPE_UNKNOWN,
-                HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                None,
-                D3D11_SDK_VERSION,
-                Some(&mut device),
-                None,
-                Some(&mut context),
-            )?;
-            let device = device.expect("D3D11CreateDevice made a device");
-            let context = context.expect("D3D11CreateDevice made a context");
-            // Float even when HDR is off: Windows converts the desktop.
-            let duplication =
-                output.DuplicateOutput1(&device, 0, &[DXGI_FORMAT_R16G16B16A16_FLOAT])?;
             let rotation = match duplication.GetDesc().Rotation {
                 DXGI_MODE_ROTATION_ROTATE90 => Rotation::Cw90,
                 DXGI_MODE_ROTATION_ROTATE180 => Rotation::Cw180,
@@ -1220,36 +1213,88 @@ pub mod imp {
         }
     }
 
-    /// The graphics adapter and output that show `monitor`.
-    unsafe fn find_output(
+    /// A device on `adapter` and a duplication of `output` on it, which
+    /// gives the screen's picture in 16-bit float.
+    unsafe fn duplicate(
+        adapter: &IDXGIAdapter1,
+        output: &IDXGIOutput,
+    ) -> windows::core::Result<(ID3D11Device, ID3D11DeviceContext, IDXGIOutputDuplication)> {
+        // SAFETY: COM calls on objects made here or passed in.
+        unsafe {
+            let output: IDXGIOutput5 = output.cast().map_err(|_| {
+                windows::core::Error::new(
+                    DXGI_ERROR_UNSUPPORTED,
+                    "HDR screenshots need Windows 10 version 1703 or later",
+                )
+            })?;
+            let mut device: Option<ID3D11Device> = None;
+            let mut context: Option<ID3D11DeviceContext> = None;
+            D3D11CreateDevice(
+                adapter,
+                D3D_DRIVER_TYPE_UNKNOWN,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut context),
+            )?;
+            let device = device.expect("D3D11CreateDevice made a device");
+            let context = context.expect("D3D11CreateDevice made a context");
+            // Float even when HDR is off: Windows converts the desktop.
+            let duplication =
+                output.DuplicateOutput1(&device, 0, &[DXGI_FORMAT_R16G16B16A16_FLOAT])?;
+            Ok((device, context, duplication))
+        }
+    }
+
+    /// The graphics adapters and outputs that show `monitor`, in Windows'
+    /// order. On a laptop with two graphics chips, such as Intel and
+    /// NVIDIA, the screen can be listed under both, and only the chip it is
+    /// wired to can capture it, so each is tried in turn. When none lists
+    /// it, the first screen on the desktop.
+    unsafe fn find_outputs(
         monitor: HMONITOR,
-    ) -> windows::core::Result<(IDXGIAdapter1, IDXGIOutput)> {
+    ) -> windows::core::Result<Vec<(IDXGIAdapter1, IDXGIOutput)>> {
         // SAFETY: plain DXGI enumeration.
         unsafe {
             let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
+            let mut found = Vec::new();
             let mut first = None;
             let mut a = 0;
             while let Ok(adapter) = factory.EnumAdapters1(a) {
                 let mut o = 0;
                 while let Ok(output) = adapter.EnumOutputs(o) {
-                    if output.GetDesc()?.Monitor == monitor {
-                        return Ok((adapter, output));
-                    }
-                    if first.is_none() {
+                    let desc = output.GetDesc()?;
+                    if desc.Monitor == monitor {
+                        found.push((adapter.clone(), output));
+                    } else if first.is_none() && desc.AttachedToDesktop.as_bool() {
                         first = Some((adapter.clone(), output));
                     }
                     o += 1;
                 }
                 a += 1;
             }
-            first
-                .ok_or_else(|| windows::core::Error::new(DXGI_ERROR_UNSUPPORTED, "No screen found"))
+            if found.is_empty() {
+                found.extend(first);
+            }
+            if found.is_empty() {
+                return Err(windows::core::Error::new(
+                    DXGI_ERROR_UNSUPPORTED,
+                    "No screen found",
+                ));
+            }
+            Ok(found)
         }
     }
 
-    /// Copies the screen's picture into a texture the CPU can read. The
-    /// first frame may be from before the latest one shown, so this waits
-    /// briefly for one the screen actually presented.
+    /// Copies the screen's picture into a texture the CPU can read. A
+    /// frame Windows doesn't mark as presented (no present time or no
+    /// accumulated frames), which the first one can be, may hold no picture
+    /// at all, only black (#74; FFmpeg's ddagrab never uses such frames
+    /// either), so this waits up to a second for one that was presented and
+    /// keeps the other only when none comes, as on a still desktop.
     unsafe fn newest_frame(
         duplication: &IDXGIOutputDuplication,
         device: &ID3D11Device,
@@ -1263,15 +1308,10 @@ pub mod imp {
                 let mut resource: Option<IDXGIResource> = None;
                 match duplication.AcquireNextFrame(FRAME_WAIT_MS, &mut info, &mut resource) {
                     Ok(()) => {}
-                    Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
-                        if staging.is_some() {
-                            break;
-                        }
-                        continue;
-                    }
+                    Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => continue,
                     Err(e) => return Err(e),
                 }
-                let presented = info.LastPresentTime != 0;
+                let presented = info.LastPresentTime != 0 && info.AccumulatedFrames != 0;
                 if let Some(resource) = resource
                     && (presented || staging.is_none())
                 {

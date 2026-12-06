@@ -8,6 +8,11 @@
   gave a picture with every pixel zero. hdrshot now tries again for up to
   a second, and if the picture is still only black, says so instead of
   saving a black file (#74).
+- Screenshots no longer use a frame Windows hasn't marked as shown on the
+  screen, which can be empty; hdrshot waits for a real one. On laptops with
+  two graphics chips, such as Intel and NVIDIA, every chip that lists the
+  screen is tried, and the error says how to set hdrshot to the chip the
+  screen is wired to (#74).
 
 ### Changed
 
