@@ -79,7 +79,7 @@ impl App {
         indices.retain(|&i| !self.files[i].original_gone);
         let (shots, others): (Vec<usize>, Vec<usize>) = indices
             .iter()
-            .partition(|&&i| self.is_screenshot(&self.files[i].path));
+            .partition(|&&i| self.is_screenshot_at(&self.files[i].path));
         let screenshots = others.is_empty();
         if !screenshots && !shots.is_empty() {
             // Their rows keep their status until their batch starts, so a
@@ -212,6 +212,11 @@ impl App {
                 Event::Started(i) => self.files[i].status = Status::Converting,
                 Event::Finished(i, result) => {
                     let entry = &mut self.files[i];
+                    let made = result
+                        .as_ref()
+                        .ok()
+                        .and_then(|o| o.hdr.as_ref().or(o.sdr.as_ref()));
+                    let converted = made.map(|made| (entry.path.clone(), made.clone()));
                     entry.status = match result {
                         Ok(outputs) => {
                             let (saved, bytes) = saved_summary(&outputs);
@@ -236,6 +241,9 @@ impl App {
                     };
                     self.batch.done += 1;
                     self.batch.last_finished = now;
+                    if let Some((path, made)) = converted {
+                        self.shot_converted(&path, &made);
+                    }
                 }
                 Event::Trashed(i, why, result) => {
                     let entry = &mut self.files[i];
@@ -719,7 +727,8 @@ mod tests {
         let taken = PathBuf::from("shots/Game 2026-11-28 09-05-02.jxr");
         let there_before = PathBuf::from("shots/Game 2026-11-27 10-00-00.jxr");
         let batch = [taken.clone(), there_before.clone()];
-        let mut captured: HashSet<PathBuf> = [taken.clone()].into();
+        let comparable = hdrshot_core::capture::comparable;
+        let mut captured: HashSet<PathBuf> = [comparable(&taken)].into();
         let originals = Originals::of(&batch, true, false, false, &mut captured);
         assert!(originals.goes(&taken));
         // Another screenshot in the folder, or one of another app, stays.
@@ -728,8 +737,13 @@ mod tests {
         assert!(captured.is_empty());
         let again = Originals::of(&batch, true, false, false, &mut captured);
         assert!(!again.goes(&taken));
+        // Spelled otherwise by the watch folder that added it.
+        let watched = PathBuf::from("shots/./Game 2026-11-28 09-05-02.jxr");
+        let mut captured: HashSet<PathBuf> = [comparable(&taken)].into();
+        let originals = Originals::of([&watched], true, false, false, &mut captured);
+        assert!(originals.goes(&watched));
         // Keep the JPEG XR originals.
-        let mut captured: HashSet<PathBuf> = [taken.clone()].into();
+        let mut captured: HashSet<PathBuf> = [comparable(&taken)].into();
         let kept = Originals::of(&batch, true, true, false, &mut captured);
         assert!(!kept.goes(&taken));
         assert!(captured.is_empty());

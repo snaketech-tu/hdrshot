@@ -205,46 +205,23 @@ impl Drop for Hotkey {
 }
 
 /// Whether `path` is a screenshot hdrshot took: a JPEG XR file in `dir`,
-/// the screenshot folder, or a game's folder in it, however either is
-/// spelled. Called each frame, so `path` is only read, not looked up, and
-/// `dir`'s links are resolved once.
+/// the screenshot folder, or a game's folder in it, as both are spelled.
+/// It reads only their text, as it runs each frame: for a decision that
+/// counts, see [`is_screenshot_at`].
 pub fn is_screenshot_in(path: &std::path::Path, dir: Option<&std::path::Path>) -> bool {
-    let jxr = path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("jxr"));
-    jxr && dir.is_some_and(|dir| {
-        let path = lexical(path);
-        path.starts_with(lexical(dir)) || resolved(dir).is_some_and(|dir| path.starts_with(dir))
-    })
+    is_jxr(path) && dir.is_some_and(|dir| lexical(path).starts_with(lexical(dir)))
 }
 
-/// `dir` with its links resolved, looked up once, as [`lexical`] spells it.
-fn resolved(dir: &std::path::Path) -> Option<std::path::PathBuf> {
-    use std::collections::HashMap;
-    use std::path::PathBuf;
-    static RESOLVED: std::sync::Mutex<Option<HashMap<PathBuf, Option<PathBuf>>>> =
-        std::sync::Mutex::new(None);
-    let mut resolved = RESOLVED.lock().unwrap_or_else(|e| e.into_inner());
-    let resolved = resolved.get_or_insert_with(HashMap::new);
-    if let Some(found) = resolved.get(dir) {
-        return found.clone();
-    }
-    #[cfg(test)]
-    tests_paths::LOOKED_UP.with(|n| n.set(n.get() + 1));
-    let found = std::fs::canonicalize(dir).ok().map(|full| {
-        // Windows spells it `\?\C:\…` or `\?\UNC\server\…`.
-        let text = full.to_string_lossy();
-        let plain = match text.strip_prefix(r"\?\") {
-            Some(rest) => match rest.strip_prefix(r"UNC\") {
-                Some(share) => PathBuf::from(format!(r"\{share}")),
-                None => PathBuf::from(rest),
-            },
-            None => full.clone(),
-        };
-        lexical(&plain)
-    });
-    resolved.insert(dir.to_path_buf(), found.clone());
-    found
+/// [`is_screenshot_in`], however either is spelled: through links, a
+/// junction, a mapped drive or a short name too. It looks both up, so it
+/// isn't for each frame.
+pub fn is_screenshot_at(path: &std::path::Path, dir: Option<&std::path::Path>) -> bool {
+    is_jxr(path) && dir.is_some_and(|dir| comparable(path).starts_with(comparable(dir)))
+}
+
+fn is_jxr(path: &std::path::Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("jxr"))
 }
 
 /// `path` spelled so that two spellings of one file are equal, from its
@@ -268,25 +245,71 @@ pub fn lexical(path: &std::path::Path) -> std::path::PathBuf {
     clean
 }
 
-/// `path` spelled so that two spellings of one file are equal: absolute,
-/// with links and `..` resolved as far as it exists, and on Windows, where
-/// names are the same in any case, in lower case. It looks the path up:
-/// not for the window's thread.
+/// `path` spelled so that two spellings of one file are equal: as the
+/// system resolves it, as far as it exists, then as [`lexical`] spells it.
+/// It looks the path up.
 pub fn comparable(path: &std::path::Path) -> std::path::PathBuf {
-    fn full(path: &std::path::Path) -> std::path::PathBuf {
+    fn resolved(path: &std::path::Path) -> std::path::PathBuf {
         if let Ok(full) = std::fs::canonicalize(path) {
-            return full;
+            return std::path::PathBuf::from(without_verbatim(&full.to_string_lossy()).as_ref());
         }
         // Gone or not made yet: its folder, resolved, and its name.
         match (path.parent(), path.file_name()) {
-            (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => full(parent).join(name),
-            _ => std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
+            (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => {
+                resolved(parent).join(name)
+            }
+            _ => path.to_path_buf(),
         }
     }
-    let full = full(path);
+    lexical(&resolved(path))
+}
+
+/// A path as Windows resolves it, `\\?\C:\…` or `\\?\UNC\server\…`, as
+/// it is spelled otherwise: `C:\…`, `\\server\…`. Others stay.
+fn without_verbatim(path: &str) -> std::borrow::Cow<'_, str> {
+    if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{share}").into();
+    }
+    match path.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.into(),
+        _ => path.into(),
+    }
+}
+
+/// When the local time `time` (year, month, day, hour, minute, second),
+/// as a screenshot's name holds it, was; on Windows, which takes them.
+pub fn local_time(time: [u16; 6]) -> Option<std::time::SystemTime> {
     #[cfg(windows)]
-    let full = std::path::PathBuf::from(full.to_string_lossy().to_lowercase());
-    full
+    {
+        use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
+        use windows::Win32::System::Time::{SystemTimeToFileTime, TzSpecificLocalTimeToSystemTime};
+        let [year, month, day, hour, minute, second] = time;
+        let local = SYSTEMTIME {
+            wYear: year,
+            wMonth: month,
+            wDay: day,
+            wHour: hour,
+            wMinute: minute,
+            wSecond: second,
+            ..Default::default()
+        };
+        let mut utc = SYSTEMTIME::default();
+        let mut file = FILETIME::default();
+        // SAFETY: plain structs, valid for the calls.
+        unsafe {
+            TzSpecificLocalTimeToSystemTime(None, &local, &mut utc).ok()?;
+            SystemTimeToFileTime(&utc, &mut file).ok()?;
+        }
+        // 100 ns steps since 1601.
+        let ticks = (u64::from(file.dwHighDateTime) << 32) | u64::from(file.dwLowDateTime);
+        let since_1970 = ticks.checked_sub(116_444_736_000_000_000)?;
+        Some(std::time::UNIX_EPOCH + std::time::Duration::from_nanos(since_1970 * 100))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = time;
+        None
+    }
 }
 
 #[cfg(test)]
@@ -294,31 +317,81 @@ mod tests_paths {
     use super::*;
     use std::path::Path;
 
-    thread_local! {
-        /// Folders looked up for their links, on this thread.
-        pub(super) static LOOKED_UP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    #[test]
+    fn resolved_windows_paths_read_as_typed() {
+        assert_eq!(without_verbatim(r"\\?\C:\Users\me"), r"C:\Users\me");
+        assert_eq!(
+            without_verbatim(r"\\?\UNC\server\share\x"),
+            r"\\server\share\x"
+        );
+        assert_eq!(without_verbatim(r"\\?\Volume{1}\x"), r"\\?\Volume{1}\x");
+        assert_eq!(without_verbatim(r"C:\Users\me"), r"C:\Users\me");
+        assert_eq!(without_verbatim("/home/me"), "/home/me");
     }
 
     #[test]
-    fn screenshots_are_known_however_spelled_from_the_name_alone() {
+    fn screenshots_are_known_however_spelled() {
         let dir = std::env::temp_dir().join(format!("hdrshot-spelled-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("Game")).unwrap();
         // Not made yet, through a `..`, and on Windows in other case.
         let shot = dir.join("Game").join("..").join("Game").join("Shot.jxr");
         #[cfg(windows)]
         let shot = std::path::PathBuf::from(shot.to_string_lossy().to_uppercase());
-        LOOKED_UP.with(|n| n.set(0));
-        for _ in 0..100 {
-            assert!(is_screenshot_in(&shot, Some(&dir)));
-            assert!(!is_screenshot_in(
-                &dir.join("..").join("Shot.jxr"),
-                Some(&dir)
-            ));
+        for is in [is_screenshot_in, is_screenshot_at] {
+            assert!(is(&shot, Some(&dir)));
+            assert!(!is(&dir.join("..").join("Shot.jxr"), Some(&dir)));
+            assert!(!is(&dir.join("Shot.png"), Some(&dir)));
         }
-        // The folder's links are looked up once at most, the file never.
-        assert!(LOOKED_UP.with(std::cell::Cell::get) <= 1);
         assert_eq!(lexical(Path::new("a/./b/../c")), lexical(Path::new("a/c")));
+        // A folder made after a first look is found.
+        let later = dir.join("Later");
+        assert!(is_screenshot_at(&later.join("Shot.jxr"), Some(&later)));
+        std::fs::create_dir_all(&later).unwrap();
+        assert!(is_screenshot_at(&later.join("Shot.jxr"), Some(&later)));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Through a link to the folder: a symbolic link on Unix, a junction
+    /// on Windows, which needs no rights.
+    #[test]
+    fn screenshots_are_known_through_a_link() {
+        let dir = std::env::temp_dir().join(format!("hdrshot-linked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let real = dir.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let link = dir.join("link");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        #[cfg(windows)]
+        {
+            let made = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(&real)
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+        }
+        let shot = link.join("Shot.jxr");
+        std::fs::write(&shot, b"").unwrap();
+        assert!(is_screenshot_at(&shot, Some(&real)));
+        assert!(is_screenshot_at(&real.join("Shot.jxr"), Some(&link)));
+        // From the text alone, it can't tell.
+        assert!(!is_screenshot_in(&shot, Some(&real)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn names_tell_when_on_windows() {
+        let time = local_time([2026, 11, 28, 13, 45, 2]);
+        if cfg!(windows) {
+            let time = time.unwrap().duration_since(std::time::UNIX_EPOCH).unwrap();
+            // That day, whatever the time zone.
+            let day = 1_795_824_000; // 2026-11-28 00:00 UTC
+            assert!(time.as_secs().abs_diff(day + 13 * 3600 + 45 * 60 + 2) <= 14 * 3600);
+        } else {
+            assert_eq!(time, None);
+        }
     }
 }
 

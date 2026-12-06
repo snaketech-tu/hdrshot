@@ -286,6 +286,37 @@ const TYPE_ENDINGS: [(&str, ImageKind); 3] = [
     ("_sdr", ImageKind::Sdr),
 ];
 
+/// The newest image made of a screenshot in `dir`, hdrshot's folder, as
+/// deep as it saves them, by the time in its name, not when it was written,
+/// as converting an old one again writes it anew; and that time.
+pub(crate) fn newest_made(dir: &Path) -> Option<(std::time::SystemTime, PathBuf)> {
+    let mut images = Vec::new();
+    walk(dir, MAX_DEPTH, &mut Vec::new(), &mut images);
+    let (stamp, image) = newest_by_name(images)?;
+    let time = [
+        stamp.year,
+        stamp.month.into(),
+        stamp.day.into(),
+        stamp.hour.into(),
+        stamp.minute.into(),
+        stamp.second.into(),
+    ];
+    Some((hdrshot_core::capture::local_time(time)?, image))
+}
+
+/// Of `images`, the one of the screenshot taken last, by their names.
+fn newest_by_name(images: impl IntoIterator<Item = PathBuf>) -> Option<(Stamp, PathBuf)> {
+    images
+        .into_iter()
+        .filter_map(|image| {
+            let stem = image.file_stem()?.to_str()?;
+            let name = parse_stem(split_type(stem).0);
+            Some(((name.taken?, name.number), image))
+        })
+        .max_by(|(a, _), (b, _)| a.cmp(b))
+        .map(|((stamp, _), image)| (stamp, image))
+}
+
 /// The name of the screenshot an image named `stem` was made from, and
 /// what its ending says the image is.
 fn split_type(stem: &str) -> (&str, Option<ImageKind>) {
@@ -1925,6 +1956,22 @@ mod tests {
         assert_eq!(JPEGS_READ.with(std::cell::Cell::get), 1);
         std::fs::remove_dir_all(&dir).unwrap();
         std::fs::remove_dir_all(&out).unwrap();
+    }
+
+    #[test]
+    fn the_newest_image_is_the_one_taken_last_by_its_name() {
+        let images = [
+            "shots/Game 2026-11-28 09-05-02_hdr.png",
+            // Converted again later: written last, taken first.
+            "shots/Game 2026-11-27 23-00-00_hdr.avif",
+            "shots/Game 2026-11-28 09-05-02 (2)_sdr.jpg",
+            "shots/holiday.png",
+        ]
+        .map(PathBuf::from);
+        let (stamp, image) = newest_by_name(images.clone()).unwrap();
+        assert_eq!(image, images[2]);
+        assert_eq!((stamp.day, stamp.hour, stamp.second), (28, 9, 2));
+        assert_eq!(newest_by_name([images[3].clone()]), None);
     }
 
     #[test]

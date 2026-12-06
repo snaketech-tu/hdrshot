@@ -257,21 +257,20 @@ fn capture_folders_in(videos: &Path) -> Vec<CaptureFolder> {
 pub(crate) enum Recent {
     /// Its JPEG XR, to add.
     Jxr(PathBuf),
-    /// The one hdrshot took last, whose JPEG XR went once converted:
-    /// nothing to add.
+    /// The image made of hdrshot's own, converted already: nothing to add.
     Converted(PathBuf),
 }
 
-/// A screenshot hdrshot took: when its JPEG XR was saved, and where.
+/// A screenshot: when its JPEG XR was saved, and a file of it.
 pub(crate) type Capture = (SystemTime, PathBuf);
 
 /// The screenshot saved last, in the last `max_age`: the newest `.jxr` in
 /// the screenshot folders on this computer or in `own`, hdrshot's, as deep
-/// as it saves them (game, month and originals folders), unless `last`,
-/// the one hdrshot took last, is newer and its JPEG XR gone.
+/// as it saves them (game, month and originals folders), unless hdrshot's
+/// own latest, `converted` to the image given, is newer.
 pub(crate) fn recent_capture(
     own: Option<&Path>,
-    last: Option<&Capture>,
+    converted: Option<Capture>,
     max_age: std::time::Duration,
 ) -> Option<Recent> {
     let jxr = capture_folders()
@@ -279,12 +278,11 @@ pub(crate) fn recent_capture(
         .filter_map(|f| newest_jxr(&f.dir, f.depth))
         .chain(own.and_then(|dir| newest_jxr(dir, crate::gallery::MAX_DEPTH)))
         .max();
-    let converted = last.filter(|(_, path)| !path.exists()).cloned();
     latest(jxr, converted, SystemTime::now(), max_age)
 }
 
-/// [`recent_capture`] of the newest JPEG XR `jxr` and hdrshot's last
-/// screenshot `converted`, if its JPEG XR is gone, at `now`.
+/// [`recent_capture`] of the newest JPEG XR `jxr` and hdrshot's latest
+/// screenshot `converted`, at `now`.
 fn latest(
     jxr: Option<Capture>,
     converted: Option<Capture>,
@@ -394,7 +392,21 @@ mod tests {
             max,
         );
         assert_eq!(found, converted(&ours));
-        assert_eq!(latest(None, Some((ago(600), ours.1)), now, max), None);
+        assert_eq!(
+            latest(None, Some((ago(600), ours.1.clone())), now, max),
+            None
+        );
+        // Since hdrshot started again, its own by the time in the image's
+        // name, to the second: a JPEG XR kept of it was saved after, and
+        // is added; Game Bar's, older, isn't.
+        let named = (ago(20), PathBuf::from("hdrshot/Ours_hdr.png"));
+        let kept = (ago(20) + Duration::from_millis(400), kept.1);
+        assert_eq!(
+            latest(Some(kept.clone()), Some(named.clone()), now, max),
+            jxr(&kept)
+        );
+        let found = latest(Some(game_bar.clone()), Some(named.clone()), now, max);
+        assert_eq!(found, converted(&named));
     }
 
     #[test]

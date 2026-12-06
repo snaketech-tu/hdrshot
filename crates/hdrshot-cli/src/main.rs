@@ -1015,7 +1015,7 @@ impl Shots {
     /// Whether `path` is a screenshot hdrshot took, which gets the
     /// screenshot output and is never moved to the Recycle Bin.
     fn contains(&self, path: &Path) -> bool {
-        capture::is_screenshot_in(path, self.dir.as_deref())
+        capture::is_screenshot_at(path, self.dir.as_deref())
     }
 
     /// The options to convert `input` with.
@@ -1391,17 +1391,18 @@ fn given_options(args: impl IntoIterator<Item = std::ffi::OsString>) -> String {
 /// goes.
 #[derive(Default)]
 struct Captures {
-    /// Taken and not converted yet, and when.
-    taken: std::collections::HashMap<PathBuf, Instant>,
+    /// Taken and not converted yet: kept until it is converted or fails,
+    /// however long the watch folder's events wait in line.
+    taken: HashSet<PathBuf>,
     /// Files converted, not known to be taken by this run yet, and when.
     converted: std::collections::HashMap<PathBuf, Instant>,
 }
 
 impl Captures {
-    /// How long the other event of a screenshot may still come: the events
-    /// before it in line are converted first. Both are kept that long only,
-    /// so a long `--watch` holds few, and a later screenshot of the same
-    /// name isn't taken for an old one.
+    /// How long a screenshot's own event may still come after the watch
+    /// folder's: the events before it in line are converted first.
+    /// Converted files are kept that long only, so a long `--watch` holds
+    /// few, and a later screenshot of the same name isn't taken for one.
     const RACE: Duration = Duration::from_secs(5 * 60);
 
     /// This run took the screenshot at `path`; whether it was converted
@@ -1409,7 +1410,7 @@ impl Captures {
     fn taken(&mut self, path: PathBuf, now: Instant) -> bool {
         self.forget_before(now);
         self.converted.remove(&path).is_some() || {
-            self.taken.insert(path, now);
+            self.taken.insert(path);
             false
         }
     }
@@ -1418,7 +1419,7 @@ impl Captures {
     /// screenshot, so its original goes now.
     fn converted(&mut self, path: PathBuf, now: Instant) -> bool {
         self.forget_before(now);
-        self.taken.remove(&path).is_some() || {
+        self.taken.remove(&path) || {
             self.converted.insert(path, now);
             false
         }
@@ -1431,10 +1432,7 @@ impl Captures {
     }
 
     fn forget_before(&mut self, now: Instant) {
-        let recent =
-            |_: &PathBuf, at: &mut Instant| now.saturating_duration_since(*at) < Self::RACE;
-        self.taken.retain(recent);
-        self.converted.retain(recent);
+        (self.converted).retain(|_, at| now.saturating_duration_since(*at) < Self::RACE);
     }
 }
 
@@ -1802,11 +1800,13 @@ mod tests {
             captures.converted.len()
         );
         assert!(captures.converted(shot, later));
-        // Taken long ago: waiting no more.
-        let old = PathBuf::from("watched/old.jxr");
-        assert!(!captures.taken(old.clone(), start));
-        assert!(!captures.converted(PathBuf::from("watched/x.jxr"), later + Captures::RACE));
-        assert!(captures.taken.is_empty(), "{:?}", captures.taken);
+        // Taken, its watch folder event behind many others in line: still
+        // known once converted, however late.
+        let slow = PathBuf::from("watched/slow.jxr");
+        assert!(!captures.taken(slow.clone(), start));
+        let much_later = later + Captures::RACE * 10;
+        assert!(!captures.converted(PathBuf::from("watched/x.jxr"), much_later));
+        assert!(captures.converted(slow, much_later));
         // Not converted: its original stays when the watch folder converts
         // it later.
         let failed = PathBuf::from("watched/failed.jxr");
@@ -1830,7 +1830,7 @@ mod tests {
             .join("Game 2026-11-29 10-00-00.jxr");
         #[cfg(windows)]
         let reported = PathBuf::from(reported.to_string_lossy().to_uppercase());
-        assert!(capture::is_screenshot_in(&reported, Some(&dir)));
+        assert!(capture::is_screenshot_at(&reported, Some(&dir)));
         let now = Instant::now();
         let mut captures = Captures::default();
         assert!(!captures.taken(capture::comparable(&shot), now));

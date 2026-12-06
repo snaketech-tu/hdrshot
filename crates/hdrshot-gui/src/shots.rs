@@ -66,7 +66,33 @@ pub(crate) struct Shots {
     /// no batch has converted yet: the only originals it deletes.
     captured: std::collections::HashSet<PathBuf>,
     /// The screenshot taken last since hdrshot started, for Ctrl+V.
-    last: Option<watching::Capture>,
+    last: Option<LastShot>,
+}
+
+/// The screenshot hdrshot took last since it started.
+struct LastShot {
+    /// When its JPEG XR was saved, as a copy kept in an originals folder
+    /// says too.
+    saved: std::time::SystemTime,
+    /// Its JPEG XR, as [`hdrshot_core::capture::comparable`] spells it.
+    jxr: PathBuf,
+    /// The image made of it, once converted.
+    made: Option<PathBuf>,
+}
+
+impl LastShot {
+    /// The file at `path` was converted to `made`; if it is this one, it
+    /// is converted.
+    fn converted(&mut self, path: &Path, made: &Path) {
+        if self.jxr == hdrshot_core::capture::comparable(path) {
+            self.made = Some(made.to_path_buf());
+        }
+    }
+
+    /// When it was saved and the image made of it, once converted.
+    fn converted_to(&self) -> Option<watching::Capture> {
+        Some((self.saved, self.made.clone()?))
+    }
 }
 
 impl Default for Shots {
@@ -105,6 +131,20 @@ impl App {
     /// the screenshot output.
     pub(crate) fn is_screenshot(&self, path: &Path) -> bool {
         is_screenshot_in(path, self.screenshot_dir().as_deref())
+    }
+
+    /// [`App::is_screenshot`], however the path is spelled; it looks the
+    /// path up, so not for each frame.
+    pub(crate) fn is_screenshot_at(&self, path: &Path) -> bool {
+        hdrshot_core::capture::is_screenshot_at(path, self.screenshot_dir().as_deref())
+    }
+
+    /// Notes that the file at `path` was converted to `made`: if it is the
+    /// screenshot taken last, Ctrl+V says so.
+    pub(crate) fn shot_converted(&mut self, path: &Path, made: &Path) {
+        if let Some(last) = &mut self.shots.last {
+            last.converted(path, made);
+        }
     }
 
     /// The screenshots taken since hdrshot started that no batch has had
@@ -230,12 +270,13 @@ impl App {
                     self.shots
                         .titles
                         .insert(shot.path.clone(), note.title.clone());
-                    self.shots.captured.insert(shot.path.clone());
-                    // When its JPEG XR was saved, as a copy kept in an
-                    // originals folder says.
+                    (self.shots.captured).insert(hdrshot_core::capture::comparable(&shot.path));
                     let saved = std::fs::metadata(&shot.path).and_then(|m| m.modified());
-                    let saved = saved.unwrap_or_else(|_| std::time::SystemTime::now());
-                    self.shots.last = Some((saved, shot.path.clone()));
+                    self.shots.last = Some(LastShot {
+                        saved: saved.unwrap_or_else(|_| std::time::SystemTime::now()),
+                        jxr: hdrshot_core::capture::comparable(&shot.path),
+                        made: None,
+                    });
                     // Once converted, a note names the files made. In the
                     // background, one notification then says it all; in
                     // front, the toast says it's saved right away.
@@ -245,10 +286,10 @@ impl App {
                     }
                     // A watch folder that holds it reports it already: the
                     // watch includes subfolders, such as a game's.
-                    let watched = self
-                        .watching
-                        .as_ref()
-                        .is_some_and(|w| shot.path.starts_with(&w.dir));
+                    let watched = self.watching.as_ref().is_some_and(|w| {
+                        let comparable = hdrshot_core::capture::comparable;
+                        comparable(&shot.path).starts_with(comparable(&w.dir))
+                    });
                     if !watched {
                         let _ = self.watched.0.send(shot.path);
                     }
@@ -478,11 +519,13 @@ impl App {
                 .to_string_lossy()
                 .into_owned()
         };
-        let text = match watching::recent_capture(
-            own.as_deref(),
-            self.shots.last.as_ref(),
-            RECENT_CAPTURE,
-        ) {
+        // hdrshot's own latest screenshot, if converted: the one it took
+        // last, else, since it started, the newest image by its name.
+        let converted = match &self.shots.last {
+            Some(last) => last.converted_to(),
+            None => own.as_deref().and_then(crate::gallery::newest_made),
+        };
+        let text = match watching::recent_capture(own.as_deref(), converted, RECENT_CAPTURE) {
             Some(watching::Recent::Jxr(path)) => {
                 let text = format!("Added your latest HDR screenshot, {}", name(&path));
                 self.add_paths([path]);
@@ -1110,6 +1153,27 @@ mod tests {
                 .starts_with("Saved a screenshot of Elden Ring. HDR is off")
         );
         assert!(note.warning);
+    }
+
+    #[test]
+    fn the_last_screenshot_is_converted_once_its_batch_makes_its_image() {
+        let jxr = Path::new("shots").join("Game 2026-11-28 09-05-02.jxr");
+        let mut last = LastShot {
+            saved: std::time::SystemTime::now(),
+            jxr: hdrshot_core::capture::comparable(&jxr),
+            made: None,
+        };
+        assert_eq!(last.converted_to(), None);
+        // Another file converted.
+        let png = Path::new("shots").join("Game 2026-11-28 09-05-02_hdr.png");
+        last.converted(Path::new("other.jxr"), Path::new("other_hdr.png"));
+        assert_eq!(last.converted_to(), None);
+        // This one, as the watch folder spelled it: named by its image.
+        let watched = Path::new("shots")
+            .join(".")
+            .join("Game 2026-11-28 09-05-02.jxr");
+        last.converted(&watched, &png);
+        assert_eq!(last.converted_to(), Some((last.saved, png)));
     }
 
     #[test]

@@ -56,7 +56,8 @@ pub enum Originals {
 impl Originals {
     /// What happens to the originals of a batch of `files`. With
     /// `screenshots`, those in `captured`, the screenshots hdrshot just
-    /// took, go unless kept, and leave `captured`: each is only in one
+    /// took as [`hdrshot_core::capture::comparable`] spells them, go unless
+    /// kept, and leave `captured`: each is only in one
     /// batch, so converted again, even after a stopped batch, it stays.
     /// Other originals all go when `trash`.
     pub fn of<'a>(
@@ -69,8 +70,11 @@ impl Originals {
         if !screenshots {
             return if trash { Self::Trash } else { Self::Keep };
         }
-        let these: std::collections::HashSet<PathBuf> =
-            files.into_iter().filter_map(|p| captured.take(p)).collect();
+        let these: std::collections::HashSet<PathBuf> = files
+            .into_iter()
+            .filter(|p| captured.remove(&hdrshot_core::capture::comparable(p)))
+            .cloned()
+            .collect();
         if keep || these.is_empty() {
             Self::Keep
         } else {
