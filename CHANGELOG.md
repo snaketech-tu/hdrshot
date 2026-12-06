@@ -60,6 +60,14 @@
 - Screenshots' output is now one line in Settings, such as "HDR PNG, as for
   converting", with **Use a different output for screenshots** to choose
   their own, in place of the Output menu with "Same as converting".
+- Settings are ordered by job: Screenshots first, then Converting files
+  (output, saving, after converting), Watch folder, App (theme, updates,
+  feedback, background) and Advanced (file names, fine-tuning).
+- Settings that change what you get say so in plain sight: Discord-
+  compatible PNG warns that Windows Photos shows those PNGs in SDR, and
+  Full 16-bit says the files get about twice as large.
+- Unticked checkboxes now have a visible edge; before, they were hard to
+  see against the cards, in the dark theme above all.
 - Rows name the original's format as the format choices do ("JPEG XR"
   instead of "JXR").
 - New installs save only the HDR image by default, in the app, on the

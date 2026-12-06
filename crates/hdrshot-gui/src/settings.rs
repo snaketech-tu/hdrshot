@@ -132,12 +132,15 @@ impl App {
                 if self.running() {
                     ui.weak("Settings can be changed once the images are converted.");
                 }
-                theme::section(ui, "General");
-                theme::card(ui, |ui| {
-                    settings_grid(ui, "general", |ui| self.general_rows(ui));
-                });
+                // Ordered by job: taking screenshots first, as most use the
+                // app for that, then converting files, then the app itself,
+                // and settings few need last.
                 ui.add_enabled_ui(!self.running(), |ui| {
-                    theme::section(ui, "Output");
+                    if screenshot::SUPPORTED {
+                        theme::section(ui, "Screenshots");
+                        theme::card(ui, |ui| self.screenshot_ui(ui));
+                    }
+                    theme::section(ui, "Converting files");
                     theme::card(ui, |ui| {
                         settings_grid(ui, "output", |ui| {
                             self.output_rows(ui, true);
@@ -145,25 +148,30 @@ impl App {
                         });
                         self.what_gets_saved_ui(ui, OutputFor::Converting);
                     });
-                    theme::section(ui, "Saving");
+                    theme::subsection(ui, "Saving");
                     theme::card(ui, |ui| self.saving_ui(ui));
-                    theme::section(ui, "After converting");
+                    theme::subsection(ui, "After converting");
                     theme::card(ui, |ui| {
                         settings_grid(ui, "after", |ui| self.after_rows(ui))
                     });
-                    if screenshot::SUPPORTED {
-                        theme::section(ui, "Screenshots");
-                        theme::card(ui, |ui| self.screenshot_ui(ui));
-                    }
                     theme::section(ui, "Watch folder");
                     theme::card(ui, |ui| self.watch_ui(ui));
-                    if tray::SUPPORTED {
-                        theme::section(ui, "Background");
-                        theme::card(ui, |ui| {
-                            settings_grid(ui, "background", |ui| self.background_rows(ui))
-                        });
-                    }
-                    theme::section(ui, "Fine-tuning");
+                });
+                theme::section(ui, "App");
+                theme::card(ui, |ui| {
+                    settings_grid(ui, "general", |ui| self.general_rows(ui));
+                });
+                if tray::SUPPORTED {
+                    theme::subsection(ui, "Background");
+                    theme::card(ui, |ui| {
+                        settings_grid(ui, "background", |ui| self.background_rows(ui))
+                    });
+                }
+                ui.add_enabled_ui(!self.running(), |ui| {
+                    theme::section(ui, "Advanced");
+                    theme::subsection(ui, "File names");
+                    theme::card(ui, |ui| self.names_ui(ui));
+                    theme::subsection(ui, "Fine-tuning");
                     theme::card(ui, |ui| self.tuning_ui(ui));
                 });
             });
@@ -191,7 +199,8 @@ impl App {
         ui.end_row();
 
         theme::row_label(ui, "Updates");
-        ui.checkbox(
+        theme::checkbox(
+            ui,
             &mut self.settings.update_check,
             "Check for updates once a week",
         )
@@ -389,14 +398,22 @@ impl App {
             ui.end_row();
         });
         ui.add_space(4.0);
-        ui.checkbox(&mut self.settings.keep_date, "Keep the capture date")
-            .on_hover_text(
-                "Give each PNG the date of its screenshot, so folders sorted \
+        theme::checkbox(ui, &mut self.settings.keep_date, "Keep the capture date").on_hover_text(
+            "Give each PNG the date of its screenshot, so folders sorted \
                  by date stay in capture order",
-            );
+        );
+    }
+
+    /// How the files are named: subfolders, the _hdr and _sdr endings and a
+    /// custom pattern, under Advanced.
+    fn names_ui(&mut self, ui: &mut egui::Ui) {
         let s = &mut self.settings;
-        ui.checkbox(&mut s.subfolders, "Save HDR and SDR images in subfolders")
-            .on_hover_text("Put them in folders named hdr and sdr");
+        theme::checkbox(
+            ui,
+            &mut s.subfolders,
+            "Save HDR and SDR images in subfolders",
+        )
+        .on_hover_text("Put them in folders named hdr and sdr");
         let needed = s.suffix_needed();
         let mut suffix = s.type_suffix || needed;
         ui.add_enabled_ui(!needed && !s.custom_names, |ui| {
@@ -413,11 +430,10 @@ impl App {
             }
         });
         ui.horizontal(|ui| {
-            ui.checkbox(&mut s.custom_names, "Custom file names")
-                .on_hover_text(
-                    "Name files by a pattern: {name} is the original's name, {type} is \
+            theme::checkbox(ui, &mut s.custom_names, "Custom file names").on_hover_text(
+                "Name files by a pattern: {name} is the original's name, {type} is \
                      hdr or sdr",
-                );
+            );
             ui.add_enabled(
                 s.custom_names,
                 egui::TextEdit::singleline(&mut s.name_pattern)
@@ -503,7 +519,8 @@ impl App {
     /// The clipboard copy and the Recycle Bin: rows of a two-column grid.
     pub(crate) fn after_rows(&mut self, ui: &mut egui::Ui) {
         theme::row_label(ui, "Clipboard");
-        ui.checkbox(
+        theme::checkbox(
+            ui,
             &mut self.settings.copy_to_clipboard,
             "Copy the last converted image",
         )
@@ -518,7 +535,8 @@ impl App {
         ui.end_row();
 
         theme::row_label(ui, "Originals");
-        ui.checkbox(
+        theme::checkbox(
+            ui,
             &mut self.settings.trash_originals,
             format!("Replace the original (it goes to the {RECYCLE_BIN})"),
         )
@@ -553,11 +571,10 @@ impl App {
             .spacing([12.0, 8.0])
             .show(ui, |ui| {
                 ui.add_enabled_ui(mode != Mode::Sdr, |ui| {
-                    ui.checkbox(&mut t.limit_hdr_peak, "Limit HDR peak")
-                        .on_hover_text(
-                            "Roll off highlights brighter than this in the HDR image. \
+                    theme::checkbox(ui, &mut t.limit_hdr_peak, "Limit HDR peak").on_hover_text(
+                        "Roll off highlights brighter than this in the HDR image. \
                              Off keeps the original brightness.",
-                        );
+                    );
                 });
                 ui.add_enabled(
                     mode != Mode::Sdr && t.limit_hdr_peak,
@@ -579,20 +596,18 @@ impl App {
                 });
                 ui.end_row();
 
-                ui.checkbox(&mut t.fixed_sdr_peak, "Fixed SDR peak")
-                    .on_hover_text(
-                        "HDR brightness that maps to full SDR white. \
+                theme::checkbox(ui, &mut t.fixed_sdr_peak, "Fixed SDR peak").on_hover_text(
+                    "HDR brightness that maps to full SDR white. \
                      Off uses the brightest 0.1% of each image.",
-                    );
+                );
                 ui.add_enabled(t.fixed_sdr_peak, nits(&mut t.sdr_peak, 10.0));
                 ui.end_row();
 
-                ui.checkbox(&mut t.fixed_input_white, "Render white")
-                    .on_hover_text(
-                        "For OpenEXR, Radiance and float JPEG XL files: the \
+                theme::checkbox(ui, &mut t.fixed_input_white, "Render white").on_hover_text(
+                    "For OpenEXR, Radiance and float JPEG XL files: the \
                      brightness of a value of 1.0. Off uses the file's own value, or 80 nits. \
                      For phone photos: the brightness of SDR white. Off uses 203 nits.",
-                    );
+                );
                 ui.add_enabled(t.fixed_input_white, nits(&mut t.input_white, 1.0));
                 ui.end_row();
             });
@@ -725,11 +740,10 @@ fn hdr_detail_rows(ui: &mut egui::Ui, s: &mut Settings, format: Format) {
             ui.end_row();
 
             ui.label("");
-            ui.checkbox(&mut s.avif_420, "Smaller AVIF color (4:2:0)")
-                .on_hover_text(
-                    "Store color at half resolution: smaller files, but colored text and \
+            theme::checkbox(ui, &mut s.avif_420, "Smaller AVIF color (4:2:0)").on_hover_text(
+                "Store color at half resolution: smaller files, but colored text and \
                      thin colored edges get softer",
-                );
+            );
             ui.end_row();
         }
         Format::UltraHdr => {
@@ -741,7 +755,7 @@ fn hdr_detail_rows(ui: &mut egui::Ui, s: &mut Settings, format: Format) {
     if format == Format::Png {
         ui.label("");
         ui.horizontal(|ui| {
-            ui.checkbox(&mut s.discord_png, "Discord-compatible PNG");
+            theme::checkbox(ui, &mut s.discord_png, "Discord-compatible PNG");
             theme::info_icon(
                 ui,
                 "Saves HDR PNGs without their cICP and mDCV chunks. Discord turns \
@@ -754,10 +768,20 @@ fn hdr_detail_rows(ui: &mut egui::Ui, s: &mut Settings, format: Format) {
             );
         });
         ui.end_row();
+        if s.discord_png {
+            // What it costs, where it can't be missed.
+            ui.label("");
+            ui.label(
+                RichText::new("Windows Photos and most HDR viewers show these PNGs in SDR.")
+                    .color(ui.visuals().warn_fg_color),
+            );
+            ui.end_row();
+        }
     }
     if HdrFormat::from(format).lossless() {
         ui.label("");
-        ui.checkbox(
+        theme::checkbox(
+            ui,
             &mut s.hdr_png_16bit,
             match format {
                 Format::Jxl => "Full 16-bit JPEG XL",
@@ -771,6 +795,11 @@ fn hdr_detail_rows(ui: &mut egui::Ui, s: &mut Settings, format: Format) {
              Applies to both HDR PNG and JPEG XL.",
         );
         ui.end_row();
+        if s.hdr_png_16bit {
+            ui.label("");
+            ui.label(RichText::new("Files about twice as large.").weak());
+            ui.end_row();
+        }
     }
 }
 

@@ -618,7 +618,8 @@ impl App {
             ui.end_row();
 
             ui.label("");
-            ui.checkbox(
+            theme::checkbox(
+                ui,
                 &mut self.settings.screenshot_game_folders,
                 "Save in a folder per game",
             )
@@ -626,7 +627,8 @@ impl App {
             ui.end_row();
 
             ui.label("");
-            ui.checkbox(
+            theme::checkbox(
+                ui,
                 &mut self.settings.screenshot_month_folders,
                 "Save in a folder per month",
             )
@@ -703,7 +705,7 @@ impl App {
         ui.end_row();
 
         ui.label("");
-        ui.checkbox(&mut s.shutter_sound, "Shutter sound")
+        theme::checkbox(ui, &mut s.shutter_sound, "Shutter sound")
             .on_hover_text("Play a soft click when a screenshot is taken");
         ui.end_row();
     }

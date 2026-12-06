@@ -154,7 +154,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.add_enabled(
                 s.watch_dir.is_some(),
-                egui::Checkbox::new(&mut s.watch, "Convert new images saved in"),
+                theme::checkbox_widget(&mut s.watch, "Convert new images saved in"),
             )
             .on_hover_text(format!(
                 "Convert each image saved to this folder or its subfolders from now \

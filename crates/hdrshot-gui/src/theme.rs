@@ -513,6 +513,49 @@ pub fn icon_text_button(ui: &mut egui::Ui, paint: icons::Icon, text: &str) -> eg
 
 /// The heading above a card of settings.
 pub fn section(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(14.0);
+    ui.label(
+        RichText::new(text)
+            .font(semibold(15.0))
+            .color(ui.visuals().strong_text_color()),
+    );
+}
+
+/// A checkbox whose box has a visible edge, so an unticked one stands out
+/// from the card (at least 3:1 contrast, as WCAG asks of controls); the
+/// theme's other widgets have no edge.
+pub fn checkbox(
+    ui: &mut egui::Ui,
+    checked: &mut bool,
+    text: impl Into<egui::WidgetText>,
+) -> egui::Response {
+    ui.add(checkbox_widget(checked, text))
+}
+
+/// [`checkbox`] as a widget, for `ui.add_enabled`.
+pub fn checkbox_widget<'a>(
+    checked: &'a mut bool,
+    text: impl Into<egui::WidgetText> + 'a,
+) -> impl egui::Widget + 'a {
+    let text = text.into();
+    move |ui: &mut egui::Ui| {
+        ui.scope(|ui| {
+            let edge = if ui.visuals().dark_mode {
+                Color32::from_rgb(110, 126, 148)
+            } else {
+                Color32::from_rgb(122, 136, 154)
+            };
+            let w = &mut ui.visuals_mut().widgets;
+            w.inactive.bg_stroke = Stroke::new(1.0, edge);
+            w.hovered.bg_stroke = Stroke::new(1.0, edge);
+            ui.add(egui::Checkbox::new(checked, text))
+        })
+        .inner
+    }
+}
+
+/// A smaller heading for a card within a section of the Settings page.
+pub fn subsection(ui: &mut egui::Ui, text: &str) {
     ui.add_space(6.0);
     ui.label(
         RichText::new(text)

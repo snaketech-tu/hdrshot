@@ -167,7 +167,7 @@ impl App {
             let response = ui
                 .add_enabled(
                     tray,
-                    egui::Checkbox::new(
+                    theme::checkbox_widget(
                         &mut s.start_with_windows,
                         "Start with Windows, in the tray",
                     ),
@@ -187,7 +187,7 @@ impl App {
         theme::row_label(ui, "Notifications");
         ui.add_enabled(
             tray,
-            egui::Checkbox::new(
+            theme::checkbox_widget(
                 &mut s.notify,
                 "Notify when images are converted in the background",
             ),
