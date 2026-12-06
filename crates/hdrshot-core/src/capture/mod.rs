@@ -233,6 +233,30 @@ pub fn take(target: Target, options: &Options) -> Taken {
     }
 }
 
+/// Whether every pixel of a screen's picture is black: no color in any
+/// channel, as half floats of either sign. A desktop always shows
+/// something, such as the taskbar.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_black(pixels: &[[u16; 4]]) -> bool {
+    pixels.iter().all(|&[r, g, b, _]| (r | g | b) & 0x7fff == 0)
+}
+
+/// Refuses to save a screenshot that is only black even after the tries in
+/// `imp::capture`, rather than leave a black file behind.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn check_not_black(frame: &Frame) -> Result<(), String> {
+    if is_black(&frame.pixels) {
+        Err(BLACK.to_owned())
+    } else {
+        Ok(())
+    }
+}
+
+/// What to say when a screenshot came out only black.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const BLACK: &str = "The screenshot came out completely black, so it wasn't saved. \
+                         Please try again.";
+
 /// A rectangle on the desktop in physical pixels, as Windows gives the
 /// places of screens and windows. `right` and `bottom` are just outside.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -579,7 +603,8 @@ pub mod imp {
     use std::thread::JoinHandle;
 
     use windows::Win32::Foundation::{
-        CloseHandle, E_ACCESSDENIED, GENERIC_WRITE, HMODULE, HWND, LPARAM, POINT, RECT, WPARAM,
+        CloseHandle, E_ACCESSDENIED, E_FAIL, GENERIC_WRITE, HMODULE, HWND, LPARAM, POINT, RECT,
+        WPARAM,
     };
     use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
     use windows::Win32::Graphics::Direct3D11::{
@@ -634,7 +659,8 @@ pub mod imp {
 
     use super::{
         Area, Frame, Options, Rect, Rotation, Shortcut, Shot, Taken, Target, check_folder,
-        file_stem, game_name, is_shell_class, rotate, shot_folder, window_area,
+        check_not_black, file_stem, game_name, is_black, is_shell_class, rotate, shot_folder,
+        window_area,
     };
 
     /// The hotkeys' ids, one for each shortcut, as each has a thread.
@@ -764,6 +790,7 @@ pub mod imp {
         };
         if options.area == Area::All {
             let frame = capture_all()?;
+            check_not_black(&frame)?;
             let game = game_of(window);
             let path = save(&frame, options, &game)?;
             return Ok(Shot {
@@ -774,6 +801,9 @@ pub mod imp {
             });
         }
         let screen = capture(monitor)?;
+        // Judged on the whole screen: a window that really is black, as a
+        // game fading out, is still saved.
+        check_not_black(&screen)?;
         let cut = window
             .filter(|_| options.area == Area::Window)
             .and_then(window_rect)
@@ -1005,7 +1035,10 @@ pub mod imp {
              the lock screen shows"
                 .to_owned()
         } else if code == DXGI_ERROR_UNSUPPORTED {
-            "Windows can't capture this screen with this graphics driver".to_owned()
+            "Windows can't capture this screen with this graphics driver. On a laptop \
+             with two graphics chips, set hdrshot to Power saving under Settings > \
+             System > Display > Graphics."
+                .to_owned()
         } else if code == DXGI_ERROR_NOT_CURRENTLY_AVAILABLE {
             "Too many apps are capturing the screen right now".to_owned()
         } else if code == DXGI_ERROR_SESSION_DISCONNECTED || code == DXGI_ERROR_ACCESS_LOST {
@@ -1022,10 +1055,31 @@ pub mod imp {
     /// one every few milliseconds; a still desktop may show none.
     const FRAME_WAIT_MS: u32 = 250;
 
+    /// How long to wait before each new try when a capture is only black:
+    /// about a second in all.
+    const BLACK_RETRY_MS: [u64; 4] = [50, 150, 300, 500];
+
+    /// No new try starts after this long, as each capture of a still
+    /// screen can wait up to a second for a frame (see `newest_frame`).
+    const BLACK_RETRY_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
+
     /// The picture `monitor` shows, the whole screen, turned the way it
     /// shows it and placed where the screen is on the desktop.
     pub fn capture(monitor: HMONITOR) -> Result<Frame, String> {
-        capture_screen(monitor).map_err(|e| describe(&e))
+        let start = std::time::Instant::now();
+        let mut frame = capture_screen(monitor).map_err(|e| describe(&e))?;
+        // Should a capture still come out only black, every pixel zero,
+        // though the screen shows something (#74), a fresh capture a moment
+        // later has the real picture. A screen that really is black, as a
+        // game's loading screen, just takes a second or two longer.
+        for wait in BLACK_RETRY_MS {
+            if !is_black(&frame.pixels) || start.elapsed() >= BLACK_RETRY_LIMIT {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            frame = capture_screen(monitor).map_err(|e| describe(&e))?;
+        }
+        Ok(frame)
     }
 
     /// Every screen's picture, each turned the way it shows it and
@@ -1088,10 +1142,7 @@ pub mod imp {
                 a += 1;
             }
             if monitors.is_empty() {
-                return Err(windows::core::Error::new(
-                    DXGI_ERROR_UNSUPPORTED,
-                    "No screen found",
-                ));
+                return Err(windows::core::Error::new(E_FAIL, "No screen found"));
             }
             Ok(monitors)
         }
@@ -1101,7 +1152,21 @@ pub mod imp {
         // SAFETY: COM calls on objects made here; the mapped memory is
         // read within its row pitch and unmapped before it's released.
         unsafe {
-            let (adapter, output) = find_output(monitor)?;
+            let mut candidates = find_outputs(monitor)?.into_iter();
+            let (output, device, context, duplication) = loop {
+                // `find_outputs` gives at least one, and the last one's
+                // error is returned rather than going on.
+                let (adapter, output) = candidates.next().expect("one left");
+                match duplicate(&adapter, &output) {
+                    Ok((device, context, duplication)) => {
+                        break (output, device, context, duplication);
+                    }
+                    // Another chip may list the same screen and be the one
+                    // that can capture it (see `find_outputs`).
+                    Err(_) if candidates.len() > 0 => continue,
+                    Err(e) => return Err(e),
+                }
+            };
             // Where the screen is on the desktop, as shown, so turned
             // like the picture once `rotate` has turned it.
             let place = output.GetDesc()?.DesktopCoordinates;
@@ -1114,30 +1179,6 @@ pub mod imp {
                 .map_or(true, |d| {
                     d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
                 });
-            let output: IDXGIOutput5 = output.cast().map_err(|_| {
-                windows::core::Error::new(
-                    DXGI_ERROR_UNSUPPORTED,
-                    "HDR screenshots need Windows 10 version 1703 or later",
-                )
-            })?;
-            let mut device: Option<ID3D11Device> = None;
-            let mut context: Option<ID3D11DeviceContext> = None;
-            D3D11CreateDevice(
-                &adapter,
-                D3D_DRIVER_TYPE_UNKNOWN,
-                HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                None,
-                D3D11_SDK_VERSION,
-                Some(&mut device),
-                None,
-                Some(&mut context),
-            )?;
-            let device = device.expect("D3D11CreateDevice made a device");
-            let context = context.expect("D3D11CreateDevice made a context");
-            // Float even when HDR is off: Windows converts the desktop.
-            let duplication =
-                output.DuplicateOutput1(&device, 0, &[DXGI_FORMAT_R16G16B16A16_FLOAT])?;
             let rotation = match duplication.GetDesc().Rotation {
                 DXGI_MODE_ROTATION_ROTATE90 => Rotation::Cw90,
                 DXGI_MODE_ROTATION_ROTATE180 => Rotation::Cw180,
@@ -1149,7 +1190,7 @@ pub mod imp {
             staging.GetDesc(&mut desc);
             if desc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT {
                 return Err(windows::core::Error::new(
-                    DXGI_ERROR_UNSUPPORTED,
+                    E_FAIL,
                     "Windows gave the screen in a format other than 16-bit float",
                 ));
             }
@@ -1176,36 +1217,85 @@ pub mod imp {
         }
     }
 
-    /// The graphics adapter and output that show `monitor`.
-    unsafe fn find_output(
+    /// A device on `adapter` and a duplication of `output` on it, which
+    /// gives the screen's picture in 16-bit float.
+    unsafe fn duplicate(
+        adapter: &IDXGIAdapter1,
+        output: &IDXGIOutput,
+    ) -> windows::core::Result<(ID3D11Device, ID3D11DeviceContext, IDXGIOutputDuplication)> {
+        // SAFETY: COM calls on objects made here or passed in.
+        unsafe {
+            let output: IDXGIOutput5 = output.cast().map_err(|_| {
+                windows::core::Error::new(
+                    E_FAIL,
+                    "HDR screenshots need Windows 10 version 1703 or later",
+                )
+            })?;
+            let mut device: Option<ID3D11Device> = None;
+            let mut context: Option<ID3D11DeviceContext> = None;
+            D3D11CreateDevice(
+                adapter,
+                D3D_DRIVER_TYPE_UNKNOWN,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut context),
+            )?;
+            let device = device.expect("D3D11CreateDevice made a device");
+            let context = context.expect("D3D11CreateDevice made a context");
+            // Float even when HDR is off: Windows converts the desktop.
+            let duplication =
+                output.DuplicateOutput1(&device, 0, &[DXGI_FORMAT_R16G16B16A16_FLOAT])?;
+            Ok((device, context, duplication))
+        }
+    }
+
+    /// The graphics adapters and outputs that show `monitor`, in Windows'
+    /// order. On a laptop with two graphics chips, such as Intel and
+    /// NVIDIA, the screen can be listed under both, and only the chip it is
+    /// wired to can capture it, so each is tried in turn. When none lists
+    /// it, the first screen on the desktop.
+    unsafe fn find_outputs(
         monitor: HMONITOR,
-    ) -> windows::core::Result<(IDXGIAdapter1, IDXGIOutput)> {
+    ) -> windows::core::Result<Vec<(IDXGIAdapter1, IDXGIOutput)>> {
         // SAFETY: plain DXGI enumeration.
         unsafe {
             let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
+            let mut found = Vec::new();
             let mut first = None;
             let mut a = 0;
             while let Ok(adapter) = factory.EnumAdapters1(a) {
                 let mut o = 0;
                 while let Ok(output) = adapter.EnumOutputs(o) {
-                    if output.GetDesc()?.Monitor == monitor {
-                        return Ok((adapter, output));
-                    }
-                    if first.is_none() {
+                    let desc = output.GetDesc()?;
+                    if desc.Monitor == monitor {
+                        found.push((adapter.clone(), output));
+                    } else if first.is_none() && desc.AttachedToDesktop.as_bool() {
                         first = Some((adapter.clone(), output));
                     }
                     o += 1;
                 }
                 a += 1;
             }
-            first
-                .ok_or_else(|| windows::core::Error::new(DXGI_ERROR_UNSUPPORTED, "No screen found"))
+            if found.is_empty() {
+                found.extend(first);
+            }
+            if found.is_empty() {
+                return Err(windows::core::Error::new(E_FAIL, "No screen found"));
+            }
+            Ok(found)
         }
     }
 
-    /// Copies the screen's picture into a texture the CPU can read. The
-    /// first frame may be from before the latest one shown, so this waits
-    /// briefly for one the screen actually presented.
+    /// Copies the screen's picture into a texture the CPU can read. A
+    /// frame Windows doesn't mark as presented (no present time or no
+    /// accumulated frames), which the first one can be, may hold no picture
+    /// at all, only black (#74; FFmpeg's ddagrab never uses such frames
+    /// either), so this waits up to a second for one that was presented and
+    /// keeps the other only when none comes, as on a still desktop.
     unsafe fn newest_frame(
         duplication: &IDXGIOutputDuplication,
         device: &ID3D11Device,
@@ -1219,34 +1309,42 @@ pub mod imp {
                 let mut resource: Option<IDXGIResource> = None;
                 match duplication.AcquireNextFrame(FRAME_WAIT_MS, &mut info, &mut resource) {
                     Ok(()) => {}
-                    Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
-                        if staging.is_some() {
-                            break;
-                        }
-                        continue;
-                    }
+                    Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => continue,
                     Err(e) => return Err(e),
                 }
-                let presented = info.LastPresentTime != 0;
-                if let Some(resource) = resource
-                    && (presented || staging.is_none())
-                {
-                    let texture: ID3D11Texture2D = resource.cast()?;
-                    if staging.is_none() {
+                let presented = info.LastPresentTime != 0 && info.AccumulatedFrames != 0;
+                let copied = match resource {
+                    Some(resource) if presented || staging.is_none() => {
+                        let texture: ID3D11Texture2D = resource.cast()?;
                         let mut desc = D3D11_TEXTURE2D_DESC::default();
                         texture.GetDesc(&mut desc);
-                        desc.Usage = D3D11_USAGE_STAGING;
-                        desc.BindFlags = 0;
-                        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
-                        desc.MiscFlags = 0;
-                        desc.MipLevels = 1;
-                        desc.ArraySize = 1;
-                        device.CreateTexture2D(&desc, None, Some(&mut staging))?;
+                        // A frame that wasn't presented can even come in
+                        // another format, so the copy of a presented one
+                        // gets a texture that fits it: copying between
+                        // textures that differ does nothing.
+                        let fits = staging.as_ref().is_some_and(|s| {
+                            let mut have = D3D11_TEXTURE2D_DESC::default();
+                            s.GetDesc(&mut have);
+                            (have.Width, have.Height, have.Format)
+                                == (desc.Width, desc.Height, desc.Format)
+                        });
+                        if !fits {
+                            staging = None;
+                            desc.Usage = D3D11_USAGE_STAGING;
+                            desc.BindFlags = 0;
+                            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+                            desc.MiscFlags = 0;
+                            desc.MipLevels = 1;
+                            desc.ArraySize = 1;
+                            device.CreateTexture2D(&desc, None, Some(&mut staging))?;
+                        }
+                        context.CopyResource(staging.as_ref().expect("made above"), &texture);
+                        true
                     }
-                    context.CopyResource(staging.as_ref().expect("made above"), &texture);
-                }
+                    _ => false,
+                };
                 duplication.ReleaseFrame()?;
-                if presented && staging.is_some() {
+                if presented && copied {
                     break;
                 }
             }
@@ -1363,6 +1461,28 @@ pub mod imp {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn black_frames() {
+        let one = 0x3c00;
+        assert!(is_black(&[[0, 0, 0, one], [0x8000, 0, 0x8000, one]]));
+        // A tiny dark gray still counts as a picture.
+        assert!(!is_black(&[[0, 0, 0, one], [0, 1, 0, one]]));
+        assert!(!is_black(&[[0x8001, 0, 0, one]]));
+        let frame = |pixels| Frame {
+            width: 2,
+            height: 1,
+            pixels,
+            left: 0,
+            top: 0,
+            hdr: true,
+        };
+        assert_eq!(
+            check_not_black(&frame(vec![[0, 0, 0, one]; 2])),
+            Err(BLACK.to_owned())
+        );
+        assert!(check_not_black(&frame(vec![[0, 0x3c00, 0, one]; 2])).is_ok());
+    }
 
     #[test]
     fn names_like_game_bar() {

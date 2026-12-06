@@ -70,6 +70,10 @@ fn same_files_as_convert_file() {
         ),
     ];
     for (name, options) in cases {
+        let options = ConvertOptions {
+            mode: OutputMode::Both,
+            ..options
+        };
         let (converted, written) = both_ways("hdr64.jxr", name, options);
         assert!(converted.hdr.is_some() && converted.sdr.is_some(), "{name}");
         assert_eq!(converted, written, "{name}");

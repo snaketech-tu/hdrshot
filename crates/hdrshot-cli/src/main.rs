@@ -36,13 +36,18 @@ struct Args {
     #[arg(short, long)]
     recursive: bool,
 
-    /// Write only the HDR image, in the --format chosen.
+    /// Write only the HDR image, in the --format chosen (the default).
     #[arg(long)]
     hdr: bool,
 
     /// Write only the tone-mapped SDR image (8-bit sRGB).
     #[arg(long)]
     sdr: bool,
+
+    /// Write both the HDR image and the tone-mapped SDR image, as
+    /// --hdr --sdr does.
+    #[arg(long)]
+    both: bool,
 
     /// File format of the HDR output: png (16-bit, lossless), avif (10-bit,
     /// about a twentieth of the size), ultrahdr (a JPEG that is SDR in
@@ -73,6 +78,7 @@ struct Args {
     sdr_format: SdrFileFormat,
 
     /// JPEG quality of the SDR output from 1 to 100, with --sdr-format jpeg.
+    /// HDR PNG and JPEG XL are lossless and have no quality setting.
     #[arg(long, value_name = "1-100", default_value_t = SdrFormat::DEFAULT_JPEG_QUALITY,
           value_parser = clap::value_parser!(u8).range(1..=100))]
     jpeg_quality: u8,
@@ -576,10 +582,10 @@ fn main() -> ExitCode {
 
 /// The conversion options the arguments ask for.
 fn convert_options(args: &Args) -> ConvertOptions {
-    let mode = match (args.hdr, args.sdr) {
-        (true, false) => OutputMode::Hdr,
-        (false, true) => OutputMode::Sdr,
-        _ => OutputMode::Both,
+    let mode = match (args.both, args.hdr, args.sdr) {
+        (true, ..) | (false, true, true) => OutputMode::Both,
+        (false, false, true) => OutputMode::Sdr,
+        (false, ..) => OutputMode::Hdr,
     };
     ConvertOptions {
         mode,

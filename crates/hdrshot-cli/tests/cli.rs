@@ -56,7 +56,7 @@ macro_rules! args {
 fn converts_to_hdr_and_sdr_png() {
     let dir = temp_dir("both");
     let shot = with_shot(&dir, "shot.jxr");
-    let out = hdrshot(args![&shot]);
+    let out = hdrshot(args!["--both", &shot]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert_eq!(files(&dir), ["shot.jxr", "shot_hdr.png", "shot_sdr.png"]);
     let stdout = text(&out.stdout);
@@ -76,6 +76,7 @@ fn hdr_or_sdr_only_and_other_formats() {
     let out_dir = dir.join("out");
     let out_str = out_dir.to_str().unwrap();
     for (extra, made) in [
+        (&[][..], "shot_hdr.png"),
         (&["--hdr"][..], "shot_hdr.png"),
         (&["--sdr"][..], "shot_sdr.png"),
         (&["--hdr", "--format", "avif"][..], "shot_hdr.avif"),
@@ -98,13 +99,22 @@ fn hdr_or_sdr_only_and_other_formats() {
 }
 
 #[test]
+fn hdr_and_sdr_together_write_both() {
+    let dir = temp_dir("hdr-and-sdr");
+    let shot = with_shot(&dir, "shot.jxr");
+    let out = hdrshot(args!["--hdr", "--sdr", &shot]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(files(&dir), ["shot.jxr", "shot_hdr.png", "shot_sdr.png"]);
+}
+
+#[test]
 fn existing_files_are_skipped_unless_overwrite() {
     let dir = temp_dir("existing");
     let shot = with_shot(&dir, "shot.jxr");
     let hdr = dir.join("shot_hdr.png");
     std::fs::write(&hdr, b"keep me").unwrap();
 
-    let out = hdrshot(args![&shot]);
+    let out = hdrshot(args!["--both", &shot]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert!(
         text(&out.stdout).contains("skipped"),
@@ -210,6 +220,7 @@ fn custom_names_and_subfolders() {
     let shot = with_shot(&dir, "shot.jxr");
     let out_dir = dir.join("out");
     let out = hdrshot(args![
+        "--both",
         "--name",
         "{name}-{type}",
         "--subfolders",
@@ -279,6 +290,7 @@ fn screenshot_folder_gets_its_own_output_and_is_kept() {
     );
     let other = with_shot(&dir, "other.jxr");
     let out = hdrshot(args![
+        "--both",
         "--screenshot-dir",
         &shots,
         "--screenshot-output",

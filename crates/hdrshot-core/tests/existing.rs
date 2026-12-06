@@ -42,7 +42,11 @@ fn modified(path: &Path) -> SystemTime {
 #[test]
 fn keeps_capture_date_by_default() {
     let (dir, input, captured) = setup("date");
-    let outputs = convert_file(&input, &ConvertOptions::default()).unwrap();
+    let both = ConvertOptions {
+        mode: OutputMode::Both,
+        ..Default::default()
+    };
+    let outputs = convert_file(&input, &both).unwrap();
     assert_eq!(modified(&outputs.hdr.unwrap()), captured);
     assert_eq!(modified(&outputs.sdr.unwrap()), captured);
     // Only the input and the two PNGs: no temporary files left over.

@@ -27,16 +27,16 @@ them; for the same reason, folder scans skip the JPEGs hdrshot writes.
 ## Examples
 
 ```sh
-hdrshot shot.jxr                         # writes shot_hdr.png and shot_sdr.png
-hdrshot --hdr -o out/ a.jxr b.jxr        # HDR only, into out/
+hdrshot shot.jxr                         # writes shot_hdr.png (HDR only)
+hdrshot --both -o out/ a.jxr b.jxr       # HDR and SDR, into out/
 hdrshot *.jxr                            # wildcards work in cmd and PowerShell too
 hdrshot -r Captures/                     # a folder, including its subfolders
 hdrshot --sdr --sdr-white 203 shot.jxr   # darker SDR result
 hdrshot --format avif shot.jxr           # HDR as AVIF instead of PNG
 hdrshot --sdr --sdr-format jpeg --jpeg-quality 85 shot.jxr
 hdrshot --max-height 1440 --subfolders -o out/ Captures/
-hdrshot --name "{name}-{type}" shot.jxr  # writes shot-hdr.png and shot-sdr.png
-hdrshot --hdr --copy-small shot.jxr      # convert, then copy for Discord
+hdrshot --name "{name}-{type}" shot.jxr  # writes shot-hdr.png
+hdrshot --copy-small shot.jxr            # convert, then copy for Discord
 hdrshot --watch Captures/ --copy         # convert each new screenshot, copy it
 hdrshot --json Captures/ > results.jsonl # one JSON line per input, for scripts
 hdrshot --capture --delay 3 --copy       # HDR screenshot of the window in front in 3 s
@@ -73,8 +73,9 @@ values are in nits and must be above 0.
 
 | Option | Effect |
 | --- | --- |
-| `--hdr` | Write only the HDR image, in the `--format` chosen |
-| `--sdr` | Write only the tone-mapped SDR image. Giving both `--hdr` and `--sdr`, or neither, writes both |
+| `--hdr` | Write only the HDR image, in the `--format` chosen (the default) |
+| `--sdr` | Write only the tone-mapped SDR image |
+| `--both` | Write both the HDR and the SDR image (as does giving `--hdr` and `--sdr`) |
 | `-o, --output <DIR>` | Save into this folder instead of next to each input |
 | `--name <PATTERN>` | Output file name without extension: `{name}` is the input's name, `{type}` is `hdr` or `sdr` (default `{name}_{type}`). The pattern needs `{name}` and can't contain folders; when both images go to one folder, it also needs `{type}` |
 | `--subfolders` | Put the images in `hdr` and `sdr` subfolders of the output folder |
@@ -100,7 +101,7 @@ values are in nits and must be above 0.
 | Option | Effect |
 | --- | --- |
 | `--sdr-format <png\|jpeg>` | File format of the SDR output (default `png`). JPEG is a fraction of the size, but transparency is lost |
-| `--jpeg-quality <1-100>` | JPEG quality of the SDR output with `--sdr-format jpeg` (default 90) |
+| `--jpeg-quality <1-100>` | JPEG quality of the SDR output with `--sdr-format jpeg` (default 90); HDR PNG and JPEG XL are lossless |
 | `--sdr-white <NITS>` | HDR brightness that becomes SDR white (default 80); lower is brighter |
 | `--sdr-peak <NITS>` | HDR brightness that maps to the SDR maximum (default: the image's 99.9th percentile) |
 
@@ -132,7 +133,7 @@ screenshot is SDR and hdrshot says so.
 
 | Option | Effect |
 | --- | --- |
-| `--capture` | Take an HDR screenshot now and convert it. Run from a terminal, the window in front is the terminal, so give `--delay` or `--area screen` |
+| `--capture` | Take an HDR screenshot now and convert it. Run from a terminal, the window in front is the terminal, so give `--delay` or `--area screen`. If the screen comes out completely black even after about two seconds of tries, nothing is saved and the exit code is 1 |
 | `--area <window\|screen\|all\|region>` | What `--capture` and the screenshot shortcut take (default `window`): the window in front, the whole screen it is on, all screens in one picture, or a region: all screens freeze, drag a box (also across screens) or click a window, Escape cancels |
 | `--delay <SECONDS>` | Wait this long before `--capture`, and with `--shortcuts` after each press (default 0) |
 | `--shortcuts` | Keep running and take a screenshot whenever a shortcut is pressed, also in games, until Ctrl+C. Each is converted, copied and shown as asked |

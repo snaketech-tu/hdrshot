@@ -85,7 +85,10 @@ new file in the watch folder.
   you can copy it for Discord, open it, show it in its folder, move it to
   the Recycle Bin or convert it again with the current settings.
 - Video protected against copying comes out black, and a few older games
-  in exclusive full screen may too.
+  in exclusive full screen may too. Should a whole screen come out
+  completely black, hdrshot tries again for up to about two seconds and,
+  if it stays black, saves nothing and says so. A window that is black on
+  a screen that isn't is saved as usual.
 
 ## Converting and other options
 
@@ -115,6 +118,9 @@ new file in the watch folder.
   all 16 bits of brightness steps in HDR PNG and JPEG XL files. By default hdrshot keeps 10, the
   precision HDR screens show, which makes the files about half the size
   with no visible difference. Off by default.
+- **Create**, under **Output** in Settings, chooses **HDR only** (the
+  default), **HDR + SDR** or **SDR only**. Earlier versions started new
+  installs with HDR + SDR; a choice saved by them stays as it is.
 - **SDR format** **JPEG** saves the SDR image as a JPEG, a fraction of
   the PNG's size, for chats and forums that don't show HDR. JPEG has no
   transparency, so transparent areas are shown over black.
@@ -122,8 +128,9 @@ new file in the watch folder.
   default; higher is closer to the original and larger), **AVIF speed** (8
   by default; 0 is slowest with the smallest file), **Smaller AVIF color
   (4:2:0)** (off by default; smaller files, softer colored text and edges)
-  and **JPEG quality** (90 by default). They apply to screenshots too and
-  are remembered.
+  and **SDR JPEG quality** (90 by default, for SDR JPEGs only). They apply
+  to screenshots too and are remembered. HDR PNG and JPEG XL are lossless,
+  so they have no quality setting.
 - **Originals: Replace the original** moves each original to the Recycle
   Bin (the Trash on macOS and Linux) once all of its files are saved, so
   only the converted files are left in the folder and the original can

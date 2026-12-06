@@ -8,7 +8,7 @@ const $ = (id) => document.getElementById(id);
 
 const EXTENSIONS = ["jxr", "wdp", "exr", "hdr", "jxl", "png", "jpg", "jpeg", "heic", "heif", "hif"];
 const DEFAULTS = {
-  mode: "both",
+  mode: "hdr",
   hdr_format: 0,
   for_discord: false,
   hdr_peak: 0,

@@ -43,9 +43,9 @@ pub use ultrahdr::write_ultra_hdr;
 /// Which PNG files to produce for each input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OutputMode {
+    #[default]
     Hdr,
     Sdr,
-    #[default]
     Both,
 }
 
@@ -759,7 +759,14 @@ mod tests {
 
     #[test]
     fn output_paths_next_to_input() {
-        let opts = ConvertOptions::default();
+        // HDR only by default.
+        let out = output_paths(Path::new("shots/game.jxr"), &ConvertOptions::default());
+        assert_eq!(out.hdr, Some(PathBuf::from("shots/game_hdr.png")));
+        assert_eq!(out.sdr, None);
+        let opts = ConvertOptions {
+            mode: OutputMode::Both,
+            ..Default::default()
+        };
         let out = output_paths(Path::new("shots/game.jxr"), &opts);
         assert_eq!(out.hdr, Some(PathBuf::from("shots/game_hdr.png")));
         assert_eq!(out.sdr, Some(PathBuf::from("shots/game_sdr.png")));
@@ -769,6 +776,7 @@ mod tests {
     fn output_paths_follow_naming() {
         let both = |pattern: &str, subfolders| {
             let opts = ConvertOptions {
+                mode: OutputMode::Both,
                 naming: Naming {
                     pattern: pattern.into(),
                     subfolders,
@@ -809,6 +817,7 @@ mod tests {
     #[test]
     fn hdr_extension_follows_format() {
         let opts = ConvertOptions {
+            mode: OutputMode::Both,
             hdr: HdrOptions {
                 format: HdrFormat::Avif,
                 ..Default::default()

@@ -2,6 +2,33 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Screenshots could now and then come out completely black: hdrshot could
+  keep a frame that Windows hadn't marked as shown on the screen, and such
+  a frame can be empty. It now waits up to a second for a frame that was
+  shown. Should a screen still come out only black, hdrshot tries again
+  for up to about two seconds and then says so instead of saving a black
+  file; a window that really is black on a screen that isn't is saved as
+  before (#74).
+- On laptops with two graphics chips, such as Intel and NVIDIA, every chip
+  that lists the screen is tried for screenshots, and if none can capture
+  it, the message explains how to set hdrshot to Power saving in Windows'
+  graphics settings (#74).
+- Messages for some screenshot errors, such as a Windows version without
+  HDR capture, were replaced by a general driver message; they now show.
+
+### Changed
+
+- Only the HDR image is saved by default: in the app and the browser
+  version for new installs (settings saved by an earlier version keep
+  their choice), and on the command line, where running without `--hdr` or
+  `--sdr` now writes only the HDR image. The new `--both` writes both, as
+  before and as `--hdr --sdr` does (#74).
+- **JPEG quality** in Settings is now **SDR JPEG quality**, as it only
+  applies to SDR JPEGs; HDR PNG and JPEG XL are lossless and have no
+  quality setting (#74).
+
 ## [2.7.0] - 2026-12-05
 
 ### Added
