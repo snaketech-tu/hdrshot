@@ -463,12 +463,8 @@ impl App {
             window::Pasted::Picture => true,
             window::Pasted::Nothing => false,
         };
-        // hdrshot's own: also one whose JPEG XR was deleted once
-        // converted, by its image.
-        let own = self
-            .screenshot_dir()
-            .and_then(|dir| gallery::latest_shot(&dir, &self.shot_options()));
-        if let Some(path) = watching::recent_capture(own, RECENT_CAPTURE) {
+        let own = self.screenshot_dir();
+        if let Some(path) = watching::recent_capture(own.as_deref(), RECENT_CAPTURE) {
             let name = path
                 .file_name()
                 .unwrap_or_default()

@@ -237,21 +237,17 @@ impl App {
                     self.batch.done += 1;
                     self.batch.last_finished = now;
                 }
-                Event::Trashed(i, result) => match result {
-                    Ok(()) => {
-                        self.batch.trashed += 1;
-                        let entry = &mut self.files[i];
+                Event::Trashed(i, why, result) => {
+                    let entry = &mut self.files[i];
+                    let gone = self.batch.original_moved(&entry.path, why, result);
+                    if gone {
                         let latest = self.last_converted.as_ref() == Some(&entry.path);
                         entry.lose_original();
                         if latest {
                             self.last_converted = Some(entry.path.clone());
                         }
                     }
-                    Err(e) => self
-                        .batch
-                        .trash_errors
-                        .push(format!("{}: {e}", self.files[i].path.display())),
-                },
+                }
                 Event::Done(copied) => {
                     done = true;
                     if let Some(copied) = copied {
@@ -454,6 +450,43 @@ pub(crate) enum Outcome {
 
 impl Batch {
     /// Files written, at least partly.
+    /// Notes that the original at `path` went to the Recycle Bin, as `why`
+    /// says, or why it couldn't; whether it went. Only originals moved
+    /// because asked to count in the summary.
+    pub(crate) fn original_moved(
+        &mut self,
+        path: &Path,
+        why: Moved,
+        result: Result<(), String>,
+    ) -> bool {
+        match result {
+            Ok(()) => {
+                if why == Moved::Asked {
+                    self.trashed += 1;
+                }
+                true
+            }
+            Err(e) => {
+                self.trash_errors.push(format!("{}: {e}", path.display()));
+                false
+            }
+        }
+    }
+
+    /// The notification's title: one image, as from the watch folder, by
+    /// the name of the file converted.
+    pub(crate) fn notification_title(&self) -> String {
+        let one = self
+            .results
+            .last()
+            .and_then(|(path, _)| path.file_name())
+            .filter(|_| self.total == 1 && self.written() == 1);
+        match one {
+            Some(name) => format!("Converted {}", name.to_string_lossy()),
+            None => self.title(),
+        }
+    }
+
     pub(crate) fn written(&self) -> usize {
         self.done - self.failed - self.skipped
     }
@@ -563,11 +596,9 @@ impl Batch {
         }
         if let Some(error) = self.trash_errors.first() {
             let originals = plural(self.trash_errors.len(), "original", "originals");
-            parts.push(if self.screenshots {
-                format!("Couldn't delete {originals}: {error}")
-            } else {
-                format!("Couldn't move {originals} to the {RECYCLE_BIN}: {error}")
-            });
+            parts.push(format!(
+                "Couldn't move {originals} to the {RECYCLE_BIN}: {error}"
+            ));
         }
         parts.join(" · ")
     }
@@ -628,6 +659,60 @@ pub(crate) fn existing_outputs<'a>(
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn own_screenshots_go_to_the_recycle_bin_without_a_word() {
+        let shot = Path::new("shots/Game 2026-11-28 09-05-02.jxr");
+        let mut batch = Batch {
+            total: 1,
+            done: 1,
+            screenshots: true,
+            ..Default::default()
+        };
+        assert!(batch.original_moved(shot, Moved::Captured, Ok(())));
+        assert_eq!(batch.trashed, 0);
+        assert!(
+            !batch.details().contains("Recycle Bin"),
+            "{}",
+            batch.details()
+        );
+        // Asked to, it is said.
+        assert!(batch.original_moved(shot, Moved::Asked, Ok(())));
+        assert!(
+            batch
+                .details()
+                .contains("1 original moved to the Recycle Bin")
+        );
+        // A failure says where it was going, also for a screenshot.
+        assert!(!batch.original_moved(shot, Moved::Captured, Err("in use".into())));
+        assert!(
+            batch
+                .details()
+                .contains("Couldn't move 1 original to the Recycle Bin"),
+            "{}",
+            batch.details()
+        );
+        assert!(!batch.details().contains("delete"));
+    }
+
+    #[test]
+    fn notification_names_the_file_converted() {
+        let input = PathBuf::from("photos/photo.jxr");
+        let batch = Batch {
+            total: 1,
+            done: 1,
+            results: vec![(
+                input,
+                Outputs {
+                    hdr: Some(PathBuf::from("photos/photo_hdr.png")),
+                    ..Outputs::default()
+                },
+            )],
+            ..Default::default()
+        };
+        // Also once the row stands for its image, its original gone.
+        assert_eq!(batch.notification_title(), "Converted photo.jxr");
+    }
 
     #[test]
     fn only_screenshots_hdrshot_just_took_go() {

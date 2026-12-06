@@ -46,7 +46,7 @@ const DECODERS: usize = 2;
 /// How deep into subfolders the scan looks. Screenshots are in the folder
 /// itself or a folder per game, maybe with a month's and an originals
 /// folder in it; deeper ones are someone else's files.
-const MAX_DEPTH: usize = 3;
+pub(crate) const MAX_DEPTH: usize = 3;
 
 /// The month names for the day headings.
 const MONTHS: [&str; 12] = [
@@ -302,7 +302,8 @@ fn split_type(stem: &str) -> (&str, Option<ImageKind>) {
 }
 
 /// What `image` is, by `named` (its name's ending), else the folder it is
-/// in, else its format: AVIF and JPEG XL are only made in HDR.
+/// in, else its format: AVIF and JPEG XL are only made in HDR, and a JPEG
+/// is HDR with a gain map (Ultra HDR).
 fn kind_of(image: &Path, named: Option<ImageKind>) -> ImageKind {
     let folder = image
         .parent()
@@ -319,8 +320,10 @@ fn kind_of(image: &Path, named: Option<ImageKind>) -> ImageKind {
             Some("sdr") => Some(ImageKind::Sdr),
             _ => None,
         })
-        .unwrap_or(match extension.as_deref() {
-            Some("jpg" | "jpeg") => ImageKind::Sdr,
+        .unwrap_or_else(|| match extension.as_deref() {
+            Some("jpg" | "jpeg") if !hdrshot_core::input::is_ultra_hdr_jpeg(image) => {
+                ImageKind::Sdr
+            }
             _ => ImageKind::Hdr,
         })
 }
@@ -398,8 +401,10 @@ fn scan(dir: &Path, options: &ConvertOptions) -> Vec<Shot> {
     if let Some(out) = options.output_dir.as_deref()
         && !out.starts_with(dir)
     {
-        // Maybe with hdr and sdr folders.
+        // Maybe with hdr and sdr folders; the screenshot folder, which
+        // may be inside it, was looked through already.
         walk(out, 1, &mut Vec::new(), &mut elsewhere);
+        elsewhere.retain(|image| !image.starts_with(dir));
     }
     let mut found: HashMap<Key, Found> = HashMap::new();
     // A screenshot's key by its name, for images in the output folder.
@@ -476,18 +481,6 @@ fn scan(dir: &Path, options: &ConvertOptions) -> Vec<Shot> {
         .collect();
     shots.sort_by(newest_first);
     shots
-}
-
-/// The screenshot in `dir` saved last, as [`scan`] finds them, and when:
-/// its JPEG XR file, else its image, the HDR one if made.
-pub(crate) fn latest_shot(dir: &Path, options: &ConvertOptions) -> Option<(SystemTime, PathBuf)> {
-    scan(dir, options)
-        .into_iter()
-        .filter_map(|shot| {
-            let saved = std::fs::metadata(&shot.image).and_then(|m| m.modified());
-            Some((saved.ok()?, shot.image))
-        })
-        .max()
 }
 
 /// The JPEG XR screenshot `image` was made from, deleted or not, if
@@ -1878,6 +1871,27 @@ mod tests {
     }
 
     #[test]
+    fn an_output_folder_around_the_screenshot_folder_counts_once() {
+        // Images saved in Pictures, screenshots in Pictures\hdrshot.
+        let out = test_dir("gallery-around");
+        let dir = out.join("hdrshot");
+        let kept = dir.join("Game 2026-11-28 09-05-02.jxr");
+        let kept_hdr = dir.join("Game 2026-11-28 09-05-02_hdr.png");
+        let gone_hdr = out.join("Game 2026-11-28 10-00-00_hdr.png");
+        touch(&[&kept, &kept_hdr, &gone_hdr]);
+        let options = ConvertOptions {
+            output_dir: Some(out.clone()),
+            ..ConvertOptions::default()
+        };
+        let files: Vec<_> = scan(&dir, &options).iter().map(Shot::files).collect();
+        assert_eq!(
+            files,
+            [vec![gone_hdr.clone()], vec![kept.clone(), kept_hdr.clone()]]
+        );
+        std::fs::remove_dir_all(&out).unwrap();
+    }
+
+    #[test]
     fn image_names_say_what_they_are() {
         assert_eq!(
             split_type("A 2026-11-28 09-05-02"),
@@ -1887,6 +1901,27 @@ mod tests {
         assert_eq!(split_type("A_hdr_discord"), ("A", Some(ImageKind::Discord)));
         assert_eq!(kind_of(Path::new("x/sdr/A.png"), None), ImageKind::Sdr);
         assert_eq!(kind_of(Path::new("x/A.jpg"), None), ImageKind::Sdr);
+        // A name of the name alone: an Ultra HDR JPEG is HDR, read from it.
+        let dir = test_dir("gallery-ultra");
+        let shot = include_bytes!("../../hdrshot-core/tests/fixtures/hdr64.jxr");
+        for (format, kind) in [
+            (hdrshot_core::HdrFormat::UltraHdr, ImageKind::Hdr),
+            (hdrshot_core::HdrFormat::Png, ImageKind::Sdr),
+        ] {
+            let mut options = ConvertOptions::default();
+            let jpeg = if format == hdrshot_core::HdrFormat::UltraHdr {
+                options.hdr.format = format;
+                hdrshot_core::convert_bytes(shot, &options).unwrap().hdr
+            } else {
+                options.mode = hdrshot_core::OutputMode::Sdr;
+                options.sdr_format = hdrshot_core::SdrFormat::Jpeg { quality: 90 };
+                hdrshot_core::convert_bytes(shot, &options).unwrap().sdr
+            };
+            let path = dir.join(format!("Game 2026-11-28 09-05-02 {format:?}.jpg"));
+            std::fs::write(&path, jpeg.unwrap()).unwrap();
+            assert_eq!(kind_of(&path, None), kind, "{format:?}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
             kind_of(Path::new("x/A.jpg"), Some(ImageKind::Hdr)),
             ImageKind::Hdr

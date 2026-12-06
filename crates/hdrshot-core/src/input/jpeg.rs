@@ -150,7 +150,18 @@ impl<'a> Segments<'a> {
 pub(super) fn has_gain_map(head: &[u8]) -> bool {
     let s = Segments::read(head, 0);
     let xmp = s.xmp_text().unwrap_or("");
-    (s.mpf.is_some() || xmp.contains("hdrgm:")) && !made_by_hdrshot(xmp)
+    marks_gain_map(&s, xmp) && !made_by_hdrshot(xmp)
+}
+
+/// Whether the start of a JPEG says it has a gain map, hdrshot's own
+/// Ultra HDR JPEGs too.
+pub(super) fn is_ultra_hdr(head: &[u8]) -> bool {
+    let s = Segments::read(head, 0);
+    marks_gain_map(&s, s.xmp_text().unwrap_or(""))
+}
+
+fn marks_gain_map(s: &Segments, xmp: &str) -> bool {
+    s.mpf.is_some() || xmp.contains("hdrgm:")
 }
 
 /// Width and height, after the EXIF orientation, from the start of the

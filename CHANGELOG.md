@@ -126,7 +126,7 @@
   its image, which Copy, Open and the Recycle Bin then use, and finds a
   screenshot's images by name, also after changing the format, output or
   naming that made them, or in an output folder elsewhere. Its row in the
-  file list then stands for that image; Ctrl+V finds it too.
+  file list then stands for that image.
 - **Open HDR images with hdrshot** in Settings (was "Open JPEG XR (.jxr)
   files with hdrshot") now offers to open OpenEXR (`.exr`) and Radiance
   HDR (`.hdr`) files too, and lists hdrshot under Open with for every

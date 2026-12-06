@@ -636,7 +636,7 @@ fn main() -> ExitCode {
         args: &args,
         options: &options,
         shots: &shots,
-        taken: Default::default(),
+        captures: Default::default(),
     };
     let mut capture_failed = false;
     if args.capture {
@@ -648,7 +648,7 @@ fn main() -> ExitCode {
         match taken {
             Ok(shot) => {
                 run.saved(&shot);
-                run.taken.borrow_mut().insert(full_path(&shot.path));
+                run.captures.borrow_mut().taken(full_path(&shot.path));
                 capture_failed = !run.handle(&shot.path);
             }
             Err(e) => {
@@ -1043,10 +1043,9 @@ struct Run<'a> {
     args: &'a Args,
     options: &'a ConvertOptions,
     shots: &'a Shots,
-    /// Screenshots taken by this run and not converted yet: only their
-    /// JPEG XR files go to the Recycle Bin once converted, not those
-    /// converted again.
-    taken: std::cell::RefCell<std::collections::HashSet<PathBuf>>,
+    /// Screenshots this run took, whose JPEG XR files go to the Recycle
+    /// Bin once converted, and screenshots it converted.
+    captures: std::cell::RefCell<Captures>,
 }
 
 /// Something that came while running: a new image in the watch folder or
@@ -1120,17 +1119,14 @@ impl Run<'_> {
         // The JPEG XR of a screenshot just taken goes once converted,
         // unless kept; other originals with --trash-originals, except
         // screenshots converted again.
-        let goes = if self.taken.borrow_mut().remove(&full_path(input)) {
-            !self.shots.keep_originals
+        let goes = if self.shots.contains(input) {
+            let taken = self.captures.borrow_mut().converted(full_path(input));
+            taken && !self.shots.keep_originals
         } else {
-            self.args.trash_originals && !self.shots.contains(input)
+            self.args.trash_originals
         };
-        if goes && let Err(e) = trash::delete(input) {
-            eprintln!(
-                "{}: could not move to the Recycle Bin: {e}",
-                input.display()
-            );
-            ok = false;
+        if goes {
+            ok &= trash_original(input);
         }
         ok
     }
@@ -1253,7 +1249,12 @@ impl Run<'_> {
                 }
                 Event::Shot(Ok(shot)) => {
                     self.saved(&shot);
-                    self.taken.borrow_mut().insert(full_path(&shot.path));
+                    // The watch folder may have reported and converted it
+                    // already: its original goes now.
+                    let converted = self.captures.borrow_mut().taken(full_path(&shot.path));
+                    if converted && !self.shots.keep_originals {
+                        trash_original(&shot.path);
+                    }
                     // The watch folder reports it too, as it includes
                     // subfolders, such as a game's.
                     if !watched
@@ -1270,29 +1271,128 @@ impl Run<'_> {
     }
 }
 
-/// The options given, for `--diagnostics`: paths by their name alone, so
-/// the report shows no folders, and any file name, also one that isn't
-/// Unicode.
+/// The options given, for `--diagnostics`: the values of path options and
+/// the inputs by their name alone, so the report shows no folders, and any
+/// file name, also one that isn't Unicode. Other values, such as a name
+/// pattern, stay as given.
 fn given_options(args: impl IntoIterator<Item = std::ffi::OsString>) -> String {
-    args.into_iter()
-        .map(|arg| {
-            let arg = arg.to_string_lossy();
-            let (flag, value) = match arg.split_once('=') {
-                Some((flag, value)) if flag.starts_with('-') => (Some(flag), value),
-                _ => (None, &*arg),
-            };
-            let separators = ['/', '\\'];
-            let name = match value.trim_end_matches(separators).rsplit(separators).next() {
-                Some(name) if value.contains(separators) => name,
-                _ => value,
-            };
-            match flag {
-                Some(flag) => format!("{flag}={name}"),
-                None => name.to_owned(),
+    let mut command = <Args as clap::CommandFactory>::command();
+    // Fills in how many values each option takes.
+    command.build();
+    let path_parser = clap::builder::ValueParser::path_buf().type_id();
+    // The option `flag` names, as `--output` or `-o`.
+    let option = |flag: &str| {
+        command
+            .get_arguments()
+            .find(|a| match flag.strip_prefix("--") {
+                Some(long) => a.get_long() == Some(long),
+                None => flag
+                    .chars()
+                    .nth(1)
+                    .is_some_and(|c| a.get_short() == Some(c)),
+            })
+    };
+    let takes_value = |a: &clap::Arg| a.get_num_args().is_some_and(|n| n.takes_values());
+    let is_path = |a: &clap::Arg| a.get_value_parser().type_id() == path_parser;
+    let name_of = |value: &str| {
+        let separators = ['/', '\\'];
+        match value.trim_end_matches(separators).rsplit(separators).next() {
+            Some(name) if value.contains(separators) => name.to_owned(),
+            _ => value.to_owned(),
+        }
+    };
+    let mut words = Vec::new();
+    // Whether the word before was an option whose value follows, and if
+    // that is a path.
+    let mut value_next: Option<bool> = None;
+    for arg in args {
+        let arg = arg.to_string_lossy().into_owned();
+        if let Some(path) = value_next.take() {
+            words.push(if path { name_of(&arg) } else { arg });
+            continue;
+        }
+        if !arg.starts_with('-') || arg == "-" {
+            // An input.
+            words.push(name_of(&arg));
+            continue;
+        }
+        let long = arg.starts_with("--");
+        let (flag, attached) = match arg.split_once('=') {
+            Some((flag, value)) if long => (flag, Some(value)),
+            // "-oFOLDER": a short option with its value attached.
+            _ if !long && arg.len() > 2 && arg.is_char_boundary(2) => {
+                let (flag, value) = arg.split_at(2);
+                (flag, Some(value))
             }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+            _ => (arg.as_str(), None),
+        };
+        let Some(option) = option(flag).filter(|o| takes_value(o)) else {
+            words.push(arg.clone());
+            continue;
+        };
+        match attached {
+            Some(value) => {
+                let value = if is_path(option) {
+                    name_of(value)
+                } else {
+                    value.to_owned()
+                };
+                let joint = if long { "=" } else { "" };
+                words.push(format!("{flag}{joint}{value}"));
+            }
+            None => {
+                words.push(arg.clone());
+                value_next = Some(is_path(option));
+            }
+        }
+    }
+    words.join(" ")
+}
+
+/// Screenshots a run took and files it converted, as full paths. A watch
+/// folder that holds screenshots may report one before the screenshot's
+/// own event comes, or after: whichever comes second says it goes.
+#[derive(Default)]
+struct Captures {
+    /// Taken and not converted yet.
+    taken: std::collections::HashSet<PathBuf>,
+    /// Screenshots converted, not known to be taken by this run yet.
+    converted: std::collections::HashSet<PathBuf>,
+}
+
+impl Captures {
+    /// This run took the screenshot at `path`; whether it was converted
+    /// already, so its original goes now.
+    fn taken(&mut self, path: PathBuf) -> bool {
+        self.converted.remove(&path) || {
+            self.taken.insert(path);
+            false
+        }
+    }
+
+    /// The screenshot at `path` was converted; whether this run took it,
+    /// so its original goes now.
+    fn converted(&mut self, path: PathBuf) -> bool {
+        self.taken.remove(&path) || {
+            self.converted.insert(path);
+            false
+        }
+    }
+}
+
+/// Moves `input` to the Recycle Bin, or says why it couldn't; whether it
+/// went.
+fn trash_original(input: &Path) -> bool {
+    match trash::delete(input) {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!(
+                "{}: could not move to the Recycle Bin: {e}",
+                input.display()
+            );
+            false
+        }
+    }
 }
 
 /// `path` with links and `..` resolved, or as given when it can't be.
@@ -1610,6 +1710,44 @@ fn json(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_screenshot_goes_whichever_event_comes_first() {
+        let shot = PathBuf::from("shots/Game 2026-11-29 10-00-00.jxr");
+        // The screenshot's event, then the watch folder's.
+        let mut captures = Captures::default();
+        assert!(!captures.taken(shot.clone()));
+        assert!(captures.converted(shot.clone()));
+        // The watch folder's first.
+        let mut captures = Captures::default();
+        assert!(!captures.converted(shot.clone()));
+        assert!(captures.taken(shot.clone()));
+        // Each only once: converted again, it stays.
+        assert!(!captures.converted(shot.clone()));
+        // A screenshot this run didn't take stays.
+        let mut captures = Captures::default();
+        assert!(!captures.converted(shot));
+    }
+
+    #[test]
+    fn diagnostics_shorten_only_paths() {
+        let given = |args: &[&str]| given_options(args.iter().map(std::ffi::OsString::from));
+        assert_eq!(
+            given(&[
+                "--name",
+                "{game}/{name}",
+                "-oC:\\out\\x",
+                "C:\\in\\a.jxr",
+                "--watch=/home/me/shots/",
+                "--screenshot-dir",
+                "D:\\Pictures",
+                "--name={game}/{name}_{type}",
+                "--both",
+            ]),
+            "--name {game}/{name} -ox a.jxr --watch=shots --screenshot-dir Pictures \
+             --name={game}/{name}_{type} --both"
+        );
+    }
 
     #[test]
     fn arguments_are_consistent() {

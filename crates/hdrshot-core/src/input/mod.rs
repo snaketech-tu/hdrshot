@@ -258,6 +258,16 @@ pub fn decode_to_show(bytes: &[u8], options: &InputOptions) -> Result<ScRgbImage
     }
 }
 
+/// Whether the JPEG file at `path` has a gain map, as Ultra HDR JPEGs do,
+/// so it shows in HDR; read from the start of the file.
+pub fn is_ultra_hdr_jpeg(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(256 * 1024).read_to_end(&mut head))
+        .is_ok_and(|_| jpeg::is_ultra_hdr(&head))
+}
+
 /// Reads and decodes an image file.
 pub fn decode_file(path: &Path, options: &InputOptions) -> Result<ScRgbImage> {
     decode(&std::fs::read(path)?, options)

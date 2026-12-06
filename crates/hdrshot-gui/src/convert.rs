@@ -14,9 +14,9 @@ use crate::settings::CopyKind;
 pub enum Event {
     Started(usize),
     Finished(usize, Result<Outputs, String>),
-    /// The original of a converted file was moved to the Recycle Bin or
-    /// deleted, as [`Originals`] says, or why it couldn't be.
-    Trashed(usize, Result<(), String>),
+    /// The original of a converted file was moved to the Recycle Bin, for
+    /// the reason given, or why it couldn't be.
+    Trashed(usize, Moved, Result<(), String>),
     /// The batch is over; carries the outcome of copying the last image
     /// to the clipboard, if that was asked for.
     Done(Option<Copied>),
@@ -31,6 +31,15 @@ pub struct Job {
     pub events: Receiver<Event>,
     cancel: Arc<AtomicBool>,
     thread: thread::JoinHandle<()>,
+}
+
+/// Why an original went to the Recycle Bin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Moved {
+    /// Move originals to the Recycle Bin is on: the summary says so.
+    Asked,
+    /// A screenshot hdrshot just took: that goes without a word.
+    Captured,
 }
 
 /// What happens to the originals of a batch once converted.
@@ -71,10 +80,15 @@ impl Originals {
 
     /// Whether `path` goes once converted.
     pub fn goes(&self, path: &Path) -> bool {
+        self.why(path).is_some()
+    }
+
+    /// Why `path` goes once converted, if it does.
+    pub fn why(&self, path: &Path) -> Option<Moved> {
         match self {
-            Self::Keep => false,
-            Self::Trash => true,
-            Self::Captured(these) => these.contains(path),
+            Self::Keep => None,
+            Self::Trash => Some(Moved::Asked),
+            Self::Captured(these) => these.contains(path).then_some(Moved::Captured),
         }
     }
 }
@@ -151,9 +165,9 @@ impl Job {
             // After the copy, which may still read the last original.
             if !stop.load(Ordering::Relaxed) {
                 for (index, path) in complete {
-                    if originals.goes(&path) {
+                    if let Some(why) = originals.why(&path) {
                         let result = ::trash::delete(&path).map_err(|e| e.to_string());
-                        send(&tx, Event::Trashed(index, result));
+                        send(&tx, Event::Trashed(index, why, result));
                     }
                 }
             }

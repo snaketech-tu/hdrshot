@@ -104,17 +104,10 @@ impl App {
         if !background || !self.settings.notify || self.batch.outcome() == Outcome::Nothing {
             return;
         }
-        // One image, as from the watch folder, is named.
-        let name = self
-            .last_converted
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .filter(|_| self.batch.total == 1 && self.batch.written() == 1);
-        let title = match name {
-            Some(name) => format!("Converted {}", name.to_string_lossy()),
-            None => self.batch.title(),
-        };
-        tray.notify(&title, &self.batch.details().replace(" · ", "\n"));
+        tray.notify(
+            &self.batch.notification_title(),
+            &self.batch.details().replace(" · ", "\n"),
+        );
     }
 
     /// Registers or removes the start at sign-in to match the setting.
