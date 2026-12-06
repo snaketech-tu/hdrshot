@@ -208,7 +208,12 @@ impl App {
             match outcome {
                 Ok(shot) => {
                     let convert = !self.settings.save_folder_missing();
-                    let note = saved_note(&shot, self.settings.after_screenshot(), convert);
+                    let note = saved_note(
+                        &shot,
+                        self.settings.after_screenshot(),
+                        self.settings.copy_kind,
+                        convert,
+                    );
                     self.shots
                         .titles
                         .insert(shot.path.clone(), note.title.clone());
@@ -523,22 +528,25 @@ impl App {
             theme::row_label(ui, "Region shortcut");
             ui.vertical(|ui| {
                 let current = self.settings.region_shortcut();
-                egui::ComboBox::from_id_salt("region shortcut")
-                    .selected_text(current.label())
-                    .show_ui(ui, |ui| {
-                        for shortcut in Shortcut::ALL {
-                            ui.selectable_value(
-                                &mut self.settings.region_shortcut,
-                                Some(shortcut),
-                                shortcut.label(),
-                            );
-                        }
-                    })
-                    .response
-                    .on_hover_text(
-                        "Freezes the screen with the mouse pointer: drag a box to save that \
-                         part, or click a window to save it. Escape cancels.",
-                    );
+                theme::explained(
+                    ui,
+                    "Freezes the screen with the mouse pointer: drag a box to save that \
+                     part, or click a window to save it. Escape cancels.",
+                    |ui| {
+                        egui::ComboBox::from_id_salt("region shortcut")
+                            .selected_text(current.label())
+                            .show_ui(ui, |ui| {
+                                for shortcut in Shortcut::ALL {
+                                    ui.selectable_value(
+                                        &mut self.settings.region_shortcut,
+                                        Some(shortcut),
+                                        shortcut.label(),
+                                    );
+                                }
+                            })
+                            .response
+                    },
+                );
                 if let Some(error) = &self.shots.region_error {
                     ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
                 }
@@ -551,20 +559,27 @@ impl App {
 
             theme::row_label(ui, "Capture");
             let current = self.settings.screenshot_area;
-            egui::ComboBox::from_id_salt("screenshot area")
-                .selected_text(current.label())
-                .show_ui(ui, |ui| {
-                    for area in Area::ALL {
-                        ui.selectable_value(&mut self.settings.screenshot_area, area, area.label());
-                    }
-                })
-                .response
-                .on_hover_text(
-                    "Game window takes only the window in front, without the taskbar or \
-                     other windows. A game in full screen fills the screen either way. \
-                     All screens takes every screen in one picture. The tray menu takes \
-                     the whole screen it is on, or all screens.",
-                );
+            theme::explained(
+                ui,
+                "Game window takes only the window in front, without the taskbar or \
+                 other windows. A game in full screen fills the screen either way. \
+                 All screens takes every screen in one picture. The tray menu takes \
+                 the whole screen it is on, or all screens.",
+                |ui| {
+                    egui::ComboBox::from_id_salt("screenshot area")
+                        .selected_text(current.label())
+                        .show_ui(ui, |ui| {
+                            for area in Area::ALL {
+                                ui.selectable_value(
+                                    &mut self.settings.screenshot_area,
+                                    area,
+                                    area.label(),
+                                );
+                            }
+                        })
+                        .response
+                },
+            );
             ui.end_row();
 
             theme::row_label(ui, "Wait");
@@ -573,21 +588,40 @@ impl App {
                 0 => "No wait".to_owned(),
                 s => format!("{s} seconds"),
             };
-            egui::ComboBox::from_id_salt("screenshot delay")
-                .selected_text(delay_label(delay))
-                .show_ui(ui, |ui| {
-                    for s in DELAYS {
-                        ui.selectable_value(&mut self.settings.screenshot_delay, s, delay_label(s));
-                    }
-                })
-                .response
-                .on_hover_text(
-                    "Wait this long after a shortcut, the controller, the camera button or \
-                     the tray menu before taking the screenshot, e.g. to open a menu in the \
-                     game first",
-                );
+            theme::explained(
+                ui,
+                "Wait this long after a shortcut, the controller, the camera button or \
+                 the tray menu before taking the screenshot, e.g. to open a menu in the \
+                 game first",
+                |ui| {
+                    egui::ComboBox::from_id_salt("screenshot delay")
+                        .selected_text(delay_label(delay))
+                        .show_ui(ui, |ui| {
+                            for s in DELAYS {
+                                ui.selectable_value(
+                                    &mut self.settings.screenshot_delay,
+                                    s,
+                                    delay_label(s),
+                                );
+                            }
+                        })
+                        .response
+                },
+            );
             ui.end_row();
 
+            theme::row_label(ui, "Sound");
+            theme::explained(ui, "Play a soft click when a screenshot is taken", |ui| {
+                theme::checkbox(ui, &mut self.settings.shutter_sound, "Shutter sound")
+            });
+            ui.end_row();
+        });
+    }
+
+    /// Where screenshots are saved, in which folders and as what, with
+    /// what one becomes: the Saving screenshots card on the Settings page.
+    pub(crate) fn screenshot_saving_ui(&mut self, ui: &mut egui::Ui) {
+        settings_grid(ui, "screenshot saving", |ui| {
             theme::row_label(ui, "Save in");
             ui.horizontal(|ui| {
                 let dir = self.screenshot_dir();
@@ -618,38 +652,49 @@ impl App {
             });
             ui.end_row();
 
-            ui.label("");
-            theme::checkbox(
+            theme::row_label(ui, "Folders");
+            theme::explained(
                 ui,
-                &mut self.settings.screenshot_game_folders,
-                "Save in a folder per game",
-            )
-            .on_hover_text("Put each game's screenshots in a folder named after the game");
-            ui.end_row();
-
-            ui.label("");
-            theme::checkbox(
-                ui,
-                &mut self.settings.screenshot_month_folders,
-                "Save in a folder per month",
-            )
-            .on_hover_text(
-                "Put screenshots in a folder per month, such as 2026-12, inside the game's \
-                 folder when there is one",
+                "Put each game's screenshots in a folder named after the game",
+                |ui| {
+                    theme::checkbox(
+                        ui,
+                        &mut self.settings.screenshot_game_folders,
+                        "Save in a folder per game",
+                    )
+                },
             );
             ui.end_row();
 
             ui.label("");
-            theme::checkbox(
+            theme::explained(
                 ui,
-                &mut self.settings.screenshot_originals_folder,
-                "Keep the JPEG XR originals in an \"originals\" folder",
-            )
-            .on_hover_text(
+                "Put screenshots in a folder per month, such as 2026-12, inside the game's \
+                 folder when there is one",
+                |ui| {
+                    theme::checkbox(
+                        ui,
+                        &mut self.settings.screenshot_month_folders,
+                        "Save in a folder per month",
+                    )
+                },
+            );
+            ui.end_row();
+
+            theme::row_label(ui, "Originals");
+            theme::explained(
+                ui,
                 "hdrshot keeps each screenshot's JPEG XR file, the full HDR data, to \
                  convert it again later and for the Screenshots view. On: they go in a \
                  folder named originals, so the folder you open holds only the images \
                  made. Off: they stay next to the images.",
+                |ui| {
+                    theme::checkbox(
+                        ui,
+                        &mut self.settings.screenshot_originals_folder,
+                        "Keep the JPEG XR originals in an \"originals\" folder",
+                    )
+                },
             );
             ui.end_row();
 
@@ -658,28 +703,31 @@ impl App {
         self.what_gets_saved_ui(ui, OutputFor::Screenshots);
     }
 
-    /// What screenshots become and what happens next: rows of the
-    /// screenshot grid.
+    /// What screenshots become: rows of the Saving screenshots grid.
     fn screenshot_output_rows(&mut self, ui: &mut egui::Ui) {
         let summary = self.settings.screenshot_summary();
         let s = &mut self.settings;
         theme::row_label(ui, "Saves as");
         ui.vertical(|ui| {
             let same = s.screenshot_mode.is_none();
-            ui.label(if same {
-                format!("{summary}, as for converting")
-            } else {
-                summary
-            });
+            // With its own output, the rows under this one show it.
+            if same {
+                ui.label(summary);
+                ui.label(
+                    RichText::new("The same as Converting files below")
+                        .weak()
+                        .size(12.0),
+                );
+            }
             let mut own = !same;
-            if ui
-                .checkbox(&mut own, "Use a different output for screenshots")
-                .on_hover_text(
-                    "Off: screenshots are converted like other images, with Output \
-                     above. On: choose what screenshots become here, such as HDR AVIF \
-                     for screenshots and HDR PNG for everything else.",
-                )
-                .changed()
+            if theme::explained(
+                ui,
+                "Off: screenshots are saved like other images, as set under \
+                 Converting files below. On: choose what screenshots become here, \
+                 such as HDR AVIF for screenshots and HDR PNG for everything else.",
+                |ui| theme::checkbox(ui, &mut own, "Use a different output for screenshots"),
+            )
+            .changed()
             {
                 if own {
                     // Start from the output chosen for converting.
@@ -699,29 +747,32 @@ impl App {
                 s.screenshot_mode = Some(mode);
             }
             ui.end_row();
-            format_rows(ui, s, mode, OutputFor::Screenshots, true);
+            format_rows(ui, s, mode, OutputFor::Screenshots);
         }
+    }
 
+    /// What happens once a screenshot is converted: the rows of the After a
+    /// screenshot card.
+    pub(crate) fn screenshot_after_rows(&mut self, ui: &mut egui::Ui) {
+        let s = &mut self.settings;
         theme::row_label(ui, "Afterwards");
         let mut after = s.after_screenshot();
-        egui::ComboBox::from_id_salt("after screenshot")
-            .selected_text(after.label())
-            .show_ui(ui, |ui| {
-                for choice in AfterShot::ALL {
-                    ui.selectable_value(&mut after, choice, choice.label());
-                }
-            })
-            .response
-            .on_hover_text(
-                "Once converted: copy it, ready to paste into Discord, show it in \
-                 Explorer, or neither",
-            );
+        theme::explained(
+            ui,
+            "Once converted: copy it (for Discord or the saved file, as Copy gives \
+             under Settings says), show it in Explorer, or neither",
+            |ui| {
+                egui::ComboBox::from_id_salt("after screenshot")
+                    .selected_text(after.label())
+                    .show_ui(ui, |ui| {
+                        for choice in AfterShot::ALL {
+                            ui.selectable_value(&mut after, choice, choice.label());
+                        }
+                    })
+                    .response
+            },
+        );
         s.after_screenshot = Some(after);
-        ui.end_row();
-
-        ui.label("");
-        theme::checkbox(ui, &mut s.shutter_sound, "Shutter sound")
-            .on_hover_text("Play a soft click when a screenshot is taken");
         ui.end_row();
     }
 }
@@ -846,7 +897,7 @@ fn files_note(results: &[(PathBuf, hdrshot_core::Outputs)]) -> (String, bool) {
 
 /// What to say about `shot` once saved; `after` is what happens once it
 /// is converted, and `convert` whether it can be converted right away.
-fn saved_note(shot: &screenshot::Shot, after: AfterShot, convert: bool) -> Note {
+fn saved_note(shot: &screenshot::Shot, after: AfterShot, copy: CopyKind, convert: bool) -> Note {
     let desktop = shot.game == "Desktop";
     let title = match shot.area {
         Area::Region if desktop => "Saved a region of the screen".to_owned(),
@@ -859,6 +910,7 @@ fn saved_note(shot: &screenshot::Shot, after: AfterShot, convert: bool) -> Note 
     let next = match after {
         // It waits in the list, as converting needs that folder.
         _ if !convert => "Choose a folder to save converted images in, then click Convert.",
+        AfterShot::Copy if copy == CopyKind::File => "Converting it, then copying the file.",
         AfterShot::Copy => "Converting it and copying it for Discord.",
         AfterShot::Reveal => "Converting it, then showing it in its folder.",
         AfterShot::Nothing => "Converting it now.",
@@ -899,12 +951,22 @@ mod tests {
 
     #[test]
     fn saved_note_names_the_game() {
-        let note = saved_note(&shot("Cyberpunk 2077", true), AfterShot::Copy, true);
+        let note = saved_note(
+            &shot("Cyberpunk 2077", true),
+            AfterShot::Copy,
+            CopyKind::Discord,
+            true,
+        );
         assert_eq!(note.title, "Saved a screenshot of Cyberpunk 2077");
         assert_eq!(note.toast, note.title);
         assert_eq!(note.text, "Converting it and copying it for Discord.");
         assert!(!note.warning);
-        let desktop = saved_note(&shot("Desktop", true), AfterShot::Nothing, true);
+        let desktop = saved_note(
+            &shot("Desktop", true),
+            AfterShot::Nothing,
+            CopyKind::Discord,
+            true,
+        );
         assert_eq!(desktop.title, "Saved a screenshot of the desktop");
         assert_eq!(desktop.text, "Converting it now.");
     }
@@ -916,7 +978,7 @@ mod tests {
                 area,
                 ..shot(game, true)
             };
-            saved_note(&shot, AfterShot::Copy, true).title
+            saved_note(&shot, AfterShot::Copy, CopyKind::Discord, true).title
         };
         assert_eq!(
             note("Elden Ring", Area::Region),
@@ -939,7 +1001,12 @@ mod tests {
 
     #[test]
     fn saved_note_says_when_it_cant_be_converted_yet() {
-        let note = saved_note(&shot("Elden Ring", true), AfterShot::Copy, false);
+        let note = saved_note(
+            &shot("Elden Ring", true),
+            AfterShot::Copy,
+            CopyKind::Discord,
+            false,
+        );
         assert_eq!(
             note.text,
             "Choose a folder to save converted images in, then click Convert."
@@ -979,7 +1046,12 @@ mod tests {
 
     #[test]
     fn saved_note_says_when_hdr_is_off() {
-        let note = saved_note(&shot("Elden Ring", false), AfterShot::Copy, true);
+        let note = saved_note(
+            &shot("Elden Ring", false),
+            AfterShot::Copy,
+            CopyKind::Discord,
+            true,
+        );
         assert_eq!(note.title, "Saved a screenshot of Elden Ring");
         assert_eq!(note.text, HDR_OFF);
         assert!(

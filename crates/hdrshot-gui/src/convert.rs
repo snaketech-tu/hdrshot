@@ -9,6 +9,8 @@ use std::thread;
 
 use hdrshot_core::{ConvertOptions, Outputs, share};
 
+use crate::settings::CopyKind;
+
 pub enum Event {
     Started(usize),
     Finished(usize, Result<Outputs, String>),
@@ -34,13 +36,14 @@ pub struct Job {
 impl Job {
     /// Convert `files` one after another (the core already uses every CPU
     /// core per image). Each event carries the file's index in `files`.
-    /// With `clipboard`, the last PNG written is copied to it. With
+    /// With `clipboard`, the last image written is copied to it, as its
+    /// [`CopyKind`] says. With
     /// `trash`, the originals whose outputs were all written are moved to
     /// the Recycle Bin at the end, unless the batch was stopped.
     pub fn start(
         files: Vec<(usize, PathBuf)>,
         options: ConvertOptions,
-        clipboard: Option<SharedClipboard>,
+        clipboard: Option<(SharedClipboard, CopyKind)>,
         trash: bool,
         ctx: egui::Context,
     ) -> Self {
@@ -57,6 +60,7 @@ impl Job {
             // Files whose outputs were all written, for `trash`.
             let mut complete = Vec::new();
             let count = files.len();
+            let for_discord = matches!(clipboard, Some((_, CopyKind::Discord)));
             for (n, (index, path)) in files.into_iter().enumerate() {
                 if stop.load(Ordering::Relaxed) {
                     break;
@@ -67,7 +71,7 @@ impl Job {
                 // one copied after the batch. Other rows make theirs when
                 // they are copied, from the original, so with `trash` every
                 // file gets one now.
-                let result = if trash || (clipboard.is_some() && n + 1 == count) {
+                let result = if trash || (for_discord && n + 1 == count) {
                     hdrshot_core::convert_file_with_discord_png(&path, &options).map(
                         |(outputs, discord)| {
                             if let (Some(hdr), Some(png)) = (&outputs.hdr, discord) {
@@ -94,7 +98,9 @@ impl Job {
             }
             let copied = clipboard
                 .zip(last)
-                .map(|(clipboard, (input, outputs))| copy(&clipboard, &input, &outputs, &options));
+                .map(|((clipboard, kind), (input, outputs))| {
+                    copy_as(kind, &clipboard, &input, &outputs, &options)
+                });
             // After the copy, which may still read the last original.
             if trash && !stop.load(Ordering::Relaxed) {
                 for (index, path) in complete {
@@ -253,6 +259,37 @@ pub fn copy(
     match discord_file(input, outputs, options) {
         Ok((copy, hdr)) => copy_file(clipboard, input, copy, hdr),
         Err(e) => Copied::from(format!("Could not copy to the clipboard: {e}")),
+    }
+}
+
+/// Put `outputs`, made from `input`, on the clipboard as `kind` says: the
+/// PNG for Discord, or the saved file (the HDR one if made) as it is.
+pub fn copy_as(
+    kind: CopyKind,
+    clipboard: &SharedClipboard,
+    input: &Path,
+    outputs: &Outputs,
+    options: &ConvertOptions,
+) -> Copied {
+    match kind {
+        CopyKind::Discord => copy(clipboard, input, outputs, options),
+        CopyKind::File => match outputs.hdr.as_ref().or(outputs.sdr.as_ref()) {
+            Some(saved) => copy_saved(clipboard, saved.clone()),
+            None => Copied::from("Nothing to copy".to_owned()),
+        },
+    }
+}
+
+/// Put the saved file `path` itself on the clipboard, unchanged.
+pub fn copy_saved(clipboard: &SharedClipboard, path: PathBuf) -> Copied {
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    match set_file(clipboard, path) {
+        Ok(()) => Copied::from(format!("Copied {name} to the clipboard")),
+        Err(e) => Copied::from(e),
     }
 }
 

@@ -151,22 +151,22 @@ impl App {
     /// screenshot folders found and any other folder.
     pub(crate) fn watch_ui(&mut self, ui: &mut egui::Ui) {
         let s = &mut self.settings;
+        let hint = format!(
+            "Convert each image saved to this folder or its subfolders from now \
+             on, such as a new Game Bar or NVIDIA app screenshot, with these \
+             settings. Images already in it are left alone. Works while hdrshot \
+             is open{}.",
+            if tray::SUPPORTED {
+                ", or running in the tray (see Background)"
+            } else {
+                ""
+            }
+        );
         ui.horizontal(|ui| {
             ui.add_enabled(
                 s.watch_dir.is_some(),
                 theme::checkbox_widget(&mut s.watch, "Convert new images saved in"),
             )
-            .on_hover_text(format!(
-                "Convert each image saved to this folder or its subfolders from now \
-                 on, such as a new Game Bar or NVIDIA app screenshot, with these \
-                 settings. Images already in it are left alone. Works while hdrshot \
-                 is open{}.",
-                if tray::SUPPORTED {
-                    ", or running in the tray (see Background)"
-                } else {
-                    ""
-                }
-            ))
             .on_disabled_hover_text("Choose a folder to watch first");
             let label = match &s.watch_dir {
                 Some(dir) => dir.display().to_string(),
@@ -174,7 +174,8 @@ impl App {
             };
             egui::ComboBox::from_id_salt("watch folder")
                 .selected_text(label)
-                .width(ui.available_width().min(300.0))
+                // Room left for the explanation's icon after it.
+                .width((ui.available_width() - 28.0).clamp(80.0, 300.0))
                 .truncate()
                 .show_ui(ui, |ui| {
                     for folder in capture_folders() {
@@ -202,6 +203,7 @@ impl App {
                         }
                     }
                 });
+            theme::info_icon(ui, &hint);
         });
     }
 }

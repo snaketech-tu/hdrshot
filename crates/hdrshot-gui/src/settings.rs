@@ -70,7 +70,7 @@ impl App {
                 response.clone().on_hover_text(hints[i])
             };
             strip_menu(&response, ids[i], |ui| match i {
-                0 => settings_grid(ui, "output menu", |ui| self.output_rows(ui, false)),
+                0 => settings_grid(ui, "output menu", |ui| self.output_rows(ui)),
                 1 => {
                     if self.save_menu(ui) {
                         ui.close();
@@ -139,11 +139,19 @@ impl App {
                     if screenshot::SUPPORTED {
                         theme::section(ui, "Screenshots");
                         theme::card(ui, |ui| self.screenshot_ui(ui));
+                        theme::subsection(ui, "Saving screenshots");
+                        theme::card(ui, |ui| self.screenshot_saving_ui(ui));
+                        theme::subsection(ui, "After a screenshot");
+                        theme::card(ui, |ui| {
+                            settings_grid(ui, "after screenshot", |ui| {
+                                self.screenshot_after_rows(ui)
+                            })
+                        });
                     }
                     theme::section(ui, "Converting files");
                     theme::card(ui, |ui| {
                         settings_grid(ui, "output", |ui| {
-                            self.output_rows(ui, true);
+                            self.output_rows(ui);
                             self.resolution_row(ui);
                         });
                         self.what_gets_saved_ui(ui, OutputFor::Converting);
@@ -199,15 +207,18 @@ impl App {
         ui.end_row();
 
         theme::row_label(ui, "Updates");
-        theme::checkbox(
+        theme::explained(
             ui,
-            &mut self.settings.update_check,
-            "Check for updates once a week",
-        )
-        .on_hover_text(
             "When hdrshot starts, ask GitHub for its latest release at most once \
              a week. If there is a newer one, the link at the bottom of the window \
              offers it; nothing is downloaded until you choose Update.",
+            |ui| {
+                theme::checkbox(
+                    ui,
+                    &mut self.settings.update_check,
+                    "Check for updates once a week",
+                )
+            },
         );
         ui.end_row();
 
@@ -303,14 +314,13 @@ impl App {
     /// What to create, in which formats, with each format's own settings
     /// right under it: rows of a two-column grid. Only the settings of the
     /// formats made show, so none looks like it applies when it doesn't.
-    /// `details` adds the formats' settings, which the Format menu under
-    /// the list leaves out.
-    pub(crate) fn output_rows(&mut self, ui: &mut egui::Ui, details: bool) {
+    /// The same on the Settings page and in the Output menu under the list.
+    pub(crate) fn output_rows(&mut self, ui: &mut egui::Ui) {
         let s = &mut self.settings;
         theme::row_label(ui, "Create");
         theme::segmented(ui, &mut s.mode, &MODE_CHOICES);
         ui.end_row();
-        format_rows(ui, s, s.mode, OutputFor::Converting, details);
+        format_rows(ui, s, s.mode, OutputFor::Converting);
     }
     /// The Resolution row of the Settings page's grid.
     pub(crate) fn resolution_row(&mut self, ui: &mut egui::Ui) {
@@ -320,15 +330,16 @@ impl App {
             .iter()
             .map(|&h| (h, self.resolution_label(h)))
             .collect();
-        egui::ComboBox::from_id_salt("resolution")
-            .selected_text(selected)
-            .show_ui(ui, |ui| {
-                for (h, label) in labels {
-                    ui.selectable_value(&mut self.max_height, h, label);
-                }
-            })
-            .response
-            .on_hover_text(RESOLUTION_HINT);
+        theme::explained(ui, RESOLUTION_HINT, |ui| {
+            egui::ComboBox::from_id_salt("resolution")
+                .selected_text(selected)
+                .show_ui(ui, |ui| {
+                    for (h, label) in labels {
+                        ui.selectable_value(&mut self.max_height, h, label);
+                    }
+                })
+                .response
+        });
         ui.end_row();
     }
 
@@ -398,9 +409,11 @@ impl App {
             ui.end_row();
         });
         ui.add_space(4.0);
-        theme::checkbox(ui, &mut self.settings.keep_date, "Keep the capture date").on_hover_text(
+        theme::explained(
+            ui,
             "Give each PNG the date of its screenshot, so folders sorted \
-                 by date stay in capture order",
+             by date stay in capture order",
+            |ui| theme::checkbox(ui, &mut self.settings.keep_date, "Keep the capture date"),
         );
     }
 
@@ -408,31 +421,34 @@ impl App {
     /// custom pattern, under Advanced.
     fn names_ui(&mut self, ui: &mut egui::Ui) {
         let s = &mut self.settings;
-        theme::checkbox(
-            ui,
-            &mut s.subfolders,
-            "Save HDR and SDR images in subfolders",
-        )
-        .on_hover_text("Put them in folders named hdr and sdr");
+        theme::explained(ui, "Put them in folders named hdr and sdr", |ui| {
+            theme::checkbox(
+                ui,
+                &mut s.subfolders,
+                "Save HDR and SDR images in subfolders",
+            )
+        });
         let needed = s.suffix_needed();
         let mut suffix = s.type_suffix || needed;
         ui.add_enabled_ui(!needed && !s.custom_names, |ui| {
-            if ui
-                .checkbox(&mut suffix, "End file names in _hdr and _sdr")
-                .on_hover_text("Off: shot.jxr becomes shot.png")
-                .on_disabled_hover_text(
-                    "Needed to tell the two PNGs apart when both are saved in the \
+            if theme::explained(ui, "Off: shot.jxr becomes shot.png", |ui| {
+                theme::checkbox(ui, &mut suffix, "End file names in _hdr and _sdr")
+            })
+            .on_disabled_hover_text(
+                "Needed to tell the two PNGs apart when both are saved in the \
                      same folder",
-                )
-                .changed()
+            )
+            .changed()
             {
                 s.type_suffix = suffix;
             }
         });
         ui.horizontal(|ui| {
-            theme::checkbox(ui, &mut s.custom_names, "Custom file names").on_hover_text(
+            theme::checkbox(ui, &mut s.custom_names, "Custom file names");
+            theme::info_icon(
+                ui,
                 "Name files by a pattern: {name} is the original's name, {type} is \
-                     hdr or sdr",
+                 hdr or sdr",
             );
             ui.add_enabled(
                 s.custom_names,
@@ -533,33 +549,52 @@ impl App {
     /// The clipboard copy and the Recycle Bin: rows of a two-column grid.
     pub(crate) fn after_rows(&mut self, ui: &mut egui::Ui) {
         theme::row_label(ui, "Clipboard");
-        theme::checkbox(
-            ui,
-            &mut self.settings.copy_to_clipboard,
-            "Copy the last converted image",
-        )
-        .on_hover_text(if screenshot::SUPPORTED {
+        let hint = if screenshot::SUPPORTED {
             "After converting, copy the last image to the clipboard as a file \
-                 (the HDR one if made), ready to paste into Discord, a browser or a \
-                 folder. Screenshots follow Afterwards under Screenshots instead."
+             (the HDR one if made), as Copy gives says. Screenshots follow \
+             Afterwards under Screenshots instead."
         } else {
             "After converting, copy the last image to the clipboard as a file \
-                 (the HDR one if made), ready to paste into Discord, a browser or a folder"
+             (the HDR one if made), as Copy gives says"
+        };
+        theme::explained(ui, hint, |ui| {
+            theme::checkbox(
+                ui,
+                &mut self.settings.copy_to_clipboard,
+                "Copy the last converted image",
+            )
         });
         ui.end_row();
 
-        theme::row_label(ui, "Originals");
-        theme::checkbox(
+        // Segments rather than a drop-down: these rows also show in the
+        // strip's After menu, which a drop-down's list, opening outside
+        // it, would close.
+        theme::row_label(ui, "Copy gives");
+        let discord = discord_copy_hint();
+        theme::segmented(
             ui,
-            &mut self.settings.trash_originals,
-            format!("Replace the original (it goes to the {RECYCLE_BIN})"),
-        )
-        .on_hover_text(format!(
+            &mut self.settings.copy_kind,
+            &[
+                (CopyKind::Discord, "PNG for Discord", discord.as_str()),
+                (CopyKind::File, "The saved file", COPY_FILE_HINT),
+            ],
+        );
+        ui.end_row();
+
+        theme::row_label(ui, "Originals");
+        let hint = format!(
             "Once all of an image's files are saved, move the original to the \
              {RECYCLE_BIN}, so only the converted files are left. It can \
              be restored from there. Images that fail, or whose files already \
              existed, are kept, and so is everything when you stop the batch."
-        ));
+        );
+        theme::explained(ui, &hint, |ui| {
+            theme::checkbox(
+                ui,
+                &mut self.settings.trash_originals,
+                format!("Replace the original (it goes to the {RECYCLE_BIN})"),
+            )
+        });
         ui.end_row();
     }
 
@@ -585,9 +620,11 @@ impl App {
             .spacing([12.0, 8.0])
             .show(ui, |ui| {
                 ui.add_enabled_ui(mode != Mode::Sdr, |ui| {
-                    theme::checkbox(ui, &mut t.limit_hdr_peak, "Limit HDR peak").on_hover_text(
+                    theme::explained(
+                        ui,
                         "Roll off highlights brighter than this in the HDR image. \
-                             Off keeps the original brightness.",
+                         Off keeps the original brightness.",
+                        |ui| theme::checkbox(ui, &mut t.limit_hdr_peak, "Limit HDR peak"),
                     );
                 });
                 ui.add_enabled(
@@ -596,10 +633,12 @@ impl App {
                 );
                 ui.end_row();
 
-                ui.label("SDR white").on_hover_text(
+                theme::explained(
+                    ui,
                     "HDR brightness that becomes white in the SDR image. \
                      Lower makes the SDR picture brighter. At the default, 80, \
                      phone photos keep their own SDR white.",
+                    |ui| ui.label("SDR white"),
                 );
                 ui.horizontal(|ui| {
                     ui.add(nits(&mut t.sdr_white, 10.0));
@@ -610,17 +649,21 @@ impl App {
                 });
                 ui.end_row();
 
-                theme::checkbox(ui, &mut t.fixed_sdr_peak, "Fixed SDR peak").on_hover_text(
+                theme::explained(
+                    ui,
                     "HDR brightness that maps to full SDR white. \
                      Off uses the brightest 0.1% of each image.",
+                    |ui| theme::checkbox(ui, &mut t.fixed_sdr_peak, "Fixed SDR peak"),
                 );
                 ui.add_enabled(t.fixed_sdr_peak, nits(&mut t.sdr_peak, 10.0));
                 ui.end_row();
 
-                theme::checkbox(ui, &mut t.fixed_input_white, "Render white").on_hover_text(
+                theme::explained(
+                    ui,
                     "For OpenEXR, Radiance and float JPEG XL files: the \
                      brightness of a value of 1.0. Off uses the file's own value, or 80 nits. \
                      For phone photos: the brightness of SDR white. Off uses 203 nits.",
+                    |ui| theme::checkbox(ui, &mut t.fixed_input_white, "Render white"),
                 );
                 ui.add_enabled(t.fixed_input_white, nits(&mut t.input_white, 1.0));
                 ui.end_row();
@@ -660,34 +703,18 @@ pub(crate) enum OutputFor {
 
 /// The HDR and SDR format rows for `mode`, each followed by the settings
 /// of the format chosen: where it shows in HDR, and its quality, or that
-/// it is lossless. A format not made says so instead of offering a choice
-/// that does nothing. With `details` off, only the format choices.
-pub(crate) fn format_rows(
-    ui: &mut egui::Ui,
-    s: &mut Settings,
-    mode: Mode,
-    target: OutputFor,
-    details: bool,
-) {
-    let not_made = |ui: &mut egui::Ui, text: &str| {
-        ui.label(RichText::new(text).weak());
-    };
-    theme::row_label(ui, "HDR format");
-    if mode == Mode::Sdr {
-        not_made(ui, "None: SDR only is chosen above");
-    } else {
+/// it is lossless. A format not made has no row, so no choice shows that
+/// would do nothing.
+pub(crate) fn format_rows(ui: &mut egui::Ui, s: &mut Settings, mode: Mode, target: OutputFor) {
+    if mode != Mode::Sdr {
+        theme::row_label(ui, "HDR format");
         let format = match target {
             OutputFor::Converting => &mut s.hdr_format,
             OutputFor::Screenshots => &mut s.screenshot_hdr_format,
         };
         hdr_format_choice(ui, format);
-    }
-    ui.end_row();
-    if mode != Mode::Sdr {
-        let format = match target {
-            OutputFor::Converting => s.hdr_format,
-            OutputFor::Screenshots => s.screenshot_hdr_format,
-        };
+        ui.end_row();
+        let format = *format;
         ui.label("");
         ui.add(
             egui::Label::new(
@@ -698,28 +725,20 @@ pub(crate) fn format_rows(
             .wrap(),
         );
         ui.end_row();
-        if details {
-            hdr_detail_rows(ui, s, format);
-        }
+        hdr_detail_rows(ui, s, format);
     }
 
-    theme::row_label(ui, "SDR format");
-    if mode == Mode::Hdr {
-        not_made(ui, "None: HDR only is chosen above");
-    } else {
+    if mode != Mode::Hdr {
+        theme::row_label(ui, "SDR format");
         let kind = match target {
             OutputFor::Converting => &mut s.sdr_format,
             OutputFor::Screenshots => &mut s.screenshot_sdr_format,
         };
         sdr_format_choice(ui, kind);
-    }
-    ui.end_row();
-    let kind = match target {
-        OutputFor::Converting => s.sdr_format,
-        OutputFor::Screenshots => s.screenshot_sdr_format,
-    };
-    if details && mode != Mode::Hdr && kind == SdrKind::Jpeg {
-        jpeg_quality_row(ui, s);
+        ui.end_row();
+        if *kind == SdrKind::Jpeg {
+            jpeg_quality_row(ui, s);
+        }
     }
 }
 
@@ -735,8 +754,8 @@ fn hdr_detail_rows(ui: &mut egui::Ui, s: &mut Settings, format: Format) {
         Format::Avif => {
             theme::row_label(ui, "AVIF quality");
             ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut s.avif_quality, 1..=100))
-                    .on_hover_text("Higher is closer to the original and larger");
+                ui.add(egui::Slider::new(&mut s.avif_quality, 1..=100));
+                theme::info_icon(ui, "Higher is closer to the original and larger");
                 if s.avif_quality != defaults.quality && ui.small_button("Reset").clicked() {
                     s.avif_quality = defaults.quality;
                 }
@@ -745,8 +764,11 @@ fn hdr_detail_rows(ui: &mut egui::Ui, s: &mut Settings, format: Format) {
 
             theme::row_label(ui, "AVIF speed");
             ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut s.avif_speed, 0..=10))
-                    .on_hover_text("0 is the slowest and gives the smallest file, 10 the fastest");
+                ui.add(egui::Slider::new(&mut s.avif_speed, 0..=10));
+                theme::info_icon(
+                    ui,
+                    "0 is the slowest and gives the smallest file, 10 the fastest",
+                );
                 if s.avif_speed != defaults.speed && ui.small_button("Reset").clicked() {
                     s.avif_speed = defaults.speed;
                 }
@@ -754,9 +776,11 @@ fn hdr_detail_rows(ui: &mut egui::Ui, s: &mut Settings, format: Format) {
             ui.end_row();
 
             ui.label("");
-            theme::checkbox(ui, &mut s.avif_420, "Smaller AVIF color (4:2:0)").on_hover_text(
+            theme::explained(
+                ui,
                 "Store color at half resolution: smaller files, but colored text and \
-                     thin colored edges get softer",
+                 thin colored edges get softer",
+                |ui| theme::checkbox(ui, &mut s.avif_420, "Smaller AVIF color (4:2:0)"),
             );
             ui.end_row();
         }
@@ -768,19 +792,17 @@ fn hdr_detail_rows(ui: &mut egui::Ui, s: &mut Settings, format: Format) {
     }
     if format == Format::Png {
         ui.label("");
-        ui.horizontal(|ui| {
-            theme::checkbox(ui, &mut s.discord_png, "Discord-compatible PNG");
-            theme::info_icon(
-                ui,
-                "Saves HDR PNGs without their cICP and mDCV chunks. Discord turns \
-                 PNGs with cICP yellow; without it, Discord shows them in HDR with \
-                 the right colors.\n\n\
-                 Windows Photos and most other HDR viewers need cICP to show HDR, \
-                 so they show these PNGs in SDR only. Leave this off unless you \
-                 upload the saved files to Discord yourself: Copy for Discord \
-                 already copies a Discord-compatible version.",
-            );
-        });
+        theme::explained(
+            ui,
+            "Saves HDR PNGs without their cICP and mDCV chunks. Discord turns \
+             PNGs with cICP yellow; without it, Discord shows them in HDR with \
+             the right colors.\n\n\
+             Windows Photos and most other HDR viewers need cICP to show HDR, \
+             so they show these PNGs in SDR only. Leave this off unless you \
+             upload the saved files to Discord yourself: Copy for Discord \
+             already copies a Discord-compatible version.",
+            |ui| theme::checkbox(ui, &mut s.discord_png, "Discord-compatible PNG"),
+        );
         ui.end_row();
         if s.discord_png {
             // What it costs, where it can't be missed.
@@ -794,19 +816,22 @@ fn hdr_detail_rows(ui: &mut egui::Ui, s: &mut Settings, format: Format) {
     }
     if HdrFormat::from(format).lossless() {
         ui.label("");
-        theme::checkbox(
+        theme::explained(
             ui,
-            &mut s.hdr_png_16bit,
-            match format {
-                Format::Jxl => "Full 16-bit JPEG XL",
-                _ => "Full 16-bit HDR PNG",
-            },
-        )
-        .on_hover_text(
             "Keep all 16 bits of brightness steps instead of 10, the precision HDR \
              screens show. The files get about twice as large for a difference you \
              won't see; for editing, the JPEG XR original keeps everything anyway. \
              Applies to both HDR PNG and JPEG XL.",
+            |ui| {
+                theme::checkbox(
+                    ui,
+                    &mut s.hdr_png_16bit,
+                    match format {
+                        Format::Jxl => "Full 16-bit JPEG XL",
+                        _ => "Full 16-bit HDR PNG",
+                    },
+                )
+            },
         );
         ui.end_row();
         if s.hdr_png_16bit {
@@ -821,8 +846,8 @@ fn hdr_detail_rows(ui: &mut egui::Ui, s: &mut Settings, format: Format) {
 fn jpeg_quality_row(ui: &mut egui::Ui, s: &mut Settings) {
     theme::row_label(ui, "SDR JPEG quality");
     ui.horizontal(|ui| {
-        ui.add(egui::Slider::new(&mut s.jpeg_quality, 1..=100))
-            .on_hover_text("Quality of SDR JPEGs; higher is sharper and larger");
+        ui.add(egui::Slider::new(&mut s.jpeg_quality, 1..=100));
+        theme::info_icon(ui, "Quality of SDR JPEGs; higher is sharper and larger");
         let default = SdrFormat::DEFAULT_JPEG_QUALITY;
         if s.jpeg_quality != default && ui.small_button("Reset").clicked() {
             s.jpeg_quality = default;
@@ -1007,6 +1032,8 @@ pub(crate) struct Settings {
     pub(crate) save_to_folder: bool,
     pub(crate) output_dir: Option<PathBuf>,
     pub(crate) copy_to_clipboard: bool,
+    /// What copying puts on the clipboard.
+    pub(crate) copy_kind: CopyKind,
     pub(crate) keep_date: bool,
     /// Put HDR and SDR PNGs into `hdr` and `sdr` subfolders.
     pub(crate) subfolders: bool,
@@ -1311,6 +1338,7 @@ impl Default for Settings {
             save_to_folder: false,
             output_dir: None,
             copy_to_clipboard: true,
+            copy_kind: CopyKind::Discord,
             keep_date: true,
             subfolders: false,
             type_suffix: true,
@@ -1355,10 +1383,40 @@ impl Default for Settings {
     }
 }
 
+/// What copying puts on the clipboard: the Copy buttons (whose arrow
+/// changes it), Ctrl+C and the copy after converting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum CopyKind {
+    /// A PNG made for Discord.
+    #[default]
+    Discord,
+    /// The saved file as it is.
+    File,
+}
+
+impl CopyKind {
+    pub(crate) const ALL: [Self; 2] = [Self::Discord, Self::File];
+
+    /// The choice in the Copy button's menu and in Settings.
+    pub(crate) fn choice(self) -> &'static str {
+        match self {
+            Self::Discord => "Copy for Discord",
+            Self::File => "Copy the saved file",
+        }
+    }
+
+    pub(crate) fn hint(self) -> String {
+        match self {
+            Self::Discord => discord_copy_hint(),
+            Self::File => COPY_FILE_HINT.to_owned(),
+        }
+    }
+}
+
 /// What happens once a screenshot is converted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum AfterShot {
-    /// Copy it to the clipboard as Copy for Discord does.
+    /// Copy it to the clipboard as [`CopyKind`] says.
     Copy,
     /// Show it in its folder.
     Reveal,
@@ -1370,7 +1428,7 @@ impl AfterShot {
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Copy => "Copy for Discord",
+            Self::Copy => "Copy to the clipboard",
             Self::Reveal => "Open the folder",
             Self::Nothing => "Nothing",
         }

@@ -267,6 +267,7 @@ impl App {
             Goal::Discord => {
                 s.hdr_format = Format::Png;
                 s.copy_to_clipboard = true;
+                s.copy_kind = CopyKind::Discord;
                 s.after_screenshot = Some(AfterShot::Copy);
                 "Images are saved as HDR PNG and copied, ready to paste into Discord."
             }
@@ -280,7 +281,7 @@ impl App {
                 s.hdr_format = Format::Jxl;
                 s.after_screenshot = Some(AfterShot::Reveal);
                 "Images are saved as JPEG XL: lossless and smaller. Your viewer needs \
-                 JPEG XL HDR support (BandiView only in its Pro edition)."
+                 JPEG XL HDR support."
             }
         };
         let ctx = ui.ctx().clone();

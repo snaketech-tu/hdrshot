@@ -179,7 +179,7 @@ impl App {
             self.settings.copy_to_clipboard
         };
         self.batch.copies = copy;
-        let clipboard = copy.then(|| self.clipboard.clone());
+        let clipboard = copy.then(|| (self.clipboard.clone(), self.settings.copy_kind));
         // The gallery, Ctrl+V and Convert again need the JPEG XR files of
         // hdrshot's own screenshots, so those are never moved away.
         let trash = self.settings.trash_originals && !screenshots;

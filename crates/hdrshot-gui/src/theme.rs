@@ -196,6 +196,22 @@ pub fn row_label(ui: &mut egui::Ui, text: &str) {
     );
 }
 
+/// A setting's control followed by an [`info_icon`] that explains it, the
+/// one way settings show their explanations: hovering the icon shows it,
+/// clicking it keeps it open. Returns the control's response.
+pub fn explained(
+    ui: &mut egui::Ui,
+    text: &str,
+    add: impl FnOnce(&mut egui::Ui) -> egui::Response,
+) -> egui::Response {
+    ui.horizontal(|ui| {
+        let response = add(ui);
+        info_icon(ui, text);
+        response
+    })
+    .inner
+}
+
 /// A small "i" in a circle, drawn rather than taken from a font, that
 /// explains something: hovering it shows `text` as a tooltip, and clicking
 /// it shows `text` in a box that stays until the next click elsewhere.
@@ -643,32 +659,14 @@ pub fn strip(ui: &mut egui::Ui, items: &[StripItem]) -> Vec<egui::Response> {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, STRIP_HEIGHT), Sense::hover());
     let base_id = ui.scope_id().with("strip");
-    let natural: Vec<f32> = items
-        .iter()
-        .map(|item| {
-            let measure = |text: &str, font: &FontId| {
-                ui.painter()
-                    .layout_no_wrap(text.to_owned(), font.clone(), Color32::PLACEHOLDER)
-                    .size()
-                    .x
-            };
-            measure(&item.value, &value_font).max(measure(item.label, &label_font)) + 2.0 * pad
-        })
-        .collect();
-    let total: f32 = natural.iter().sum();
-    // Extra room goes to every part alike; missing room comes off the
-    // widest ones first.
-    let widths: Vec<f32> = if total <= width {
-        let extra = (width - total) / items.len().max(1) as f32;
-        natural.iter().map(|w| w + extra).collect()
-    } else {
-        let mut cap = natural.iter().cloned().fold(0.0_f32, f32::max);
-        let fits = |cap: f32| natural.iter().map(|w| w.min(cap)).sum::<f32>() <= width;
-        while cap > 40.0 && !fits(cap) {
-            cap -= 1.0;
-        }
-        natural.iter().map(|w| w.min(cap)).collect()
-    };
+    // Every part gets the same width, whatever its value says, so that
+    // changing a setting doesn't move the parts or the menu open above
+    // one; a value too long for its part is cut short with "…".
+    let count = items.len().max(1);
+    let share = (width / count as f32).floor();
+    let mut widths = vec![share; count];
+    // The last one takes what rounding down left over.
+    widths[count - 1] = width - share * (count - 1) as f32;
     let visuals = ui.visuals().clone();
     let edge = visuals.widgets.noninteractive.bg_stroke.color;
     let radius = 10.0;
@@ -734,6 +732,7 @@ pub fn strip(ui: &mut egui::Ui, items: &[StripItem]) -> Vec<egui::Response> {
         };
         let label = elided(item.label, &label_font, weak);
         let shown = elided(&item.value, &value_font, value);
+        let cut = shown.elided;
         let top = part.center().y - (label.size().y + 1.0 + shown.size().y) / 2.0;
         painter.galley(egui::pos2(part.left() + pad, top), label.clone(), weak);
         painter.galley(
@@ -742,6 +741,12 @@ pub fn strip(ui: &mut egui::Ui, items: &[StripItem]) -> Vec<egui::Response> {
             value,
         );
         focus_ring(ui, &response, 6.0);
+        // The whole value, when its part is too narrow to show it.
+        let response = if cut {
+            response.on_hover_text(&item.value)
+        } else {
+            response
+        };
         responses.push(response.on_hover_cursor(egui::CursorIcon::PointingHand));
     }
     responses

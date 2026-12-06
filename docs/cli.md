@@ -117,6 +117,7 @@ values are in nits and must be above 0.
 | --- | --- |
 | `--copy` | Copy the last file's PNG (the HDR one if made) to the clipboard, to paste into Discord or a folder. The copy leaves out the `cICP` chunk and is named like `shot_hdr_discord.png`, so it isn't mistaken for the saved HDR file; AVIF, Ultra HDR and JPEG XL results are copied as an HDR PNG made for Discord. See [Sharing on Discord](../README.md#sharing-on-discord) |
 | `--copy-small` | Like `--copy`, but if the PNG is over Discord's 10 MB limit, copy it at 1440p or lower so it fits. The saved files stay as they are |
+| `--copy-file` | Copy the last file's saved image (the HDR one if made) to the clipboard as it is, to paste into an HDR viewer, Photos or a folder. For Discord, use `--copy` |
 | `--reveal` | Show the last image made in its folder, in Explorer, Finder or the file manager. With `--watch` or `--shortcuts`, after each image |
 
 ## Watch folder and originals

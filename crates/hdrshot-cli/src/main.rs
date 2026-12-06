@@ -197,6 +197,12 @@ struct Args {
     #[arg(long)]
     copy_small: bool,
 
+    /// Copy the last file's saved image (the HDR one if made) to the
+    /// clipboard as it is, to paste into an HDR viewer, Photos or a folder.
+    /// For Discord, use --copy.
+    #[arg(long, conflicts_with_all = ["copy", "copy_small"])]
+    copy_file: bool,
+
     /// Show the last image made in its folder, in Explorer, Finder or the
     /// file manager. With --watch or --shortcuts, after each image.
     #[arg(long)]
@@ -567,7 +573,7 @@ fn main() -> ExitCode {
     });
     let failed = report.finish();
     let mut copy_failed = false;
-    if (args.copy || args.copy_small) && !files.is_empty() {
+    if (args.copy || args.copy_small || args.copy_file) && !files.is_empty() {
         let last = files
             .iter()
             .zip(&results)
@@ -581,6 +587,7 @@ fn main() -> ExitCode {
                 ))
             });
         let message = match last {
+            Some((_, _, (saved, _))) if args.copy_file => clipboard::copy_saved(&saved),
             Some((input, options, (png, hdr))) => {
                 clipboard::copy(input, &png, hdr, options, args.copy_small)
             }
@@ -590,7 +597,12 @@ fn main() -> ExitCode {
             Ok(message) if !args.quiet && !args.json => eprintln!("{message}"),
             Ok(_) => {}
             Err(e) => {
-                eprintln!("--copy: {e}");
+                let flag = if args.copy_file {
+                    "--copy-file"
+                } else {
+                    "--copy"
+                };
+                eprintln!("{flag}: {e}");
                 copy_failed = true;
             }
         }
@@ -1068,14 +1080,24 @@ impl Run<'_> {
         Report::new(self.args, 1).file(input, result);
         let Some(outputs) = outputs else { return false };
         let mut ok = true;
-        if (self.args.copy || self.args.copy_small)
+        if (self.args.copy || self.args.copy_small || self.args.copy_file)
             && let Some((png, hdr)) = clipboard::pick(input, &outputs, options)
         {
-            match clipboard::copy(input, &png, hdr, options, self.args.copy_small) {
+            let copied = if self.args.copy_file {
+                clipboard::copy_saved(&png)
+            } else {
+                clipboard::copy(input, &png, hdr, options, self.args.copy_small)
+            };
+            match copied {
                 Ok(message) if self.chatty() => eprintln!("{message}"),
                 Ok(_) => {}
                 Err(e) => {
-                    eprintln!("--copy: {e}");
+                    let flag = if self.args.copy_file {
+                        "--copy-file"
+                    } else {
+                        "--copy"
+                    };
+                    eprintln!("{flag}: {e}");
                     ok = false;
                 }
             }
@@ -1457,6 +1479,19 @@ mod clipboard {
         let file = share::clipboard_file(&name, &bytes, hdr).map_err(|e| e.to_string())?;
         set(&file)?;
         Ok(message)
+    }
+
+    /// Copies the saved file `path` itself to the clipboard, unchanged.
+    /// Returns the message to print.
+    pub fn copy_saved(path: &Path) -> Result<String, String> {
+        if !path.exists() {
+            return Err(format!("{} isn't there anymore", path.display()));
+        }
+        set(path)?;
+        Ok(format!(
+            "Copied {} to the clipboard",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        ))
     }
 
     /// Windows and macOS keep the file on the clipboard after hdrshot exits.

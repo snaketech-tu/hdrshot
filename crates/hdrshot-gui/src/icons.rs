@@ -40,6 +40,18 @@ pub fn back(painter: &Painter, rect: Rect, color: Color32) {
     );
 }
 
+/// A "v": the arrow that opens a button's menu.
+pub fn down(painter: &Painter, rect: Rect, color: Color32) {
+    painter.line(
+        vec![
+            at(rect, 0.2, 0.38),
+            at(rect, 0.5, 0.68),
+            at(rect, 0.8, 0.38),
+        ],
+        stroke(rect, color),
+    );
+}
+
 /// A ">": forward.
 pub fn forward(painter: &Painter, rect: Rect, color: Color32) {
     painter.line(

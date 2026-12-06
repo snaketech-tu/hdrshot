@@ -4,6 +4,19 @@
 
 ### Added
 
+- **Copy the saved file** as it is, for HDR viewers, Photos or a folder,
+  besides Copy for Discord's PNG: the arrow next to a Copy button picks
+  either, and the button then keeps that choice, as does Ctrl+C and the
+  copy after converting (Settings: **Copy gives**). The right-click menu
+  of a file and of a screenshot also has **Copy HDR image** and **Copy SDR
+  image**. On the command line: `--copy-file`.
+- Every setting with an explanation now has an (i) after it: hover it to
+  read it, click it to keep it open. Before, most explanations were
+  tooltips on the setting itself, with nothing showing they were there.
+- Opening, showing in its folder or copying an image that was moved,
+  renamed or deleted now says so, instead of Explorer opening another
+  folder.
+
 - After a screenshot is converted, its notification names every file
   written, with its type and size, and says that the JPEG XR original is
   kept to convert it again later. In the background this is one
@@ -14,8 +27,8 @@
   a warning and adds `"black"` to `--json` output.
 
 - Under the HDR format choice, the app now says where that format shows in
-  HDR (for example, JPEG XL in Chrome and in BandiView only in its Pro
-  edition); the same list is in the docs.
+  HDR (for example, JPEG XL in Chrome and in viewers with JPEG XL HDR
+  support); the same list is in the docs.
 - The command line warns about format options no output uses, such as
   `--jpeg-quality` without an SDR JPEG or `--avif-speed` with PNG.
 

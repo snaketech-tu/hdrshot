@@ -485,7 +485,10 @@ impl Gallery {
 enum ShotAction {
     /// Show the large preview of the one at this place in the grid.
     View(usize),
-    Copy(PathBuf),
+    /// Copy it as this, which becomes what the Copy button gives.
+    Copy(PathBuf, CopyKind),
+    /// Copy this saved file as it is.
+    CopyFile(PathBuf),
     Open(PathBuf),
     ShowInFolder(PathBuf),
     Convert(PathBuf),
@@ -776,6 +779,7 @@ impl App {
     /// The tiles, by day, laid out and drawn only where in sight.
     fn grid(&mut self, ui: &mut egui::Ui) {
         let options = self.shot_options();
+        let copy_kind = self.settings.copy_kind;
         let ctx = ui.ctx().clone();
         let mut action = None;
         let mut seen = Vec::new();
@@ -842,7 +846,7 @@ impl App {
                                 );
                                 let texture = thumb.map(|t| t.texture.as_ref());
                                 if let Some(done) =
-                                    tile(ui, rect, thumb_height, shot, place, texture, &options)
+                                    tile(ui, rect, shot, place, texture, &options, copy_kind)
                                 {
                                     action = Some(done);
                                 }
@@ -877,19 +881,29 @@ impl App {
         match action {
             None => {}
             Some(ShotAction::View(place)) => self.open_gallery_viewer(place, &ctx),
-            Some(ShotAction::Copy(path)) => self.copy_shot(path, &ctx),
-            Some(ShotAction::Open(path)) => open(&path),
-            Some(ShotAction::ShowInFolder(path)) => show_in_folder(&path),
+            Some(ShotAction::Copy(path, kind)) => {
+                self.settings.copy_kind = kind;
+                self.copy_shot(path, kind, &ctx);
+            }
+            Some(ShotAction::Open(path)) => self.open_file(&path, &ctx),
+            Some(ShotAction::ShowInFolder(path)) => self.show_file_in_folder(&path, &ctx),
+            Some(ShotAction::CopyFile(path)) => self.copy_saved(path, &ctx),
             Some(ShotAction::Convert(path)) => self.convert_shot(path, &ctx),
             Some(ShotAction::Trash(path)) => self.trash_shot(path, &ctx),
         }
     }
 
-    /// Copies a screenshot for Discord, in the background: its converted
-    /// image if there is one, else a PNG made from it now.
-    fn copy_shot(&mut self, path: PathBuf, ctx: &egui::Context) {
+    /// Copies a screenshot as `kind` says, in the background. For Discord:
+    /// its converted image if there is one, else a PNG made from it now.
+    /// The saved file: its converted image (the HDR one if made), else the
+    /// JPEG XR screenshot itself.
+    fn copy_shot(&mut self, path: PathBuf, kind: CopyKind, ctx: &egui::Context) {
         let options = self.shot_options();
         let outputs = converted(&path, &options);
+        if kind == CopyKind::File {
+            let saved = outputs.hdr.or(outputs.sdr).unwrap_or(path);
+            return self.copy_saved(saved, ctx);
+        }
         let clipboard = self.clipboard.clone();
         let made = outputs.hdr.is_some() || outputs.sdr.is_some();
         if !made || convert::copy_makes_png(&outputs) {
@@ -1007,16 +1021,18 @@ fn empty_message(ui: &mut egui::Ui, title: &str, text: &str) {
 
 /// One screenshot's tile: its thumbnail (`None` while loading, `Some(None)`
 /// if it couldn't be read), the game and the time, with buttons over the
-/// thumbnail while pointed at and a right-click menu.
+/// thumbnail while pointed at and a right-click menu. `rect` is the
+/// thumbnail with the caption under it.
 fn tile(
     ui: &mut egui::Ui,
     rect: egui::Rect,
-    thumb_height: f32,
     shot: &Shot,
     place: usize,
     texture: Option<Option<&egui::TextureHandle>>,
     options: &ConvertOptions,
+    copy_kind: CopyKind,
 ) -> Option<ShotAction> {
+    let thumb_height = rect.height() - CAPTION_HEIGHT;
     let mut action = None;
     let response = ui
         .interact(
@@ -1111,7 +1127,10 @@ fn tile(
     if response.clicked() {
         action = Some(ShotAction::View(place));
     }
-    if pointed {
+    // Also while the Copy menu is open, so it stays while the pointer
+    // moves into it.
+    let copy_id = ui.scope_id().with(("copy pill", &shot.path));
+    if pointed || copy_menu_open(ui.ctx(), copy_id) {
         let outputs = converted(&shot.path, options);
         let size = 26.0;
         let mut right = thumb_rect.right() - 6.0;
@@ -1141,8 +1160,8 @@ fn tile(
             action = Some(ShotAction::Open(made.clone()));
         }
         let at = egui::pos2(thumb_rect.left() + 6.0, thumb_rect.bottom() - 6.0);
-        if copy_pill(ui, at).clicked() {
-            action = Some(ShotAction::Copy(shot.path.clone()));
+        if let Some(kind) = copy_pill(ui, at, copy_kind, copy_id) {
+            action = Some(ShotAction::Copy(shot.path.clone(), kind));
         }
     }
     response.context_menu(|ui| {
@@ -1168,7 +1187,21 @@ fn shot_menu(
         .on_hover_text(COPY_HINT)
         .clicked()
     {
-        action = Some(ShotAction::Copy(shot.path.clone()));
+        action = Some(ShotAction::Copy(shot.path.clone(), CopyKind::Discord));
+    }
+    if ui
+        .add_enabled(outputs.hdr.is_some(), egui::Button::new("Copy HDR image"))
+        .on_hover_text(COPY_FILE_HINT)
+        .clicked()
+    {
+        action = outputs.hdr.clone().map(ShotAction::CopyFile);
+    }
+    if ui
+        .add_enabled(outputs.sdr.is_some(), egui::Button::new("Copy SDR image"))
+        .on_hover_text(COPY_FILE_HINT)
+        .clicked()
+    {
+        action = outputs.sdr.clone().map(ShotAction::CopyFile);
     }
     if ui
         .add_enabled(outputs.hdr.is_some(), egui::Button::new("Open HDR image"))
@@ -1238,30 +1271,81 @@ fn tile_button(
     response
 }
 
-/// "Copy for Discord" as a dark pill over a thumbnail, its bottom left
-/// corner at `at`.
-fn copy_pill(ui: &mut egui::Ui, at: egui::Pos2) -> egui::Response {
+/// The Copy button as a dark pill over a thumbnail, its bottom left corner
+/// at `at`: a click on its text copies as `kind`, its arrow opens a menu to
+/// copy for Discord or the saved file. Returns the kind to copy as, if
+/// clicked.
+fn copy_pill(ui: &mut egui::Ui, at: egui::Pos2, kind: CopyKind, id: egui::Id) -> Option<CopyKind> {
     let galley = ui.painter().layout_no_wrap(
-        "Copy for Discord".to_owned(),
+        "Copy".to_owned(),
         egui::FontId::proportional(12.0),
         Color32::WHITE,
     );
     let size = galley.size() + Vec2::new(18.0, 9.0);
-    let rect = egui::Rect::from_min_size(at - Vec2::new(0.0, size.y), size);
-    let response = ui
-        .interact(
-            rect,
-            ui.scope_id()
-                .with(("copy pill", rect.min.x as i32, rect.min.y as i32)),
-            Sense::click(),
-        )
-        .on_hover_text(COPY_HINT)
+    let text_rect = egui::Rect::from_min_size(at - Vec2::new(0.0, size.y), size);
+    let arrow_rect = egui::Rect::from_min_size(text_rect.right_top(), Vec2::new(20.0, size.y));
+    let text = ui
+        .interact(text_rect, id.with("text"), Sense::click())
+        .on_hover_text(kind.hint())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    let alpha = if response.hovered() { 215 } else { 150 };
+    let arrow = ui
+        .interact(arrow_rect, id, Sense::click())
+        .on_hover_text("Copy for Discord or the saved file")
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     let painter = ui.painter();
-    painter.rect_filled(rect, size.y / 2.0, Color32::from_black_alpha(alpha));
-    painter.galley(rect.center() - galley.size() / 2.0, galley, Color32::WHITE);
-    response
+    // Whole pixels, as `CornerRadius` keeps them.
+    let radius = (size.y / 2.0).round() as u8;
+    let alpha = |hovered: bool| if hovered { 215 } else { 150 };
+    let left = egui::CornerRadius {
+        nw: radius,
+        sw: radius,
+        ne: 0,
+        se: 0,
+    };
+    let right = egui::CornerRadius {
+        nw: 0,
+        sw: 0,
+        ne: radius,
+        se: radius,
+    };
+    painter.rect_filled(
+        text_rect,
+        left,
+        Color32::from_black_alpha(alpha(text.hovered())),
+    );
+    painter.rect_filled(
+        arrow_rect,
+        right,
+        Color32::from_black_alpha(alpha(arrow.hovered())),
+    );
+    painter.vline(
+        text_rect.right(),
+        text_rect.y_range().shrink(5.0),
+        Stroke::new(1.0, Color32::from_white_alpha(90)),
+    );
+    painter.galley(
+        text_rect.center() - galley.size() / 2.0,
+        galley,
+        Color32::WHITE,
+    );
+    icons::down(
+        painter,
+        egui::Rect::from_center_size(arrow_rect.center() - Vec2::new(1.0, 0.0), Vec2::splat(10.0)),
+        Color32::WHITE,
+    );
+    let mut picked = text.clicked().then_some(kind);
+    egui::Popup::menu(&arrow).show(|ui| {
+        for choice in CopyKind::ALL {
+            if ui
+                .add(egui::Button::selectable(choice == kind, choice.choice()))
+                .on_hover_text(choice.hint())
+                .clicked()
+            {
+                picked = Some(choice);
+            }
+        }
+    });
+    picked
 }
 
 #[cfg(test)]

@@ -21,4 +21,7 @@
       ("JPEG XL", "JPEG XR"), with file extensions only for file names.
 - [ ] Anything that changes the files made or what a viewer shows is in
       visible text, not only in a tooltip.
+- [ ] A setting's explanation is behind an (i) after it
+      (`theme::explained`), never a tooltip on the control itself; plain
+      tooltips are for buttons and links.
 - [ ] CHANGELOG.md has an entry under [Unreleased].

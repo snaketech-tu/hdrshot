@@ -77,8 +77,8 @@ new file in the watch folder.
   screenshot is converted, its note names every file written, with type
   and size, and where the JPEG XR original is kept. An image that is only
   black is flagged there and in its row.
-- **Afterwards**, what happens after a screenshot: **Copy for Discord** (the default) puts the
-  converted image on the clipboard, ready to paste, **Open the folder**
+- **Afterwards**, what happens after a screenshot: **Copy to the clipboard** (the default) puts the
+  converted image on the clipboard, as **Copy gives** says, **Open the folder**
   shows it in Explorer, and **Nothing** does neither. For screenshots this
   takes the place of **Copy the last converted image**; after an update
   from 2.4.0 with that turned off, it starts out as **Nothing**. When
@@ -110,7 +110,7 @@ preview's file details say whether a file carries HDR.
 | PNG | Shown in HDR by Windows Photos, Chrome, Edge and most HDR viewers. For Discord, use Copy for Discord. |
 | AVIF | Shown in HDR by Chrome, Edge and Firefox. Discord shows it too bright, so Copy for Discord gives a PNG. |
 | Ultra HDR JPEG | Shown in HDR by Chrome, Edge and Android, and in SDR by every other app. |
-| JPEG XL | Shown in HDR by Chrome and viewers with JPEG XL HDR support (BandiView only in its Pro edition). Discord can't show it. |
+| JPEG XL | Shown in HDR by Chrome and viewers with JPEG XL HDR support. Discord can't show it. |
 
 ## Converting and other options
 
@@ -129,6 +129,13 @@ preview's file details say whether a file carries HDR.
   the HDR format, the copy is an HDR PNG made for Discord. For the last image of a
   batch the app makes it while converting; for the others, **Copy for
   Discord** makes it, which takes a second or two.
+- **Copy the saved file.** The arrow next to a Copy button opens a menu:
+  **Copy for Discord** or **Copy the saved file**, which copies the file
+  as it is, to paste into an HDR viewer, Windows Photos or a folder. The
+  **Copy** button then keeps that choice (its tooltip says which), as
+  do Ctrl+C, copying after converting and Afterwards for screenshots; it is
+  also under Settings as **Copy gives**. The right-click menu of a file or
+  a screenshot has **Copy HDR image** and **Copy SDR image** too.
 - **Drag out** (Windows). Drag a converted image from the list into
   Discord, a browser upload or a folder to drop the same file that **Copy
   for Discord** gives; with several rows selected, all of them go. When an
@@ -143,7 +150,8 @@ preview's file details say whether a file carries HDR.
   sit right under it and show only when that format is made: AVIF quality
   and speed with AVIF, **SDR JPEG quality** when an SDR JPEG is made,
   **Discord-compatible PNG** with PNG, and **Full 16-bit** with PNG and
-  JPEG XL, which are lossless. A format not made says so.
+  JPEG XL, which are lossless. A format not made has no row: with HDR
+  only, there is no SDR format to pick, and the other way round.
 - **What gets saved**, under the output choices, shows the exact names
   and types of the files an image becomes with the current settings (using
   the first listed image, or a sample name), and what happens to the

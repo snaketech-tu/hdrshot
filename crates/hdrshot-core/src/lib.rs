@@ -111,8 +111,8 @@ impl HdrFormat {
                  other app."
             }
             Self::Jxl => {
-                "Shown in HDR by Chrome and viewers with JPEG XL HDR support \
-                 (BandiView only in its Pro edition). Discord can't show it."
+                "Shown in HDR by Chrome and viewers with JPEG XL HDR support. \
+                 Discord can't show it."
             }
         }
     }
