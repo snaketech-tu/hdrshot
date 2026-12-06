@@ -75,22 +75,37 @@
 - After saving, each file is checked to be on disk and not empty before
   it is reported as saved.
 - Files under 0.1 MB showed as "0.0 MB"; they now show in KB.
-
-- Screenshots could now and then come out completely black, when Windows
-  gave a picture with every pixel zero. hdrshot now tries again for up to
-  a second, and if the picture is still only black, says so instead of
-  saving a black file (#74).
+- Screenshots could now and then come out completely black: hdrshot could
+  keep a frame that Windows hadn't marked as shown on the screen, and such
+  a frame can be empty. It now waits up to a second for a frame that was
+  shown. Should a screen still come out only black, hdrshot tries again
+  for up to about two seconds and then says so instead of saving a black
+  file; a window that really is black on a screen that isn't is saved as
+  before (#74).
+- On laptops with two graphics chips, such as Intel and NVIDIA, every chip
+  that lists the screen is tried for screenshots, and if none can capture
+  it, the message explains how to set hdrshot to Power saving in Windows'
+  graphics settings (#74).
+- Messages for some screenshot errors, such as a Windows version without
+  HDR capture, were replaced by a general driver message; they now show.
 
 ### Changed
 
+- Only the HDR image is saved by default: in the app and the browser
+  version for new installs (settings saved by an earlier version keep
+  their choice), and on the command line, where running without `--hdr` or
+  `--sdr` now writes only the HDR image. The new `--both` writes both, as
+  before and as `--hdr --sdr` does (#74).
 - Settings show each format's own settings right under it, and only for
   the formats made: AVIF quality and speed only with AVIF, SDR JPEG quality
   only when an SDR JPEG is made, Discord-compatible PNG only with PNG. HDR
-  PNG and JPEG XL say they are lossless. A format that isn't made says so
-  instead of showing a choice that does nothing.
-- Screenshots' output is now one line in Settings, such as "HDR PNG, as for
-  converting", with **Use a different output for screenshots** to choose
-  their own, in place of the Output menu with "Same as converting".
+  PNG and JPEG XL say they are lossless. A format that isn't made has no
+  row, so no choice shows that does nothing. The Output menu under the
+  list shows the same rows as Settings.
+- Screenshot settings are in three cards: taking them, Saving screenshots
+  and After a screenshot. Their output follows Converting files, which
+  "Saves as" says, unless **Use a different output for screenshots** is
+  on; this replaces the Output menu with "Same as converting".
 - Settings are ordered by job: Screenshots first, then Converting files
   (output, saving, after converting), Watch folder, App (theme, updates,
   feedback, background) and Advanced (file names, fine-tuning).
@@ -101,11 +116,8 @@
   see against the cards, in the dark theme above all.
 - Rows name the original's format as the format choices do ("JPEG XR"
   instead of "JXR").
-- New installs save only the HDR image by default, in the app, on the
-  command line and in the browser version; an SDR copy is one click (or
-  `--both`) away. Settings saved by an earlier version keep their choice.
-  On the command line, `--both` writes both images, as `--hdr --sdr` does
-  (#74).
+- The settings row under the file list keeps its parts the same width, so
+  it no longer moves when a setting changes.
 - **JPEG quality** in Settings is now **SDR JPEG quality**, as it only
   applies to SDR JPEGs; HDR PNG and JPEG XL are lossless and have no
   quality setting (#74).
