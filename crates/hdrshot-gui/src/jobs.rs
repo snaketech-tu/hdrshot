@@ -79,7 +79,7 @@ impl App {
         indices.retain(|&i| !self.files[i].original_gone);
         let (shots, others): (Vec<usize>, Vec<usize>) = indices
             .iter()
-            .partition(|&&i| self.is_screenshot_at(&self.files[i].path));
+            .partition(|&&i| self.is_screenshot(&self.files[i].path));
         let screenshots = others.is_empty();
         if !screenshots && !shots.is_empty() {
             // Their rows keep their status until their batch starts, so a
@@ -666,7 +666,6 @@ pub(crate) fn existing_outputs<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashSet;
 
     #[test]
     fn own_screenshots_go_to_the_recycle_bin_without_a_word() {
@@ -727,8 +726,8 @@ mod tests {
         let taken = PathBuf::from("shots/Game 2026-11-28 09-05-02.jxr");
         let there_before = PathBuf::from("shots/Game 2026-11-27 10-00-00.jxr");
         let batch = [taken.clone(), there_before.clone()];
-        let comparable = hdrshot_core::capture::comparable;
-        let mut captured: HashSet<PathBuf> = [comparable(&taken)].into();
+        let place = hdrshot_core::capture::Place::new;
+        let mut captured = vec![place(&taken)];
         let originals = Originals::of(&batch, true, false, false, &mut captured);
         assert!(originals.goes(&taken));
         // Another screenshot in the folder, or one of another app, stays.
@@ -739,20 +738,20 @@ mod tests {
         assert!(!again.goes(&taken));
         // Spelled otherwise by the watch folder that added it.
         let watched = PathBuf::from("shots/./Game 2026-11-28 09-05-02.jxr");
-        let mut captured: HashSet<PathBuf> = [comparable(&taken)].into();
+        let mut captured = vec![place(&taken)];
         let originals = Originals::of([&watched], true, false, false, &mut captured);
         assert!(originals.goes(&watched));
         // Keep the JPEG XR originals.
-        let mut captured: HashSet<PathBuf> = [comparable(&taken)].into();
+        let mut captured = vec![place(&taken)];
         let kept = Originals::of(&batch, true, true, false, &mut captured);
         assert!(!kept.goes(&taken));
         assert!(captured.is_empty());
         // Move originals to the Recycle Bin is for other files only.
-        let shots = Originals::of(&batch, true, false, true, &mut HashSet::new());
+        let shots = Originals::of(&batch, true, false, true, &mut Vec::new());
         assert!(!shots.goes(&there_before));
-        let files = Originals::of(&batch, false, false, true, &mut HashSet::new());
+        let files = Originals::of(&batch, false, false, true, &mut Vec::new());
         assert!(files.goes(&there_before));
-        let none = Originals::of(&batch, false, false, false, &mut HashSet::new());
+        let none = Originals::of(&batch, false, false, false, &mut Vec::new());
         assert!(!none.goes(&there_before));
     }
 

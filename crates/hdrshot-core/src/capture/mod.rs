@@ -204,17 +204,49 @@ impl Drop for Hotkey {
     }
 }
 
-/// Whether `path` is a screenshot hdrshot took: a JPEG XR file in `dir`,
-/// the screenshot folder, or a game's folder in it, as both are spelled.
-/// It reads only their text, as it runs each frame: for a decision that
-/// counts, see [`is_screenshot_at`].
-pub fn is_screenshot_in(path: &std::path::Path, dir: Option<&std::path::Path>) -> bool {
-    is_jxr(path) && dir.is_some_and(|dir| lexical(path).starts_with(lexical(dir)))
+/// A file or folder, looked up once, so that paths can then be compared
+/// with it from their text alone, on the window's thread, each frame or for
+/// each of thousands of files: by its [`lexical`] spelling and the one the
+/// system resolves it to, through links, junctions and mapped drives.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    typed: std::path::PathBuf,
+    lexical: std::path::PathBuf,
+    resolved: std::path::PathBuf,
 }
 
-/// [`is_screenshot_in`], however either is spelled: through links, a
-/// junction, a mapped drive or a short name too. It looks both up, so it
-/// isn't for each frame.
+impl Place {
+    /// `path`, looked up: not for the window's thread on each frame.
+    pub fn new(path: &std::path::Path) -> Self {
+        Self {
+            typed: path.to_path_buf(),
+            lexical: lexical(path),
+            resolved: comparable(path),
+        }
+    }
+
+    /// The path it was made of.
+    pub fn typed(&self) -> &std::path::Path {
+        &self.typed
+    }
+
+    /// Whether `path` is this file, as either spelling has it.
+    pub fn is(&self, path: &std::path::Path) -> bool {
+        let path = lexical(path);
+        path == self.lexical || path == self.resolved
+    }
+
+    /// Whether `path` is a screenshot hdrshot took, if this is the
+    /// screenshot folder: a JPEG XR file in it or a game's folder in it.
+    pub fn holds_screenshot(&self, path: &std::path::Path) -> bool {
+        let path = lexical(path);
+        is_jxr(&path) && (path.starts_with(&self.lexical) || path.starts_with(&self.resolved))
+    }
+}
+
+/// Whether `path` is a screenshot hdrshot took in `dir`, however either is
+/// spelled: through links, a junction, a mapped drive or a short name too.
+/// It looks both up: not for the window's thread.
 pub fn is_screenshot_at(path: &std::path::Path, dir: Option<&std::path::Path>) -> bool {
     is_jxr(path) && dir.is_some_and(|dir| comparable(path).starts_with(comparable(dir)))
 }
@@ -247,8 +279,11 @@ pub fn lexical(path: &std::path::Path) -> std::path::PathBuf {
 
 /// `path` spelled so that two spellings of one file are equal: as the
 /// system resolves it, as far as it exists, then as [`lexical`] spells it.
-/// It looks the path up.
+/// It looks the path up, which on a slow share takes long: not for the
+/// window's thread, but for once, as in [`Place::new`].
 pub fn comparable(path: &std::path::Path) -> std::path::PathBuf {
+    #[cfg(test)]
+    tests_paths::LOOKUPS.with(|n| n.set(n.get() + 1));
     fn resolved(path: &std::path::Path) -> std::path::PathBuf {
         if let Ok(full) = std::fs::canonicalize(path) {
             return std::path::PathBuf::from(without_verbatim(&full.to_string_lossy()).as_ref());
@@ -317,6 +352,32 @@ mod tests_paths {
     use super::*;
     use std::path::Path;
 
+    thread_local! {
+        /// Paths looked up, on this thread.
+        pub(super) static LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn a_place_looked_up_once_compares_any_number_of_files_without_lookups() {
+        let dir = std::env::temp_dir().join(format!("hdrshot-place-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        LOOKUPS.with(|n| n.set(0));
+        let folder = Place::new(&dir);
+        let shot = Place::new(&dir.join("Shot.jxr"));
+        let looked_up = LOOKUPS.with(std::cell::Cell::get);
+        let elsewhere = std::env::temp_dir().join("nas").join("photos");
+        for i in 0..1000 {
+            let file = elsewhere.join(format!("{i}.jxr"));
+            assert!(!folder.holds_screenshot(&file));
+            assert!(!shot.is(&file));
+        }
+        assert_eq!(LOOKUPS.with(std::cell::Cell::get), looked_up);
+        assert!(folder.holds_screenshot(&dir.join("Game").join("..").join("Shot.jxr")));
+        assert!(shot.is(&dir.join(".").join("Shot.jxr")));
+        assert!(!folder.holds_screenshot(&dir.join("Shot.png")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn resolved_windows_paths_read_as_typed() {
         assert_eq!(without_verbatim(r"\\?\C:\Users\me"), r"C:\Users\me");
@@ -337,10 +398,15 @@ mod tests_paths {
         let shot = dir.join("Game").join("..").join("Game").join("Shot.jxr");
         #[cfg(windows)]
         let shot = std::path::PathBuf::from(shot.to_string_lossy().to_uppercase());
-        for is in [is_screenshot_in, is_screenshot_at] {
-            assert!(is(&shot, Some(&dir)));
-            assert!(!is(&dir.join("..").join("Shot.jxr"), Some(&dir)));
-            assert!(!is(&dir.join("Shot.png"), Some(&dir)));
+        let folder = Place::new(&dir);
+        for path in [
+            &shot,
+            &dir.join("..").join("Shot.jxr"),
+            &dir.join("Shot.png"),
+        ] {
+            let screenshot = path == &shot;
+            assert_eq!(folder.holds_screenshot(path), screenshot, "{path:?}");
+            assert_eq!(is_screenshot_at(path, Some(&dir)), screenshot, "{path:?}");
         }
         assert_eq!(lexical(Path::new("a/./b/../c")), lexical(Path::new("a/c")));
         // A folder made after a first look is found.
@@ -376,8 +442,10 @@ mod tests_paths {
         std::fs::write(&shot, b"").unwrap();
         assert!(is_screenshot_at(&shot, Some(&real)));
         assert!(is_screenshot_at(&real.join("Shot.jxr"), Some(&link)));
-        // From the text alone, it can't tell.
-        assert!(!is_screenshot_in(&shot, Some(&real)));
+        // The folder looked up once: a file through the link is told from
+        // the folder's spellings, a file read as text.
+        assert!(Place::new(&link).holds_screenshot(&real.join("Shot.jxr")));
+        assert!(!Place::new(&real).holds_screenshot(&shot));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

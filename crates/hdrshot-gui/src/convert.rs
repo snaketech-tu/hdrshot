@@ -56,25 +56,27 @@ pub enum Originals {
 impl Originals {
     /// What happens to the originals of a batch of `files`. With
     /// `screenshots`, those in `captured`, the screenshots hdrshot just
-    /// took as [`hdrshot_core::capture::comparable`] spells them, go unless
-    /// kept, and leave `captured`: each is only in one
+    /// took, go unless kept, and leave `captured`: each is only in one
     /// batch, so converted again, even after a stopped batch, it stays.
+    /// Files are told by their text alone, not looked up.
     /// Other originals all go when `trash`.
     pub fn of<'a>(
         files: impl IntoIterator<Item = &'a PathBuf>,
         screenshots: bool,
         keep: bool,
         trash: bool,
-        captured: &mut std::collections::HashSet<PathBuf>,
+        captured: &mut Vec<hdrshot_core::capture::Place>,
     ) -> Self {
         if !screenshots {
             return if trash { Self::Trash } else { Self::Keep };
         }
-        let these: std::collections::HashSet<PathBuf> = files
-            .into_iter()
-            .filter(|p| captured.remove(&hdrshot_core::capture::comparable(p)))
-            .cloned()
-            .collect();
+        let mut these = std::collections::HashSet::new();
+        for file in files {
+            if let Some(at) = captured.iter().position(|shot| shot.is(file)) {
+                captured.swap_remove(at);
+                these.insert(file.clone());
+            }
+        }
         if keep || these.is_empty() {
             Self::Keep
         } else {

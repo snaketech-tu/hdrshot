@@ -64,9 +64,11 @@ pub(crate) struct Shots {
     titles: std::collections::HashMap<PathBuf, String>,
     /// The JPEG XR files of screenshots taken since hdrshot started that
     /// no batch has converted yet: the only originals it deletes.
-    captured: std::collections::HashSet<PathBuf>,
+    captured: Vec<Place>,
     /// The screenshot taken last since hdrshot started, for Ctrl+V.
     last: Option<LastShot>,
+    /// The screenshot folder, looked up once for each folder chosen.
+    folder: std::cell::RefCell<Option<Place>>,
 }
 
 /// The screenshot hdrshot took last since it started.
@@ -74,8 +76,8 @@ struct LastShot {
     /// When its JPEG XR was saved, as a copy kept in an originals folder
     /// says too.
     saved: std::time::SystemTime,
-    /// Its JPEG XR, as [`hdrshot_core::capture::comparable`] spells it.
-    jxr: PathBuf,
+    /// Its JPEG XR.
+    jxr: Place,
     /// The image made of it, once converted.
     made: Option<PathBuf>,
 }
@@ -84,14 +86,16 @@ impl LastShot {
     /// The file at `path` was converted to `made`; if it is this one, it
     /// is converted.
     fn converted(&mut self, path: &Path, made: &Path) {
-        if self.jxr == hdrshot_core::capture::comparable(path) {
+        if self.jxr.is(path) {
             self.made = Some(made.to_path_buf());
         }
     }
 
-    /// When it was saved and the image made of it, once converted.
+    /// When it was saved and the image made of it, once converted, while
+    /// that is there.
     fn converted_to(&self) -> Option<watching::Capture> {
-        Some((self.saved, self.made.clone()?))
+        let made = self.made.clone().filter(|made| made.exists())?;
+        Some((self.saved, made))
     }
 }
 
@@ -114,6 +118,7 @@ impl Default for Shots {
             titles: Default::default(),
             captured: Default::default(),
             last: None,
+            folder: Default::default(),
         }
     }
 }
@@ -128,15 +133,17 @@ impl App {
     }
 
     /// Whether `path` is a screenshot hdrshot took, which is converted with
-    /// the screenshot output.
+    /// the screenshot output. The folder is looked up once for each folder
+    /// chosen, the path not at all, so it suits each frame and each file of
+    /// a batch, and the settings and the batch agree.
     pub(crate) fn is_screenshot(&self, path: &Path) -> bool {
-        is_screenshot_in(path, self.screenshot_dir().as_deref())
-    }
-
-    /// [`App::is_screenshot`], however the path is spelled; it looks the
-    /// path up, so not for each frame.
-    pub(crate) fn is_screenshot_at(&self, path: &Path) -> bool {
-        hdrshot_core::capture::is_screenshot_at(path, self.screenshot_dir().as_deref())
+        let dir = self.screenshot_dir();
+        let stale = self.shots.folder.borrow().as_ref().map(Place::typed) != dir.as_deref();
+        if stale {
+            *self.shots.folder.borrow_mut() = dir.as_deref().map(Place::new);
+        }
+        let folder = self.shots.folder.borrow();
+        folder.as_ref().is_some_and(|f| f.holds_screenshot(path))
     }
 
     /// Notes that the file at `path` was converted to `made`: if it is the
@@ -149,7 +156,7 @@ impl App {
 
     /// The screenshots taken since hdrshot started that no batch has had
     /// yet.
-    pub(crate) fn captured_shots(&mut self) -> &mut std::collections::HashSet<PathBuf> {
+    pub(crate) fn captured_shots(&mut self) -> &mut Vec<Place> {
         &mut self.shots.captured
     }
 
@@ -270,11 +277,13 @@ impl App {
                     self.shots
                         .titles
                         .insert(shot.path.clone(), note.title.clone());
-                    (self.shots.captured).insert(hdrshot_core::capture::comparable(&shot.path));
+                    // Looked up once, compared then by text alone.
+                    let place = Place::new(&shot.path);
+                    self.shots.captured.push(place.clone());
                     let saved = std::fs::metadata(&shot.path).and_then(|m| m.modified());
                     self.shots.last = Some(LastShot {
                         saved: saved.unwrap_or_else(|_| std::time::SystemTime::now()),
-                        jxr: hdrshot_core::capture::comparable(&shot.path),
+                        jxr: place,
                         made: None,
                     });
                     // Once converted, a note names the files made. In the
@@ -286,10 +295,8 @@ impl App {
                     }
                     // A watch folder that holds it reports it already: the
                     // watch includes subfolders, such as a game's.
-                    let watched = self.watching.as_ref().is_some_and(|w| {
-                        let comparable = hdrshot_core::capture::comparable;
-                        comparable(&shot.path).starts_with(comparable(&w.dir))
-                    });
+                    let watched = (self.watching.as_ref())
+                        .is_some_and(|w| Place::new(&w.dir).holds_screenshot(&shot.path));
                     if !watched {
                         let _ = self.watched.0.send(shot.path);
                     }
@@ -523,7 +530,11 @@ impl App {
         // last, else, since it started, the newest image by its name.
         let converted = match &self.shots.last {
             Some(last) => last.converted_to(),
-            None => own.as_deref().and_then(crate::gallery::newest_made),
+            None => {
+                let options = self.shot_options();
+                own.as_deref()
+                    .and_then(|dir| crate::gallery::newest_made(dir, &options))
+            }
         };
         let text = match watching::recent_capture(own.as_deref(), converted, RECENT_CAPTURE) {
             Some(watching::Recent::Jxr(path)) => {
@@ -1018,9 +1029,7 @@ fn saved_note(shot: &screenshot::Shot, after: AfterShot, copy: CopyKind, convert
     }
 }
 
-/// Whether `path` is a JPEG XR file in `dir`, hdrshot's screenshot folder,
-/// or in a folder in it.
-use hdrshot_core::capture::is_screenshot_in;
+use hdrshot_core::capture::Place;
 
 #[cfg(test)]
 mod tests {
@@ -1157,28 +1166,36 @@ mod tests {
 
     #[test]
     fn the_last_screenshot_is_converted_once_its_batch_makes_its_image() {
-        let jxr = Path::new("shots").join("Game 2026-11-28 09-05-02.jxr");
+        let dir = std::env::temp_dir().join(format!("hdrshot-last-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let jxr = dir.join("Game 2026-11-28 09-05-02.jxr");
         let mut last = LastShot {
             saved: std::time::SystemTime::now(),
-            jxr: hdrshot_core::capture::comparable(&jxr),
+            jxr: Place::new(&jxr),
             made: None,
         };
         assert_eq!(last.converted_to(), None);
         // Another file converted.
-        let png = Path::new("shots").join("Game 2026-11-28 09-05-02_hdr.png");
+        let png = dir.join("Game 2026-11-28 09-05-02_hdr.png");
+        std::fs::write(&png, b"").unwrap();
         last.converted(Path::new("other.jxr"), Path::new("other_hdr.png"));
         assert_eq!(last.converted_to(), None);
         // This one, as the watch folder spelled it: named by its image.
-        let watched = Path::new("shots")
-            .join(".")
-            .join("Game 2026-11-28 09-05-02.jxr");
+        let watched = dir.join(".").join("Game 2026-11-28 09-05-02.jxr");
         last.converted(&watched, &png);
-        assert_eq!(last.converted_to(), Some((last.saved, png)));
+        assert_eq!(last.converted_to(), Some((last.saved, png.clone())));
+        // The image deleted since: nothing converted to name.
+        std::fs::remove_file(&png).unwrap();
+        assert_eq!(last.converted_to(), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn screenshots_are_jxr_files_in_the_folder() {
         let dir = Path::new("Pictures").join("hdrshot");
+        let is_screenshot_in = |path: &Path, dir: Option<&Path>| {
+            dir.is_some_and(|dir| Place::new(dir).holds_screenshot(path))
+        };
         let game = dir.join("Some Game").join("Some Game 2026-11-28.jxr");
         assert!(is_screenshot_in(&game, Some(&dir)));
         assert!(is_screenshot_in(&dir.join("shot.JXR"), Some(&dir)));

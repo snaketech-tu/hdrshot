@@ -1391,9 +1391,10 @@ fn given_options(args: impl IntoIterator<Item = std::ffi::OsString>) -> String {
 /// goes.
 #[derive(Default)]
 struct Captures {
-    /// Taken and not converted yet: kept until it is converted or fails,
-    /// however long the watch folder's events wait in line.
-    taken: HashSet<PathBuf>,
+    /// Taken and not converted yet, and when: kept until it is converted
+    /// or fails, or for [`Captures::WAIT`], as one deleted before the watch
+    /// folder reports it never is.
+    taken: std::collections::HashMap<PathBuf, Instant>,
     /// Files converted, not known to be taken by this run yet, and when.
     converted: std::collections::HashMap<PathBuf, Instant>,
 }
@@ -1405,12 +1406,16 @@ impl Captures {
     /// few, and a later screenshot of the same name isn't taken for one.
     const RACE: Duration = Duration::from_secs(5 * 60);
 
+    /// How long a screenshot taken may wait for the watch folder to
+    /// convert it, behind however many others.
+    const WAIT: Duration = Duration::from_secs(60 * 60);
+
     /// This run took the screenshot at `path`; whether it was converted
     /// already, so its original goes now.
     fn taken(&mut self, path: PathBuf, now: Instant) -> bool {
         self.forget_before(now);
         self.converted.remove(&path).is_some() || {
-            self.taken.insert(path);
+            self.taken.insert(path, now);
             false
         }
     }
@@ -1419,7 +1424,7 @@ impl Captures {
     /// screenshot, so its original goes now.
     fn converted(&mut self, path: PathBuf, now: Instant) -> bool {
         self.forget_before(now);
-        self.taken.remove(&path) || {
+        self.taken.remove(&path).is_some() || {
             self.converted.insert(path, now);
             false
         }
@@ -1432,7 +1437,10 @@ impl Captures {
     }
 
     fn forget_before(&mut self, now: Instant) {
-        (self.converted).retain(|_, at| now.saturating_duration_since(*at) < Self::RACE);
+        let within =
+            |limit| move |_: &PathBuf, at: &mut Instant| now.saturating_duration_since(*at) < limit;
+        self.converted.retain(within(Self::RACE));
+        self.taken.retain(within(Self::WAIT));
     }
 }
 
@@ -1807,6 +1815,16 @@ mod tests {
         let much_later = later + Captures::RACE * 10;
         assert!(!captures.converted(PathBuf::from("watched/x.jxr"), much_later));
         assert!(captures.converted(slow, much_later));
+        // Deleted before the watch folder reported it: forgotten in time.
+        let deleted = PathBuf::from("watched/deleted.jxr");
+        assert!(!captures.taken(deleted.clone(), much_later));
+        let next_day = much_later + Captures::WAIT;
+        assert!(!captures.converted(PathBuf::from("watched/y.jxr"), next_day));
+        assert!(
+            !captures.taken.contains_key(&deleted),
+            "{:?}",
+            captures.taken
+        );
         // Not converted: its original stays when the watch folder converts
         // it later.
         let failed = PathBuf::from("watched/failed.jxr");

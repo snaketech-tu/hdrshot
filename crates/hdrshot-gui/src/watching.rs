@@ -290,8 +290,22 @@ fn latest(
     max_age: std::time::Duration,
 ) -> Option<Recent> {
     let recent = |(time, _): &Capture| now.duration_since(*time).unwrap_or_default() <= max_age;
+    // A JPEG XR kept of hdrshot's own: its name is the image's, less its
+    // type.
+    let same = |jxr: &Path, made: &Path| {
+        let stem = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().into_owned());
+        let made = stem(made).map(|s| crate::gallery::split_type(&s).0.to_owned());
+        made.is_some() && stem(jxr) == made
+    };
+    // A name holds the time to the second: one in the same second counts
+    // as newer.
+    let second = std::time::Duration::from_secs(1);
     match (jxr.filter(recent), converted.filter(recent)) {
-        (Some((saved, _)), Some((taken, path))) if taken > saved => Some(Recent::Converted(path)),
+        (Some((saved, jxr)), Some((taken, path)))
+            if taken + second > saved && !same(&jxr, &path) =>
+        {
+            Some(Recent::Converted(path))
+        }
         (Some((_, path)), _) => Some(Recent::Jxr(path)),
         (None, Some((_, path))) => Some(Recent::Converted(path)),
         (None, None) => None,
@@ -398,8 +412,11 @@ mod tests {
         );
         // Since hdrshot started again, its own by the time in the image's
         // name, to the second: a JPEG XR kept of it was saved after, and
-        // is added; Game Bar's, older, isn't.
+        // is added; Game Bar's, older or in the same second, isn't.
         let named = (ago(20), PathBuf::from("hdrshot/Ours_hdr.png"));
+        let same_second = (ago(20) + Duration::from_millis(400), game_bar.1.clone());
+        let found = latest(Some(same_second), Some(named.clone()), now, max);
+        assert_eq!(found, converted(&named));
         let kept = (ago(20) + Duration::from_millis(400), kept.1);
         assert_eq!(
             latest(Some(kept.clone()), Some(named.clone()), now, max),

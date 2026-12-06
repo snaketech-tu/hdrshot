@@ -286,13 +286,14 @@ const TYPE_ENDINGS: [(&str, ImageKind); 3] = [
     ("_sdr", ImageKind::Sdr),
 ];
 
-/// The newest image made of a screenshot in `dir`, hdrshot's folder, as
-/// deep as it saves them, by the time in its name, not when it was written,
-/// as converting an old one again writes it anew; and that time.
-pub(crate) fn newest_made(dir: &Path) -> Option<(std::time::SystemTime, PathBuf)> {
-    let mut images = Vec::new();
-    walk(dir, MAX_DEPTH, &mut Vec::new(), &mut images);
-    let (stamp, image) = newest_by_name(images)?;
+/// The newest image made of a screenshot in `dir`, hdrshot's folder, or
+/// the output folder of `options`, by the time in its name, not when it was
+/// written, as converting an old one again writes it anew; and that time.
+pub(crate) fn newest_made(
+    dir: &Path,
+    options: &ConvertOptions,
+) -> Option<(std::time::SystemTime, PathBuf)> {
+    let (stamp, image) = newest_by_name(images_made(dir, options))?;
     let time = [
         stamp.year,
         stamp.month.into(),
@@ -302,6 +303,25 @@ pub(crate) fn newest_made(dir: &Path) -> Option<(std::time::SystemTime, PathBuf)
         stamp.second.into(),
     ];
     Some((hdrshot_core::capture::local_time(time)?, image))
+}
+
+/// The images in `dir`, as deep as screenshots are saved, and in the
+/// output folder of `options` if elsewhere, as [`scan`] finds them.
+fn images_made(dir: &Path, options: &ConvertOptions) -> Vec<PathBuf> {
+    let mut images = Vec::new();
+    walk(dir, MAX_DEPTH, &mut Vec::new(), &mut images);
+    if let Some(out) = options.output_dir.as_deref()
+        && !out.starts_with(dir)
+    {
+        let mut elsewhere = Vec::new();
+        walk(out, 1, &mut Vec::new(), &mut elsewhere);
+        images.extend(
+            elsewhere
+                .into_iter()
+                .filter(|image| !image.starts_with(dir)),
+        );
+    }
+    images
 }
 
 /// Of `images`, the one of the screenshot taken last, by their names.
@@ -319,7 +339,7 @@ fn newest_by_name(images: impl IntoIterator<Item = PathBuf>) -> Option<(Stamp, P
 
 /// The name of the screenshot an image named `stem` was made from, and
 /// what its ending says the image is.
-fn split_type(stem: &str) -> (&str, Option<ImageKind>) {
+pub(crate) fn split_type(stem: &str) -> (&str, Option<ImageKind>) {
     let mut name = stem;
     let mut kind = None;
     while let Some((rest, k)) = TYPE_ENDINGS
@@ -1972,6 +1992,25 @@ mod tests {
         assert_eq!(image, images[2]);
         assert_eq!((stamp.day, stamp.hour, stamp.second), (28, 9, 2));
         assert_eq!(newest_by_name([images[3].clone()]), None);
+    }
+
+    #[test]
+    fn images_made_are_also_in_an_output_folder_elsewhere() {
+        let dir = test_dir("gallery-made");
+        let out = test_dir("gallery-made-out");
+        let own = dir.join("Game 2026-11-27 10-00-00_hdr.png");
+        let away = out.join("hdr").join("Game 2026-11-28 09-05-02_hdr.png");
+        std::fs::create_dir_all(away.parent().unwrap()).unwrap();
+        std::fs::write(&own, b"").unwrap();
+        std::fs::write(&away, b"").unwrap();
+        let options = ConvertOptions {
+            output_dir: Some(out.clone()),
+            ..Default::default()
+        };
+        let (_, newest) = newest_by_name(images_made(&dir, &options)).unwrap();
+        assert_eq!(newest, away);
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&out).unwrap();
     }
 
     #[test]
