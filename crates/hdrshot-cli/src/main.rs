@@ -1389,8 +1389,8 @@ fn given_options(args: impl IntoIterator<Item = std::ffi::OsString>) -> String {
 /// comes second says it goes.
 #[derive(Default)]
 struct Captures {
-    /// Taken and not converted yet, while there.
-    taken: HashSet<PathBuf>,
+    /// Taken and not converted yet, and when, while there.
+    taken: std::collections::HashMap<PathBuf, Instant>,
     /// Files converted, not known to be taken by this run yet, and when.
     converted: std::collections::HashMap<PathBuf, Instant>,
 }
@@ -1408,7 +1408,7 @@ impl Captures {
         self.forget(now);
         let path = capture::lexical(path);
         self.converted.remove(&path).is_some() || {
-            self.taken.insert(path);
+            self.taken.insert(path, now);
             false
         }
     }
@@ -1418,7 +1418,7 @@ impl Captures {
     fn converted(&mut self, path: &Path, now: Instant) -> bool {
         self.forget(now);
         let path = capture::lexical(path);
-        self.taken.remove(&path) || {
+        self.taken.remove(&path).is_some() || {
             self.converted.insert(path, now);
             false
         }
@@ -1430,11 +1430,12 @@ impl Captures {
         self.taken.remove(&capture::lexical(path));
     }
 
-    /// Forgets files converted long ago, and screenshots taken that were
-    /// deleted before the watch folder converted them.
+    /// Forgets files converted long ago, and screenshots taken a while ago
+    /// that were deleted before the watch folder converted them.
     fn forget(&mut self, now: Instant) {
-        (self.converted).retain(|_, at| now.saturating_duration_since(*at) < Self::RACE);
-        self.taken.retain(|path| path.exists());
+        let recent = |at: &Instant| now.saturating_duration_since(*at) < Self::RACE;
+        self.converted.retain(|_, at| recent(at));
+        self.taken.retain(|path, at| recent(at) || path.exists());
     }
 }
 
@@ -1814,8 +1815,12 @@ mod tests {
             "{}",
             captures.converted.len()
         );
-        // Deleted before the watch folder converted it: forgotten.
+        // Deleted before the watch folder converted it: forgotten after a
+        // while, without looking before.
         assert!(!captures.converted(Path::new("watched/x.jxr"), later));
+        assert_eq!(captures.taken.len(), 1);
+        let after_a_while = later + Captures::RACE;
+        assert!(!captures.converted(Path::new("watched/y.jxr"), after_a_while));
         assert!(captures.taken.is_empty(), "{:?}", captures.taken);
         // Not converted: its original stays when the watch folder converts
         // it later.

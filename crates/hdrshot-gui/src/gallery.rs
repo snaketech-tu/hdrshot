@@ -293,6 +293,24 @@ const TYPE_ENDINGS: [(&str, ImageKind); 3] = [
     ("_sdr", ImageKind::Sdr),
 ];
 
+/// The newest image made of a screenshot in `dir`, or the output folder of
+/// `options` elsewhere, by the time in its name, and when that second
+/// starts. It looks through the folders: not for the window's thread.
+pub(crate) fn newest_made_in(
+    dir: &Path,
+    options: &ConvertOptions,
+) -> Option<(std::time::SystemTime, PathBuf)> {
+    let (taken, image) = newest_made(&scan(dir, options))?;
+    Some((taken.start()?, image))
+}
+
+/// When the second the name of `image`, made of a screenshot, holds
+/// starts.
+pub(crate) fn taken_from_name(image: &Path) -> Option<std::time::SystemTime> {
+    let stem = image.file_stem()?.to_str()?;
+    parse_stem(split_type(stem).0).taken?.start()
+}
+
 /// Of `shots`, the newest whose image was made, by the time in its name,
 /// not when it was written, as converting an old one again writes it anew;
 /// and the image.
@@ -690,13 +708,6 @@ impl Default for Gallery {
 }
 
 impl Gallery {
-    /// The newest image made of a screenshot that the last scan found, by
-    /// the time in its name, and when that second starts.
-    pub(crate) fn newest_made(&self) -> Option<(std::time::SystemTime, PathBuf)> {
-        let (taken, image) = newest_made(&self.shots)?;
-        Some((taken.start()?, image))
-    }
-
     /// Frees the thumbnails and stops decoding them; the list stays, to
     /// show right away the next time.
     pub(crate) fn close(&mut self) {

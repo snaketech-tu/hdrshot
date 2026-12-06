@@ -75,19 +75,15 @@ impl App {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(GATHER_SECONDS - quiet));
             return;
         }
-        let paths = once_each(std::mem::take(&mut self.waiting));
-        for path in &paths {
-            self.add_file(path.clone());
-        }
+        // A screenshot can come both from hdrshot and from a watch folder
+        // that holds it: it is added and converted once.
+        let paths = std::mem::take(&mut self.waiting);
+        let rows = self.add_files(paths);
         if !self.can_convert() {
             // Saving to a folder that isn't chosen yet; they wait in the list.
             return;
         }
-        let indices = paths
-            .iter()
-            .filter_map(|p| self.files.iter().position(|e| same_file(&e.path, p)))
-            .collect();
-        self.start_some(indices, ctx);
+        self.start_some(rows, ctx);
     }
 
     /// The pill in the header while the watch folder is on: a green dot
@@ -259,21 +255,6 @@ fn capture_folders_in(videos: &Path) -> Vec<CaptureFolder> {
     // Stable, so folders without screenshots keep their order.
     found.sort_by(|(a, _), (b, _)| b.cmp(a));
     found.into_iter().map(|(_, folder)| folder).collect()
-}
-
-/// Whether `a` and `b` are the same file by their text, however reported.
-pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
-    a == b || hdrshot_core::capture::lexical(a) == hdrshot_core::capture::lexical(b)
-}
-
-/// `paths` with each file once, however reported: a screenshot can come
-/// both from hdrshot and from a watch folder that holds it.
-fn once_each(paths: Vec<PathBuf>) -> Vec<PathBuf> {
-    let mut seen = std::collections::HashSet::new();
-    paths
-        .into_iter()
-        .filter(|p| seen.insert(hdrshot_core::capture::lexical(p)))
-        .collect()
 }
 
 /// The screenshot saved last, for Ctrl+V.
@@ -456,17 +437,6 @@ mod tests {
         let kept = (ago(20) + Duration::from_millis(400), kept.1);
         let found = latest(Some(kept.clone()), ours(Taken::InSecond(ago(20))), now, max);
         assert_eq!(found, jxr(&kept));
-    }
-
-    #[test]
-    fn a_file_reported_twice_is_converted_once() {
-        let shot = PathBuf::from("shots/Game 2026-11-28 09-05-02.jxr");
-        let reported = PathBuf::from("shots/./Game/../Game 2026-11-28 09-05-02.jxr");
-        let other = PathBuf::from("shots/Game 2026-11-28 09-05-03.jxr");
-        let paths = once_each(vec![shot.clone(), other.clone(), reported.clone()]);
-        assert_eq!(paths, [shot.clone(), other.clone()]);
-        assert!(same_file(&shot, &reported));
-        assert!(!same_file(&shot, &other));
     }
 
     #[test]

@@ -71,6 +71,22 @@ pub(crate) struct Shots {
     last: Option<LastShot>,
     /// The screenshot folder, as chosen and looked up once.
     folder: std::cell::RefCell<Option<(PathBuf, Folder)>>,
+    /// For Ctrl+V after a restart: the newest image made of a screenshot,
+    /// by the time in its name, when that second starts.
+    newest_made: Option<Made>,
+    /// The folder `newest_made` is of, and the scan finding it.
+    newest_scan: (Option<PathBuf>, Option<Receiver<Option<Made>>>),
+}
+
+/// An image made of a screenshot, and when the second its name holds
+/// starts.
+type Made = (std::time::SystemTime, PathBuf);
+
+/// Keeps in `newest` the newer of it and `found`, by time.
+fn newer(newest: &mut Option<Made>, found: Made) {
+    if newest.as_ref().is_none_or(|(time, _)| found.0 > *time) {
+        *newest = Some(found);
+    }
 }
 
 /// The screenshot hdrshot took last since it started.
@@ -121,6 +137,8 @@ impl Default for Shots {
             captured: Default::default(),
             last: None,
             folder: Default::default(),
+            newest_made: None,
+            newest_scan: (None, None),
         }
     }
 }
@@ -154,11 +172,42 @@ impl App {
     }
 
     /// Notes that the file at `path` was converted to `made`: if it is the
-    /// screenshot taken last, Ctrl+V says so.
+    /// screenshot taken last, or the newest, Ctrl+V says so.
     pub(crate) fn shot_converted(&mut self, path: &Path, made: &Path) {
         if let Some(last) = &mut self.shots.last {
             last.converted(path, made);
         }
+        if self.is_screenshot(path)
+            && let Some(start) = crate::gallery::taken_from_name(made)
+        {
+            newer(&mut self.shots.newest_made, (start, made.to_path_buf()));
+        }
+    }
+
+    /// Finds the newest image made of a screenshot in the background, when
+    /// hdrshot starts and when the screenshot folder changes.
+    pub(crate) fn sync_newest_made(&mut self) {
+        let dir = self.screenshot_dir();
+        if let Some(scan) = &self.shots.newest_scan.1
+            && let Ok(found) = scan.try_recv()
+        {
+            self.shots.newest_scan.1 = None;
+            if let Some(found) = found {
+                newer(&mut self.shots.newest_made, found);
+            }
+        }
+        if self.shots.newest_scan.0 == dir {
+            return;
+        }
+        self.shots.newest_made = None;
+        self.shots.newest_scan = (dir.clone(), None);
+        let Some(dir) = dir else { return };
+        let options = self.shot_options();
+        let (sender, receiver) = channel();
+        self.shots.newest_scan.1 = Some(receiver);
+        std::thread::spawn(move || {
+            let _ = sender.send(crate::gallery::newest_made_in(&dir, &options));
+        });
     }
 
     /// The screenshots taken since hdrshot started that no batch has had
@@ -536,7 +585,8 @@ impl App {
         // last, else, since it started, the newest image by its name.
         let converted = match &self.shots.last {
             Some(last) => last.converted_to(),
-            None => (self.gallery.newest_made())
+            None => (self.shots.newest_made.clone())
+                .filter(|(_, image)| image.exists())
                 .map(|(start, image)| (watching::Taken::InSecond(start), image)),
         };
         let text = match watching::recent_capture(own.as_deref(), converted, RECENT_CAPTURE) {
@@ -1165,6 +1215,22 @@ mod tests {
                 .starts_with("Saved a screenshot of Elden Ring. HDR is off")
         );
         assert!(note.warning);
+    }
+
+    #[test]
+    fn the_newest_image_made_stays_the_newest() {
+        let now = std::time::SystemTime::now();
+        let old = (
+            now - std::time::Duration::from_secs(60),
+            PathBuf::from("old_hdr.png"),
+        );
+        let new = (now, PathBuf::from("new_hdr.png"));
+        let mut newest = None;
+        newer(&mut newest, old.clone());
+        newer(&mut newest, new.clone());
+        // A scan finishing late with an older one doesn't replace it.
+        newer(&mut newest, old);
+        assert_eq!(newest, Some(new));
     }
 
     #[test]

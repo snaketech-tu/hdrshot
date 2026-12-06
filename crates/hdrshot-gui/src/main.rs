@@ -496,6 +496,7 @@ impl window::App for App {
         self.receive_opened(&ctx);
         self.sync_watch(&ctx);
         self.sync_screenshots(&ctx);
+        self.sync_newest_made();
         self.receive_watched(&ctx);
         self.sync_tray(&ctx);
         self.sync_gallery(&ctx);
