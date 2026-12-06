@@ -28,6 +28,12 @@ feature lives when it isn't a saved setting.
 | Output folder | `--output` | `save_to_folder`, `output_dir`, `recent_dirs` |
 | File names | `--name` | `type_suffix`, `custom_names`, `name_pattern` |
 | HDR and SDR subfolders | `--subfolders` | `subfolders` |
+| What gets saved for an image, without converting | `--dry-run` | "What gets saved" under Output and under Screenshots in Settings |
+| Format settings no output uses | A warning, e.g. for `--jpeg-quality` without an SDR JPEG | Shown only under the formats made |
+| Images that are only black | A warning, and `"black"` in `--json` | The row and the screenshot note say so |
+| Details for a bug report | `--diagnostics` | Copy diagnostics (also copied by Report a problem), Settings > General |
+| Whether a file is HDR, how, and its peak | `--info` | The line under the large preview |
+| Where each HDR format shows in HDR | `docs/desktop-app.md` table | Under the HDR format choice |
 | Largest output height | `--max-height` | Size, above the Convert button (for the session) |
 | Limit HDR peak | `--hdr-peak` | Fine-tuning (for the session) |
 | SDR white | `--sdr-white` | Fine-tuning (for the session) |
@@ -40,7 +46,8 @@ feature lives when it isn't a saved setting.
 | Replace originals (Recycle Bin) | `--trash-originals` | `trash_originals` |
 | Copy for Discord | `--copy` | `copy_to_clipboard`, Copy for Discord button |
 | Copy a smaller version | `--copy-small` | Copy a smaller version button |
-| Show the result in its folder | `--reveal` | Show in folder (row menu), `after_screenshot` |
+| Copy the saved file as it is | `--copy-file` | `copy_kind` (Copy gives), the arrow next to a Copy button, Copy HDR image and Copy SDR image (right-click menu) |
+| Show the result in its folder | `--reveal` | Show in folder (row menu), `after_shot` |
 | Watch folder | `--watch` | `watch`, `watch_dir` |
 
 ## Screenshots (Windows)
@@ -57,10 +64,11 @@ feature lives when it isn't a saved setting.
 | Screenshot folder | `--screenshot-dir` | `screenshot_dir` |
 | A folder per game | `--no-game-folders` | `screenshot_game_folders` |
 | A folder per month | `--month-folders` | `screenshot_month_folders` |
+| Keep screenshots' JPEG XR originals, in an "originals" subfolder (otherwise moved to the Recycle Bin once converted) | `--keep-originals` | `keep_originals` |
 | Screenshot output | `--screenshot-output` | `screenshot_mode` |
 | Screenshot HDR format | `--screenshot-format` | `screenshot_hdr_format` |
 | Screenshot SDR format | `--screenshot-sdr-format` | `screenshot_sdr_format` |
-| Afterwards: copy, open the folder, nothing | `--copy`, `--copy-small`, `--reveal` | `after_screenshot` |
+| Afterwards: copy, open the folder, nothing | `--copy`, `--copy-small`, `--reveal` | `after_shot` |
 | Shutter sound | `--shutter-sound` | `shutter_sound` |
 | HDR off warning | Printed | Toast or notification |
 
@@ -79,6 +87,7 @@ terminal.
 | Window place and size | None | `window` | No window on the command line |
 | Screenshots gallery | None | `view` | The screenshot folder holds the files |
 | Tips and welcome card | None | `hidden_tips` | No window on the command line |
+| First-run setup (what Copy gives, which folder to watch) | None: `--copy`, `--copy-file` and `--watch` set the same | `setup` | No window on the command line |
 | Keep running in the tray | `--watch`, `--shortcuts` keep running | `tray`, `tray_note_shown` | |
 | Start with Windows | None | `start_with_windows` | Start the CLI from Task Scheduler instead |
 | Notifications in the background | None | `notify` | The CLI prints instead |

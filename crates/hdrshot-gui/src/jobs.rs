@@ -31,6 +31,7 @@ impl App {
             max_height: self.max_height,
             existing,
             keep_date: self.settings.keep_date,
+            originals_folder: false,
         }
     }
 
@@ -53,7 +54,7 @@ impl App {
     }
 
     pub(crate) fn can_convert(&self) -> bool {
-        !self.files.is_empty()
+        self.files.iter().any(|e| !e.original_gone)
             && !self.running()
             && self.asking.is_none()
             && !self.settings.save_folder_missing()
@@ -74,6 +75,8 @@ impl App {
     /// batch of their own once the others are done. That holds whenever
     /// they are converted, also again or from the list's menu.
     pub(crate) fn start_some(&mut self, mut indices: Vec<usize>, ctx: &egui::Context) {
+        // Rows whose original is gone stand for an image already made.
+        indices.retain(|&i| !self.files[i].original_gone);
         let (shots, others): (Vec<usize>, Vec<usize>) = indices
             .iter()
             .partition(|&&i| self.is_screenshot(&self.files[i].path));
@@ -173,20 +176,28 @@ impl App {
         // on the clipboard.
         let keep_clipboard = std::mem::take(&mut self.keep_clipboard);
         let copy = if screenshots {
-            self.settings.after_screenshot() == AfterShot::Copy && !keep_clipboard
+            self.settings.after_shot == AfterShot::Copy && !keep_clipboard
         } else {
             self.settings.copy_to_clipboard
         };
         self.batch.copies = copy;
-        let clipboard = copy.then(|| self.clipboard.clone());
-        // The gallery, Ctrl+V and Convert again need the JPEG XR files of
-        // hdrshot's own screenshots, so those are never moved away.
-        let trash = self.settings.trash_originals && !screenshots;
+        let clipboard = copy.then(|| (self.clipboard.clone(), self.settings.copy_kind));
+        // The JPEG XR files of screenshots hdrshot just took go to the
+        // Recycle Bin, unless they are to be kept. Each is only in one
+        // batch: converted again, even after a stopped batch, it stays.
+        // Other originals go to the Recycle Bin when asked to.
+        let originals = Originals::of(
+            files.iter().map(|(_, path)| path),
+            screenshots,
+            self.settings.keep_originals,
+            self.settings.trash_originals,
+            self.captured_shots(),
+        );
         self.job = Some(Job::start(
             files,
             self.batch_options(existing, screenshots),
             clipboard,
-            trash,
+            originals,
             ctx.clone(),
         ));
     }
@@ -194,17 +205,26 @@ impl App {
     pub(crate) fn poll_job(&mut self, ctx: &egui::Context) {
         let Some(job) = self.job.take() else { return };
         let mut done = false;
+        let mut copied_message = None;
         let now = ctx.input(|i| i.time);
         while let Ok(event) = job.events.try_recv() {
             match event {
                 Event::Started(i) => self.files[i].status = Status::Converting,
                 Event::Finished(i, result) => {
                     let entry = &mut self.files[i];
+                    let made = result
+                        .as_ref()
+                        .ok()
+                        .and_then(|o| o.hdr.as_ref().or(o.sdr.as_ref()));
+                    let converted = made.map(|made| (entry.path.clone(), made.clone()));
                     entry.status = match result {
                         Ok(outputs) => {
                             let (saved, bytes) = saved_summary(&outputs);
                             entry.saved = saved;
                             self.batch.bytes += bytes;
+                            self.batch
+                                .results
+                                .push((entry.path.clone(), outputs.clone()));
                             if outputs.hdr.is_none() && outputs.sdr.is_none() {
                                 self.batch.skipped += 1;
                             } else {
@@ -221,31 +241,51 @@ impl App {
                     };
                     self.batch.done += 1;
                     self.batch.last_finished = now;
+                    if let Some((path, made)) = converted {
+                        self.shot_converted(&path, &made);
+                    }
                 }
-                Event::Trashed(i, result) => match result {
-                    Ok(()) => self.batch.trashed += 1,
-                    Err(e) => self
-                        .batch
-                        .trash_errors
-                        .push(format!("{}: {e}", self.files[i].path.display())),
-                },
+                Event::Trashed(i, why, result) => {
+                    let entry = &mut self.files[i];
+                    let gone = self.batch.original_moved(&entry.path, why, result);
+                    if gone {
+                        let latest = self.last_converted.as_ref() == Some(&entry.path);
+                        entry.lose_original();
+                        if latest {
+                            self.last_converted = Some(entry.path.clone());
+                        }
+                    }
+                }
                 Event::Done(copied) => {
                     done = true;
                     if let Some(copied) = copied {
                         self.shot_copied_note(&copied, ctx);
-                        self.copied_ui(copied, ctx);
+                        // A screenshot's note names the copy with its files.
+                        let named = self.batch.screenshots
+                            && copied.too_big.is_none()
+                            && self.batch.outcome() == Outcome::Done;
+                        if named {
+                            copied_message = Some(copied.message);
+                        } else {
+                            self.copied_ui(copied, ctx);
+                        }
                     }
                 }
             }
         }
         if done {
             self.batch.stopped = job.is_cancelled();
+            // The Screenshots view shows the images made, and a screenshot
+            // whose JPEG XR was deleted by its image.
+            if self.batch.screenshots {
+                self.rescan_gallery(ctx);
+            }
             // A screenshot's capture was announced already, and its
             // folder is wanted only once it has gone well.
             let quiet = self.batch.screenshots && self.batch.outcome() != Outcome::Problem;
             if self.batch.screenshots
                 && !self.batch.stopped
-                && self.settings.after_screenshot() == AfterShot::Reveal
+                && self.settings.after_shot == AfterShot::Reveal
                 && let Some(output) = &self.batch.last_output
             {
                 show_in_folder(output);
@@ -260,6 +300,9 @@ impl App {
             self.banner = true;
             if !quiet {
                 self.notify_batch(ctx);
+                self.forget_screenshot_notes();
+            } else if !self.batch.stopped {
+                self.screenshot_files_note(copied_message, ctx);
             }
             self.start_deferred(ctx);
         } else {
@@ -400,6 +443,9 @@ pub(crate) struct Batch {
     pub(crate) last_output: Option<PathBuf>,
     /// Whether the batch puts its last image on the clipboard.
     pub(crate) copies: bool,
+    /// Each original converted and the files made from it, to name them
+    /// once a screenshot is saved.
+    pub(crate) results: Vec<(PathBuf, Outputs)>,
 }
 
 /// How a batch went, for the banner's icon.
@@ -411,6 +457,43 @@ pub(crate) enum Outcome {
 }
 
 impl Batch {
+    /// Notes that the original at `path` went to the Recycle Bin, as `why`
+    /// says, or why it couldn't; whether it went. Only originals moved
+    /// because asked to count in the summary.
+    pub(crate) fn original_moved(
+        &mut self,
+        path: &Path,
+        why: Moved,
+        result: Result<(), String>,
+    ) -> bool {
+        match result {
+            Ok(()) => {
+                if why == Moved::Asked {
+                    self.trashed += 1;
+                }
+                true
+            }
+            Err(e) => {
+                self.trash_errors.push(format!("{}: {e}", path.display()));
+                false
+            }
+        }
+    }
+
+    /// The notification's title: one image, as from the watch folder, by
+    /// the name of the file converted.
+    pub(crate) fn notification_title(&self) -> String {
+        let one = self
+            .results
+            .last()
+            .and_then(|(path, _)| path.file_name())
+            .filter(|_| self.total == 1 && self.written() == 1);
+        match one {
+            Some(name) => format!("Converted {}", name.to_string_lossy()),
+            None => self.title(),
+        }
+    }
+
     /// Files written, at least partly.
     pub(crate) fn written(&self) -> usize {
         self.done - self.failed - self.skipped
@@ -583,6 +666,100 @@ pub(crate) fn existing_outputs<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_screenshots_go_to_the_recycle_bin_without_a_word() {
+        let shot = Path::new("shots/Game 2026-11-28 09-05-02.jxr");
+        let mut batch = Batch {
+            total: 1,
+            done: 1,
+            screenshots: true,
+            ..Default::default()
+        };
+        assert!(batch.original_moved(shot, Moved::Captured, Ok(())));
+        assert_eq!(batch.trashed, 0);
+        assert!(
+            !batch.details().contains(RECYCLE_BIN),
+            "{}",
+            batch.details()
+        );
+        // Asked to, it is said.
+        assert!(batch.original_moved(shot, Moved::Asked, Ok(())));
+        assert!(
+            batch
+                .details()
+                .contains(&format!("1 original moved to the {RECYCLE_BIN}"))
+        );
+        // A failure says where it was going, also for a screenshot.
+        assert!(!batch.original_moved(shot, Moved::Captured, Err("in use".into())));
+        assert!(
+            batch
+                .details()
+                .contains(&format!("Couldn't move 1 original to the {RECYCLE_BIN}")),
+            "{}",
+            batch.details()
+        );
+        assert!(!batch.details().contains("delete"));
+    }
+
+    #[test]
+    fn notification_names_the_file_converted() {
+        let input = PathBuf::from("photos/photo.jxr");
+        let batch = Batch {
+            total: 1,
+            done: 1,
+            results: vec![(
+                input,
+                Outputs {
+                    hdr: Some(PathBuf::from("photos/photo_hdr.png")),
+                    ..Outputs::default()
+                },
+            )],
+            ..Default::default()
+        };
+        // Also once the row stands for its image, its original gone.
+        assert_eq!(batch.notification_title(), "Converted photo.jxr");
+    }
+
+    #[test]
+    fn only_screenshots_hdrshot_just_took_go() {
+        let taken = PathBuf::from("shots/Game 2026-11-28 09-05-02.jxr");
+        let there_before = PathBuf::from("shots/Game 2026-11-27 10-00-00.jxr");
+        let batch = [taken.clone(), there_before.clone()];
+        let place = hdrshot_core::capture::lexical;
+        let mut captured = [place(&taken)].into();
+        let originals = Originals::of(&batch, true, false, false, &mut captured);
+        assert!(originals.goes(&taken));
+        // Another screenshot in the folder, or one of another app, stays.
+        assert!(!originals.goes(&there_before));
+        // Converted again, after a stopped batch too, it stays.
+        assert!(captured.is_empty());
+        let again = Originals::of(&batch, true, false, false, &mut captured);
+        assert!(!again.goes(&taken));
+        // Spelled otherwise by the watch folder that added it.
+        let watched = PathBuf::from("shots/./Game 2026-11-28 09-05-02.jxr");
+        let mut captured = [place(&taken)].into();
+        let originals = Originals::of([&watched], true, false, false, &mut captured);
+        assert!(originals.goes(&watched));
+        // Spelled so it may be another file, as through a link: not sure,
+        // so it stays.
+        let linked = PathBuf::from("linked/Game 2026-11-28 09-05-02.jxr");
+        let mut captured = [place(&taken)].into();
+        let originals = Originals::of([&linked], true, false, false, &mut captured);
+        assert!(!originals.goes(&linked));
+        // Keep the JPEG XR originals.
+        let mut captured = [place(&taken)].into();
+        let kept = Originals::of(&batch, true, true, false, &mut captured);
+        assert!(!kept.goes(&taken));
+        assert!(captured.is_empty());
+        // Move originals to the Recycle Bin is for other files only.
+        let shots = Originals::of(&batch, true, false, true, &mut Default::default());
+        assert!(!shots.goes(&there_before));
+        let files = Originals::of(&batch, false, false, true, &mut Default::default());
+        assert!(files.goes(&there_before));
+        let none = Originals::of(&batch, false, false, false, &mut Default::default());
+        assert!(!none.goes(&there_before));
+    }
 
     #[test]
     fn banner_sums_up_the_batch() {

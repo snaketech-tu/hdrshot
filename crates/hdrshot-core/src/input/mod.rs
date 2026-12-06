@@ -97,6 +97,17 @@ impl InputFormat {
         }
     }
 
+    /// The file format's name alone, such as "PNG", for a file that may
+    /// be HDR or SDR.
+    pub fn container(self) -> &'static str {
+        match self {
+            Self::Png => "PNG",
+            Self::Jpeg => "JPEG",
+            Self::Avif => "AVIF",
+            other => other.name(),
+        }
+    }
+
     /// The format a file name's extension suggests.
     pub fn from_path(path: &Path) -> Option<Self> {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
@@ -128,6 +139,12 @@ impl InputFormat {
             None
         }
     }
+}
+
+/// Whether the ISOBMFF file (AVIF, HEIF) in `bytes` lists `brand`, such as
+/// `tmap` for a gain map.
+pub fn has_brand(bytes: &[u8], brand: &[u8; 4]) -> bool {
+    isobmff::brands(bytes).iter().any(|b| b == brand)
 }
 
 /// Whether `path` has the extension of a format that can be converted.
@@ -227,9 +244,48 @@ pub fn decode(bytes: &[u8], options: &InputOptions) -> Result<ScRgbImage> {
     }
 }
 
+/// Decodes an image file's bytes as [`decode`] does, and an SDR PNG or
+/// JPEG, such as hdrshot's SDR images, as the SDR picture it is, to show
+/// it.
+pub fn decode_to_show(bytes: &[u8], options: &InputOptions) -> Result<ScRgbImage> {
+    match decode(bytes, options) {
+        Err(e @ Error::NotHdr(_)) => match InputFormat::sniff(bytes) {
+            Some(InputFormat::Png) => png::decode_sdr(bytes),
+            Some(InputFormat::Jpeg) => jpeg::decode_sdr(bytes),
+            _ => Err(e),
+        },
+        decoded => decoded,
+    }
+}
+
+/// Whether the JPEG file at `path` has a gain map, as Ultra HDR JPEGs do,
+/// so it shows in HDR; read from the start of the file.
+pub fn is_ultra_hdr_jpeg(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(256 * 1024).read_to_end(&mut head))
+        .is_ok_and(|_| jpeg::is_ultra_hdr(&head))
+}
+
 /// Reads and decodes an image file.
 pub fn decode_file(path: &Path, options: &InputOptions) -> Result<ScRgbImage> {
     decode(&std::fs::read(path)?, options)
+}
+
+/// The width and height an image file's header gives, for formats whose
+/// header is in `bytes`.
+pub(crate) fn header_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    match InputFormat::sniff(bytes)? {
+        InputFormat::Png => png::dimensions(bytes),
+        InputFormat::Radiance => radiance::dimensions(bytes),
+        InputFormat::Jxl => jxl::dimensions(bytes),
+        InputFormat::Jpeg => jpeg::dimensions(bytes),
+        InputFormat::Heif => heif::dimensions(bytes),
+        #[cfg(not(target_arch = "wasm32"))]
+        InputFormat::Avif => avif::dimensions(bytes),
+        _ => None,
+    }
 }
 
 /// An image file's width and height, read without decoding the pixels
@@ -396,6 +452,32 @@ impl Orientation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sdr_images_made_show_as_sdr() {
+        let shot = include_bytes!("../../tests/fixtures/hdr64.jxr");
+        for sdr_format in [
+            crate::SdrFormat::Png,
+            crate::SdrFormat::Jpeg { quality: 90 },
+        ] {
+            let options = crate::ConvertOptions {
+                mode: crate::OutputMode::Sdr,
+                sdr_format,
+                ..Default::default()
+            };
+            let sdr = crate::convert_bytes(shot, &options).unwrap().sdr.unwrap();
+            // Not an input to convert...
+            assert!(matches!(
+                decode(&sdr, &InputOptions::default()),
+                Err(Error::NotHdr(_))
+            ));
+            // ...but a picture to show.
+            let image = decode_to_show(&sdr, &InputOptions::default()).unwrap();
+            assert!(!image.hdr, "{sdr_format:?}");
+            assert_eq!((image.width, image.height), (64, 64), "{sdr_format:?}");
+            assert!(image.pixels.iter().any(|p| p[0] > 0.0), "{sdr_format:?}");
+        }
+    }
 
     #[test]
     fn formats_by_extension_and_content() {

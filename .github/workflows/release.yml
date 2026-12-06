@@ -9,8 +9,6 @@ name: Release
 # File names carry no version, so releases/latest/download/<name> always
 # points at the newest build:
 #   hdrshot.exe, hdrshot-cli.exe          Windows app and CLI, ready to run
-#   hdrshot-gui.exe                       the Windows app again, for the
-#                                         Update button of 2.1.0 and older
 #   hdrshot-gui-macos.dmg                 macOS app, drag to Applications
 #   hdrshot-cli-macos.tar.gz              macOS CLI, completions, man page
 #   hdrshot-gui-linux-x64.tar.gz          Linux app, .desktop file, icon
@@ -68,11 +66,9 @@ jobs:
         run: |
           cargo build --release --locked --workspace
           mkdir out
-          # Windows users expect hdrshot.exe to be the app. Versions up to
-          # 2.1.0 update themselves from hdrshot-gui.exe, so it is there too.
+          # Windows users expect hdrshot.exe to be the app.
           cp target/release/hdrshot-gui.exe out/hdrshot.exe
           cp target/release/hdrshot.exe out/hdrshot-cli.exe
-          cp target/release/hdrshot-gui.exe out/
 
       - name: Build (macOS)
         if: runner.os == 'macOS'
@@ -152,6 +148,27 @@ jobs:
                 <key>LSHandlerRank</key><string>Alternate</string>
                 <key>LSItemContentTypes</key>
                 <array><string>public.heic</string><string>public.heif</string></array>
+              </dict>
+              <dict>
+                <key>CFBundleTypeName</key><string>AVIF image</string>
+                <key>CFBundleTypeRole</key><string>Viewer</string>
+                <key>LSHandlerRank</key><string>Alternate</string>
+                <key>LSItemContentTypes</key>
+                <array><string>public.avif</string></array>
+              </dict>
+              <dict>
+                <key>CFBundleTypeName</key><string>PNG image</string>
+                <key>CFBundleTypeRole</key><string>Viewer</string>
+                <key>LSHandlerRank</key><string>Alternate</string>
+                <key>LSItemContentTypes</key>
+                <array><string>public.png</string></array>
+              </dict>
+              <dict>
+                <key>CFBundleTypeName</key><string>JPEG image</string>
+                <key>CFBundleTypeRole</key><string>Viewer</string>
+                <key>LSHandlerRank</key><string>Alternate</string>
+                <key>LSItemContentTypes</key>
+                <array><string>public.jpeg</string></array>
               </dict>
             </array>
             <key>UTImportedTypeDeclarations</key>
@@ -271,7 +288,7 @@ jobs:
         run: |
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
-          test "$(wc -l < SHA256SUMS.txt)" -eq 7
+          test "$(wc -l < SHA256SUMS.txt)" -eq 6
       - name: Release notes from CHANGELOG.md
         if: github.event_name != 'pull_request'
         run: |

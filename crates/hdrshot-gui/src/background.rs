@@ -104,17 +104,10 @@ impl App {
         if !background || !self.settings.notify || self.batch.outcome() == Outcome::Nothing {
             return;
         }
-        // One image, as from the watch folder, is named.
-        let name = self
-            .last_converted
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .filter(|_| self.batch.total == 1 && self.batch.written() == 1);
-        let title = match name {
-            Some(name) => format!("Converted {}", name.to_string_lossy()),
-            None => self.batch.title(),
-        };
-        tray.notify(&title, &self.batch.details().replace(" · ", "\n"));
+        tray.notify(
+            &self.batch.notification_title(),
+            &self.batch.details().replace(" · ", "\n"),
+        );
     }
 
     /// Registers or removes the start at sign-in to match the setting.
@@ -138,18 +131,21 @@ impl App {
         let ctx = ui.ctx().clone();
         let s = &mut self.settings;
         theme::row_label(ui, "Tray");
-        if ui
-            .checkbox(
-                &mut s.tray,
-                "Keep running in the tray when the window is closed",
-            )
-            .on_hover_text(
-                "Closing the window leaves hdrshot in the notification area (the \
-                 system tray), where it keeps watching the watch folder. Click its \
-                 icon to open the window again; right-click it to pause watching or \
-                 quit.",
-            )
-            .changed()
+        if theme::explained(
+            ui,
+            "Closing the window leaves hdrshot in the notification area (the \
+             system tray), where it keeps watching the watch folder. Click its \
+             icon to open the window again; right-click it to pause watching or \
+             quit.",
+            |ui| {
+                theme::checkbox(
+                    ui,
+                    &mut s.tray,
+                    "Keep running in the tray when the window is closed",
+                )
+            },
+        )
+        .changed()
             && !s.tray
             && s.start_with_windows
         {
@@ -164,19 +160,21 @@ impl App {
         let tray = s.tray;
         if startup::SUPPORTED {
             theme::row_label(ui, "Startup");
-            let response = ui
-                .add_enabled(
-                    tray,
-                    egui::Checkbox::new(
-                        &mut s.start_with_windows,
-                        "Start with Windows, in the tray",
-                    ),
-                )
-                .on_hover_text(
-                    "Start hdrshot in the tray when you sign in to Windows, so new \
-                     screenshots are converted without opening it first",
-                )
-                .on_disabled_hover_text("Turn on Keep running in the tray first");
+            let response = theme::explained(
+                ui,
+                "Start hdrshot in the tray when you sign in to Windows, so new \
+                 screenshots are converted without opening it first",
+                |ui| {
+                    ui.add_enabled(
+                        tray,
+                        theme::checkbox_widget(
+                            &mut s.start_with_windows,
+                            "Start with Windows, in the tray",
+                        ),
+                    )
+                },
+            )
+            .on_disabled_hover_text("Turn on Keep running in the tray first");
             if response.changed() {
                 self.apply_start_with_windows(&ctx);
             }
@@ -185,16 +183,19 @@ impl App {
 
         let s = &mut self.settings;
         theme::row_label(ui, "Notifications");
-        ui.add_enabled(
-            tray,
-            egui::Checkbox::new(
-                &mut s.notify,
-                "Notify when images are converted in the background",
-            ),
-        )
-        .on_hover_text(
+        theme::explained(
+            ui,
             "When images are converted while the window is closed or behind \
              other windows, say so with a notification. Click it to open hdrshot.",
+            |ui| {
+                ui.add_enabled(
+                    tray,
+                    theme::checkbox_widget(
+                        &mut s.notify,
+                        "Notify when images are converted in the background",
+                    ),
+                )
+            },
         )
         .on_disabled_hover_text("Turn on Keep running in the tray first");
         ui.end_row();

@@ -50,7 +50,13 @@ body:
       label: Output format and viewer
       description: For example HDR PNG viewed in Windows Photos, or AVIF in Chrome. Only if the problem is about how a result looks.
   - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: In the desktop app, Settings > Feedback > Copy diagnostics (Report a problem copies them too), then paste here. On the command line, `hdrshot --diagnostics`. They hold the version, the system, each screen's HDR state, your settings and how the last screenshots went; no images or folder names.
+      render: text
+  - type: textarea
     id: files
     attributes:
       label: Files
-      description: If you can, attach the original image (zip it first, GitHub doesn't accept .jxr) or link to it, and a screenshot of the problem.
+      description: Attach the file you saw the problem with and its original (zip them first, GitHub doesn't accept .jxr), or link to them. In the app, Show in folder on the image's row or in Screenshots finds them. If the problem is that a viewer shows SDR, `hdrshot --info <file>` or the line under the app's large preview says whether the file is HDR.

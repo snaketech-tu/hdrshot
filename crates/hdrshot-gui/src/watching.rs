@@ -16,6 +16,8 @@ const GATHER_SECONDS: f64 = 0.4;
 /// The folder being watched and its watch.
 pub(crate) struct Watching {
     pub(crate) dir: PathBuf,
+    /// `dir`, looked up once.
+    pub(crate) folder: hdrshot_core::capture::Folder,
     _watch: FolderWatch,
 }
 
@@ -39,7 +41,14 @@ impl App {
             let _ = sender.send(path);
             repaint.request_repaint();
         }) {
-            Ok(watch) => self.watching = Some(Watching { dir, _watch: watch }),
+            Ok(watch) => {
+                let folder = hdrshot_core::capture::Folder::new(&dir);
+                self.watching = Some(Watching {
+                    dir,
+                    folder,
+                    _watch: watch,
+                });
+            }
             Err(e) => {
                 self.settings.watch = false;
                 self.show_toast(format!("Can't watch {}: {e}", dir.display()), ctx);
@@ -66,19 +75,15 @@ impl App {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(GATHER_SECONDS - quiet));
             return;
         }
+        // A screenshot can come both from hdrshot and from a watch folder
+        // that holds it: it is added and converted once.
         let paths = std::mem::take(&mut self.waiting);
-        for path in &paths {
-            self.add_file(path.clone());
-        }
+        let rows = self.add_files(paths);
         if !self.can_convert() {
             // Saving to a folder that isn't chosen yet; they wait in the list.
             return;
         }
-        let indices = paths
-            .iter()
-            .filter_map(|p| self.files.iter().position(|e| &e.path == p))
-            .collect();
-        self.start_some(indices, ctx);
+        self.start_some(rows, ctx);
     }
 
     /// The pill in the header while the watch folder is on: a green dot
@@ -151,22 +156,22 @@ impl App {
     /// screenshot folders found and any other folder.
     pub(crate) fn watch_ui(&mut self, ui: &mut egui::Ui) {
         let s = &mut self.settings;
+        let hint = format!(
+            "Convert each image saved to this folder or its subfolders from now \
+             on, such as a new Game Bar or NVIDIA app screenshot, with these \
+             settings. Images already in it are left alone. Works while hdrshot \
+             is open{}.",
+            if tray::SUPPORTED {
+                ", or running in the tray (see Background)"
+            } else {
+                ""
+            }
+        );
         ui.horizontal(|ui| {
             ui.add_enabled(
                 s.watch_dir.is_some(),
-                egui::Checkbox::new(&mut s.watch, "Convert new images saved in"),
+                theme::checkbox_widget(&mut s.watch, "Convert new images saved in"),
             )
-            .on_hover_text(format!(
-                "Convert each image saved to this folder or its subfolders from now \
-                 on, such as a new Game Bar or NVIDIA app screenshot, with these \
-                 settings. Images already in it are left alone. Works while hdrshot \
-                 is open{}.",
-                if tray::SUPPORTED {
-                    ", or running in the tray (see Background)"
-                } else {
-                    ""
-                }
-            ))
             .on_disabled_hover_text("Choose a folder to watch first");
             let label = match &s.watch_dir {
                 Some(dir) => dir.display().to_string(),
@@ -174,7 +179,8 @@ impl App {
             };
             egui::ComboBox::from_id_salt("watch folder")
                 .selected_text(label)
-                .width(ui.available_width().min(300.0))
+                // Room left for the explanation's icon after it.
+                .width((ui.available_width() - 28.0).clamp(80.0, 300.0))
                 .truncate()
                 .show_ui(ui, |ui| {
                     for folder in capture_folders() {
@@ -202,6 +208,7 @@ impl App {
                         }
                     }
                 });
+            theme::info_icon(ui, &hint);
         });
     }
 }
@@ -250,22 +257,87 @@ fn capture_folders_in(videos: &Path) -> Vec<CaptureFolder> {
     found.into_iter().map(|(_, folder)| folder).collect()
 }
 
-/// The newest `.jxr` screenshot saved in the last `max_age` in the
-/// screenshot folders on this computer or in `own`, hdrshot's, including
-/// its folders per game.
-pub(crate) fn recent_capture(own: Option<&Path>, max_age: std::time::Duration) -> Option<PathBuf> {
-    let folders = capture_folders().iter().map(|f| (f.dir.as_path(), f.depth));
-    let (time, path) = folders
-        .chain(own.map(|dir| (dir, 2)))
-        .filter_map(|(dir, depth)| newest_jxr(dir, depth))
-        .max()?;
-    let age = SystemTime::now().duration_since(time).unwrap_or_default();
-    (age <= max_age).then_some(path)
+/// The screenshot saved last, for Ctrl+V.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Recent {
+    /// Its JPEG XR, to add.
+    Jxr(PathBuf),
+    /// The image made of hdrshot's own, converted already: nothing to add.
+    Converted(PathBuf),
+}
+
+/// A JPEG XR screenshot: when it was saved, and where.
+pub(crate) type Capture = (SystemTime, PathBuf);
+
+/// When hdrshot's own screenshot was taken.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Taken {
+    /// As its JPEG XR's time says.
+    At(SystemTime),
+    /// In the second its name holds, starting then.
+    InSecond(SystemTime),
+}
+
+impl Taken {
+    /// The latest it may have been.
+    fn latest(self) -> SystemTime {
+        match self {
+            Self::At(time) => time,
+            Self::InSecond(start) => start + std::time::Duration::from_secs(1),
+        }
+    }
+}
+
+/// The screenshot saved last, in the last `max_age`: the newest `.jxr` in
+/// the screenshot folders on this computer or in `own`, hdrshot's, as deep
+/// as it saves them (game, month and originals folders), unless hdrshot's
+/// own latest, `converted` to the image given, is newer.
+pub(crate) fn recent_capture(
+    own: Option<&Path>,
+    converted: Option<(Taken, PathBuf)>,
+    max_age: std::time::Duration,
+) -> Option<Recent> {
+    let jxr = capture_folders()
+        .iter()
+        .filter_map(|f| newest_jxr(&f.dir, f.depth))
+        .chain(own.and_then(|dir| newest_jxr(dir, crate::gallery::MAX_DEPTH)))
+        .max();
+    latest(jxr, converted, SystemTime::now(), max_age)
+}
+
+/// [`recent_capture`] of the newest JPEG XR `jxr` and hdrshot's latest
+/// screenshot `converted`, at `now`.
+fn latest(
+    jxr: Option<Capture>,
+    converted: Option<(Taken, PathBuf)>,
+    now: SystemTime,
+    max_age: std::time::Duration,
+) -> Option<Recent> {
+    let recent = |time: SystemTime| now.duration_since(time).unwrap_or_default() <= max_age;
+    // A JPEG XR kept of hdrshot's own: its name is the image's, less its
+    // type.
+    let same = |jxr: &Path, made: &Path| {
+        let stem = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().into_owned());
+        let made = stem(made).map(|s| crate::gallery::split_type(&s).0.to_owned());
+        made.is_some() && stem(jxr) == made
+    };
+    let jxr = jxr.filter(|(saved, _)| recent(*saved));
+    let converted = converted.filter(|(taken, _)| recent(taken.latest()));
+    match (jxr, converted) {
+        (Some((saved, jxr)), Some((taken, made)))
+            if taken.latest() > saved && !same(&jxr, &made) =>
+        {
+            Some(Recent::Converted(made))
+        }
+        (Some((_, path)), _) => Some(Recent::Jxr(path)),
+        (None, Some((_, made))) => Some(Recent::Converted(made)),
+        (None, None) => None,
+    }
 }
 
 /// The newest `.jxr` file in `dir`, or in its subfolders down to `depth`
 /// levels, and when it was saved.
-fn newest_jxr(dir: &Path, depth: usize) -> Option<(SystemTime, PathBuf)> {
+fn newest_jxr(dir: &Path, depth: usize) -> Option<Capture> {
     let mut newest = None;
     for entry in std::fs::read_dir(dir).ok()?.flatten() {
         let Ok(kind) = entry.file_type() else {
@@ -323,30 +395,72 @@ mod tests {
     }
 
     #[test]
+    fn the_latest_screenshot_is_the_newest_jxr_unless_hdrshot_converted_a_newer_one() {
+        let now = SystemTime::now();
+        let ago = |secs| now - Duration::from_secs(secs);
+        let max = Duration::from_secs(300);
+        let game_bar = (ago(30), PathBuf::from("Captures/Game Bar.jxr"));
+        let image = PathBuf::from("hdrshot/Ours_hdr.png");
+        let ours = |taken| Some((taken, image.clone()));
+        let jxr = |c: &Capture| Some(Recent::Jxr(c.1.clone()));
+        let converted = Some(Recent::Converted(image.clone()));
+        // hdrshot's own, newer and converted: not Game Bar's instead.
+        let found = latest(Some(game_bar.clone()), ours(Taken::At(ago(5))), now, max);
+        assert_eq!(found, converted);
+        // Game Bar's, newer than hdrshot's converted one.
+        let found = latest(Some(game_bar.clone()), ours(Taken::At(ago(60))), now, max);
+        assert_eq!(found, jxr(&game_bar));
+        // Only the last minutes count.
+        assert_eq!(
+            latest(Some((ago(600), game_bar.1.clone())), None, now, max),
+            None
+        );
+        assert_eq!(latest(None, ours(Taken::At(ago(600))), now, max), None);
+        // Its JPEG XR kept in an originals folder, saved when it was taken:
+        // the kept one is added.
+        let kept = (ago(20), PathBuf::from("hdrshot/originals/Ours.jxr"));
+        let found = latest(Some(kept.clone()), ours(Taken::At(ago(20))), now, max);
+        assert_eq!(found, jxr(&kept));
+        // Game Bar's in the same second: by an exact time, it is newer.
+        let same_second = (ago(20) + Duration::from_millis(400), game_bar.1.clone());
+        let found = latest(
+            Some(same_second.clone()),
+            ours(Taken::At(ago(20))),
+            now,
+            max,
+        );
+        assert_eq!(found, jxr(&same_second));
+        // By a name's time, to the second, it may not be: hdrshot's counts.
+        let found = latest(Some(same_second), ours(Taken::InSecond(ago(20))), now, max);
+        assert_eq!(found, converted);
+        // Still, a JPEG XR kept of it is its own, and added.
+        let kept = (ago(20) + Duration::from_millis(400), kept.1);
+        let found = latest(Some(kept.clone()), ours(Taken::InSecond(ago(20))), now, max);
+        assert_eq!(found, jxr(&kept));
+    }
+
+    #[test]
     fn recent_capture_in_own_folder() {
         let dir = std::env::temp_dir().join(format!("hdrshot-shots-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
         let save = |name: &str, age: u64| {
             let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             let file = std::fs::File::create(&path).unwrap();
             file.set_modified(SystemTime::now() - Duration::from_secs(age))
                 .unwrap();
             path
         };
-        let minutes = Duration::from_secs(300);
-        save("old.jxr", 3600);
-        // Other systems' capture folders may hold something newer.
-        if capture_folders().is_empty() {
-            assert_eq!(recent_capture(Some(&dir), minutes), None);
-            let new = save("new.jxr", 5);
-            save("newer.png", 0);
-            assert_eq!(recent_capture(Some(&dir), minutes), Some(new));
-            // In a game's folder.
-            std::fs::create_dir_all(dir.join("Some Game")).unwrap();
-            let game = save("Some Game/newest.jxr", 1);
-            assert_eq!(recent_capture(Some(&dir), minutes), Some(game));
-        }
+        let newest = || newest_jxr(&dir, crate::gallery::MAX_DEPTH).map(|(_, path)| path);
+        let old = save("Game 2026-11-27 10-00-00.jxr", 3600);
+        assert_eq!(newest(), Some(old));
+        // Kept in a game's folder, a month's and an originals folder.
+        let kept = save("Game/2026-11/originals/Game 2026-11-28 09-00-00.jxr", 60);
+        assert_eq!(newest(), Some(kept.clone()));
+        // Images aren't screenshots to add.
+        save("Game/2026-11/Game 2026-11-28 09-00-00_hdr.png", 0);
+        save("holiday.png", 0);
+        assert_eq!(newest(), Some(kept.clone()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

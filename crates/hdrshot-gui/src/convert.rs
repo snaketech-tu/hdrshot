@@ -9,12 +9,14 @@ use std::thread;
 
 use hdrshot_core::{ConvertOptions, Outputs, share};
 
+use crate::settings::CopyKind;
+
 pub enum Event {
     Started(usize),
     Finished(usize, Result<Outputs, String>),
-    /// The original of a converted file was moved to the Recycle Bin, or
-    /// why it couldn't be.
-    Trashed(usize, Result<(), String>),
+    /// The original of a converted file was moved to the Recycle Bin, for
+    /// the reason given, or why it couldn't be.
+    Trashed(usize, Moved, Result<(), String>),
     /// The batch is over; carries the outcome of copying the last image
     /// to the clipboard, if that was asked for.
     Done(Option<Copied>),
@@ -31,17 +33,84 @@ pub struct Job {
     thread: thread::JoinHandle<()>,
 }
 
+/// Why an original went to the Recycle Bin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Moved {
+    /// Move originals to the Recycle Bin is on: the summary says so.
+    Asked,
+    /// A screenshot hdrshot just took: that goes without a word.
+    Captured,
+}
+
+/// What happens to the originals of a batch once converted.
+pub enum Originals {
+    Keep,
+    /// Moved to the Recycle Bin.
+    Trash,
+    /// These are moved to the Recycle Bin without a word, the others
+    /// kept: the JPEG XR files of screenshots hdrshot just took, unless
+    /// they are to be kept.
+    Captured(std::collections::HashSet<PathBuf>),
+}
+
+impl Originals {
+    /// What happens to the originals of a batch of `files`. With
+    /// `screenshots`, those in `captured`, the screenshots hdrshot just
+    /// took, go unless kept, and leave `captured`: each is only in one
+    /// batch, so converted again, even after a stopped batch, it stays.
+    /// They are told by their exact [`hdrshot_core::capture::lexical`]
+    /// path: when unsure, the original stays.
+    /// Other originals all go when `trash`.
+    pub fn of<'a>(
+        files: impl IntoIterator<Item = &'a PathBuf>,
+        screenshots: bool,
+        keep: bool,
+        trash: bool,
+        captured: &mut std::collections::HashSet<PathBuf>,
+    ) -> Self {
+        if !screenshots {
+            return if trash { Self::Trash } else { Self::Keep };
+        }
+        let mut these = std::collections::HashSet::new();
+        for file in files {
+            if captured.remove(&hdrshot_core::capture::lexical(file)) {
+                these.insert(file.clone());
+            }
+        }
+        if keep || these.is_empty() {
+            Self::Keep
+        } else {
+            Self::Captured(these)
+        }
+    }
+
+    /// Whether `path` goes once converted.
+    pub fn goes(&self, path: &Path) -> bool {
+        self.why(path).is_some()
+    }
+
+    /// Why `path` goes once converted, if it does.
+    pub fn why(&self, path: &Path) -> Option<Moved> {
+        match self {
+            Self::Keep => None,
+            Self::Trash => Some(Moved::Asked),
+            Self::Captured(these) => these.contains(path).then_some(Moved::Captured),
+        }
+    }
+}
+
 impl Job {
     /// Convert `files` one after another (the core already uses every CPU
     /// core per image). Each event carries the file's index in `files`.
-    /// With `clipboard`, the last PNG written is copied to it. With
-    /// `trash`, the originals whose outputs were all written are moved to
-    /// the Recycle Bin at the end, unless the batch was stopped.
+    /// With `clipboard`, the last image written is copied to it, as its
+    /// [`CopyKind`] says. Unless [`Originals::Keep`], the originals whose
+    /// outputs were all written go at the end, unless the batch was
+    /// stopped.
     pub fn start(
         files: Vec<(usize, PathBuf)>,
         options: ConvertOptions,
-        clipboard: Option<SharedClipboard>,
-        trash: bool,
+        clipboard: Option<(SharedClipboard, CopyKind)>,
+        originals: Originals,
         ctx: egui::Context,
     ) -> Self {
         let (tx, events) = channel();
@@ -54,9 +123,10 @@ impl Job {
             };
             // The last file converted and its PNGs.
             let mut last = None;
-            // Files whose outputs were all written, for `trash`.
+            // Files whose outputs were all written, for `originals`.
             let mut complete = Vec::new();
             let count = files.len();
+            let for_discord = matches!(clipboard, Some((_, CopyKind::Discord)));
             for (n, (index, path)) in files.into_iter().enumerate() {
                 if stop.load(Ordering::Relaxed) {
                     break;
@@ -65,9 +135,10 @@ impl Job {
                 // The Discord PNG of an AVIF, Ultra HDR or JPEG XL result is
                 // made from the image already decoded, but only for the last file, the
                 // one copied after the batch. Other rows make theirs when
-                // they are copied, from the original, so with `trash` every
-                // file gets one now.
-                let result = if trash || (clipboard.is_some() && n + 1 == count) {
+                // they are copied, from the original, so when the originals
+                // go every file gets one now.
+                let goes = originals.goes(&path);
+                let result = if goes || (for_discord && n + 1 == count) {
                     hdrshot_core::convert_file_with_discord_png(&path, &options).map(
                         |(outputs, discord)| {
                             if let (Some(hdr), Some(png)) = (&outputs.hdr, discord) {
@@ -94,12 +165,16 @@ impl Job {
             }
             let copied = clipboard
                 .zip(last)
-                .map(|(clipboard, (input, outputs))| copy(&clipboard, &input, &outputs, &options));
+                .map(|((clipboard, kind), (input, outputs))| {
+                    copy_as(kind, &clipboard, &input, &outputs, &options)
+                });
             // After the copy, which may still read the last original.
-            if trash && !stop.load(Ordering::Relaxed) {
+            if !stop.load(Ordering::Relaxed) {
                 for (index, path) in complete {
-                    let result = ::trash::delete(&path).map_err(|e| e.to_string());
-                    send(&tx, Event::Trashed(index, result));
+                    if let Some(why) = originals.why(&path) {
+                        let result = ::trash::delete(&path).map_err(|e| e.to_string());
+                        send(&tx, Event::Trashed(index, why, result));
+                    }
                 }
             }
             send(&tx, Event::Done(copied));
@@ -159,7 +234,7 @@ fn discord_path(hdr: &Path) -> PathBuf {
     hdr.hash(&mut hasher);
     discord_dir()
         .join(format!("{:016x}", hasher.finish()))
-        .join(hdr.with_extension("png").file_name().unwrap_or_default())
+        .join(share::discord_name(hdr))
 }
 
 /// The Discord PNG of the HDR output `hdr`, if made since `hdr` was last
@@ -256,6 +331,37 @@ pub fn copy(
     }
 }
 
+/// Put `outputs`, made from `input`, on the clipboard as `kind` says: the
+/// PNG for Discord, or the saved file (the HDR one if made) as it is.
+pub fn copy_as(
+    kind: CopyKind,
+    clipboard: &SharedClipboard,
+    input: &Path,
+    outputs: &Outputs,
+    options: &ConvertOptions,
+) -> Copied {
+    match kind {
+        CopyKind::Discord => copy(clipboard, input, outputs, options),
+        CopyKind::File => match outputs.hdr.as_ref().or(outputs.sdr.as_ref()) {
+            Some(saved) => copy_saved(clipboard, saved.clone()),
+            None => Copied::from("Nothing to copy".to_owned()),
+        },
+    }
+}
+
+/// Put the saved file `path` itself on the clipboard, unchanged.
+pub fn copy_saved(clipboard: &SharedClipboard, path: PathBuf) -> Copied {
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    match set_file(clipboard, path) {
+        Ok(()) => Copied::from(format!("Copied {name} to the clipboard")),
+        Err(e) => Copied::from(e),
+    }
+}
+
 /// Put the HDR PNG for Discord of `input`, which has not been converted,
 /// on the clipboard as a file, made from it now as for an AVIF output.
 pub fn copy_original(
@@ -268,7 +374,8 @@ pub fn copy_original(
         .map_err(|e| e.to_string())
         // Already without its cICP chunk.
         .and_then(|png| {
-            share::clipboard_file(&format!("{stem}.png"), &png, false).map_err(|e| e.to_string())
+            share::clipboard_file(&format!("{stem}_discord.png"), &png, false)
+                .map_err(|e| e.to_string())
         });
     match made {
         Ok(copy) => copy_file(clipboard, input, copy, true),
@@ -303,7 +410,20 @@ fn copy_file(clipboard: &SharedClipboard, input: &Path, copy: PathBuf, hdr: bool
             }),
         }
     } else {
-        Copied::from(format!("Copied {name} to the clipboard"))
+        Copied::from(copied_message(&name, hdr))
+    }
+}
+
+/// What a toast says about a copy: for an HDR one, that it is the version
+/// made for Discord, so nobody takes it for the saved HDR file.
+fn copied_message(name: &str, hdr: bool) -> String {
+    if hdr {
+        format!(
+            "Copied {name}, the version for Discord. Use the saved file for other apps: \
+             most HDR viewers show this copy in SDR."
+        )
+    } else {
+        format!("Copied {name} to the clipboard")
     }
 }
 

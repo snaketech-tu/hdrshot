@@ -150,7 +150,18 @@ impl<'a> Segments<'a> {
 pub(super) fn has_gain_map(head: &[u8]) -> bool {
     let s = Segments::read(head, 0);
     let xmp = s.xmp_text().unwrap_or("");
-    (s.mpf.is_some() || xmp.contains("hdrgm:")) && !made_by_hdrshot(xmp)
+    marks_gain_map(&s, xmp) && !made_by_hdrshot(xmp)
+}
+
+/// Whether the start of a JPEG says it has a gain map, hdrshot's own
+/// Ultra HDR JPEGs too.
+pub(super) fn is_ultra_hdr(head: &[u8]) -> bool {
+    let s = Segments::read(head, 0);
+    marks_gain_map(&s, s.xmp_text().unwrap_or(""))
+}
+
+fn marks_gain_map(s: &Segments, xmp: &str) -> bool {
+    s.mpf.is_some() || xmp.contains("hdrgm:")
 }
 
 /// Width and height, after the EXIF orientation, from the start of the
@@ -269,6 +280,29 @@ pub(super) fn decode(bytes: &[u8], options: &InputOptions) -> Result<ScRgbImage>
         white / crate::color::SCRGB_WHITE_NITS,
     );
     image.sdr_white = Some(white);
+    Ok(image)
+}
+
+/// An SDR JPEG, as sRGB.
+pub(super) fn decode_sdr(bytes: &[u8]) -> Result<ScRgbImage> {
+    let orientation = Segments::read(bytes, 0).orientation();
+    let (width, height, rgb) = decode_jpeg(bytes, ColorSpace::RGB)?;
+    let pixels = rgb
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|p| p.map(|v| srgb_decode(f32::from(v) / 255.0)))
+        .collect();
+    let (pixels, width, height) = orientation.apply(pixels, width, height);
+    let mut image = to_scrgb(
+        width,
+        height,
+        pixels,
+        None,
+        &crate::color::Primaries::BT709,
+        1.0,
+    );
+    image.hdr = false;
     Ok(image)
 }
 

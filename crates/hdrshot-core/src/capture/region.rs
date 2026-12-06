@@ -201,6 +201,15 @@ pub fn fill_preview(pixels: &[[u16; 4]], white: f32, bright: &mut [u32], dim: &m
 /// of it and saves that part as `options` say. `None` when the user
 /// cancels.
 pub fn take(options: &Options) -> Option<Taken> {
+    let taken = take_now(options);
+    match &taken {
+        Some(taken) => super::history::add("region", taken),
+        None => super::history::cancelled(),
+    }
+    taken
+}
+
+fn take_now(options: &Options) -> Option<Taken> {
     if let Err(e) = super::check_folder(options) {
         return Some(Err(e));
     }

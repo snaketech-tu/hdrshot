@@ -20,6 +20,10 @@ const HDR_OFF: &str = "HDR is off on this screen, so the screenshot is SDR. Turn
 /// How long the toast saying a screenshot was saved stays up.
 const SAVED_TOAST_SECONDS: f64 = 2.5;
 
+/// How long the toast naming the files made from a screenshot stays up,
+/// long enough to read the names.
+const FILES_TOAST_SECONDS: f64 = 5.0;
+
 /// How long a toast explaining what Ctrl+V did stays up.
 const PASTE_TOAST_SECONDS: f64 = 7.0;
 
@@ -55,6 +59,62 @@ pub(crate) struct Shots {
     /// Whether the window was minimized for a screenshot and comes back
     /// once it's taken.
     restore: bool,
+    /// What to call each screenshot waiting to be converted, such as
+    /// "Saved a screenshot of Elden Ring", for the note naming its files.
+    titles: std::collections::HashMap<PathBuf, String>,
+    /// The JPEG XR files of screenshots taken since hdrshot started that
+    /// no batch has converted yet: the only originals it deletes.
+    /// By their [`lexical`] path: another spelling isn't sure to be the
+    /// same file, and its original stays.
+    captured: std::collections::HashSet<PathBuf>,
+    /// The screenshot taken last since hdrshot started, for Ctrl+V.
+    last: Option<LastShot>,
+    /// The screenshot folder, as chosen and looked up once.
+    folder: std::cell::RefCell<Option<(PathBuf, Folder)>>,
+    /// For Ctrl+V after a restart: the newest image made of a screenshot,
+    /// by the time in its name, when that second starts.
+    newest_made: Option<Made>,
+    /// The folder `newest_made` is of, and the scan finding it.
+    newest_scan: (Option<PathBuf>, Option<Receiver<Option<Made>>>),
+}
+
+/// An image made of a screenshot, and when the second its name holds
+/// starts.
+type Made = (std::time::SystemTime, PathBuf);
+
+/// Keeps in `newest` the newer of it and `found`, by time.
+fn newer(newest: &mut Option<Made>, found: Made) {
+    if newest.as_ref().is_none_or(|(time, _)| found.0 > *time) {
+        *newest = Some(found);
+    }
+}
+
+/// The screenshot hdrshot took last since it started.
+struct LastShot {
+    /// When its JPEG XR was saved, as a copy kept in an originals folder
+    /// says too.
+    saved: std::time::SystemTime,
+    /// Its JPEG XR, by its [`lexical`] path.
+    jxr: PathBuf,
+    /// The image made of it, once converted.
+    made: Option<PathBuf>,
+}
+
+impl LastShot {
+    /// The file at `path` was converted to `made`; if it is this one, it
+    /// is converted.
+    fn converted(&mut self, path: &Path, made: &Path) {
+        if self.jxr == lexical(path) {
+            self.made = Some(made.to_path_buf());
+        }
+    }
+
+    /// When it was saved and the image made of it, once converted, while
+    /// that is there.
+    fn converted_to(&self) -> Option<(watching::Taken, PathBuf)> {
+        let made = self.made.clone().filter(|made| made.exists())?;
+        Some((watching::Taken::At(self.saved), made))
+    }
 }
 
 impl Default for Shots {
@@ -73,6 +133,12 @@ impl Default for Shots {
             options: Default::default(),
             taken: channel(),
             restore: false,
+            titles: Default::default(),
+            captured: Default::default(),
+            last: None,
+            folder: Default::default(),
+            newest_made: None,
+            newest_scan: (None, None),
         }
     }
 }
@@ -87,9 +153,67 @@ impl App {
     }
 
     /// Whether `path` is a screenshot hdrshot took, which is converted with
-    /// the screenshot output.
+    /// the screenshot output. The folder is looked up once for each folder
+    /// chosen, the path not at all, so it suits each frame and each file of
+    /// a batch, and the settings and the batch agree.
     pub(crate) fn is_screenshot(&self, path: &Path) -> bool {
-        is_screenshot_in(path, self.screenshot_dir().as_deref())
+        let dir = self.screenshot_dir();
+        let stale = self.shots.folder.borrow().as_ref().map(|(d, _)| d) != dir.as_ref();
+        if stale {
+            *self.shots.folder.borrow_mut() = dir.map(|d| {
+                let folder = Folder::new(&d);
+                (d, folder)
+            });
+        }
+        let folder = self.shots.folder.borrow();
+        folder
+            .as_ref()
+            .is_some_and(|(_, f)| f.holds_screenshot(path))
+    }
+
+    /// Notes that the file at `path` was converted to `made`: if it is the
+    /// screenshot taken last, or the newest, Ctrl+V says so.
+    pub(crate) fn shot_converted(&mut self, path: &Path, made: &Path) {
+        if let Some(last) = &mut self.shots.last {
+            last.converted(path, made);
+        }
+        if self.is_screenshot(path)
+            && let Some(start) = crate::gallery::taken_from_name(made)
+        {
+            newer(&mut self.shots.newest_made, (start, made.to_path_buf()));
+        }
+    }
+
+    /// Finds the newest image made of a screenshot in the background, when
+    /// hdrshot starts and when the screenshot folder changes.
+    pub(crate) fn sync_newest_made(&mut self) {
+        let dir = self.screenshot_dir();
+        if let Some(scan) = &self.shots.newest_scan.1
+            && let Ok(found) = scan.try_recv()
+        {
+            self.shots.newest_scan.1 = None;
+            if let Some(found) = found {
+                newer(&mut self.shots.newest_made, found);
+            }
+        }
+        if self.shots.newest_scan.0 == dir {
+            return;
+        }
+        self.shots.newest_made = None;
+        self.shots.newest_scan = (dir.clone(), None);
+        let Some(dir) = dir else { return };
+        let options = self.shot_options();
+        let (sender, receiver) = channel();
+        self.shots.newest_scan.1 = Some(receiver);
+        std::thread::spawn(move || {
+            let _ = sender.send(crate::gallery::newest_made_in(&dir, &options));
+        });
+    }
+
+    /// The screenshots taken since hdrshot started that no batch has had
+    /// yet.
+    pub(crate) fn captured_shots(&mut self) -> &mut std::collections::HashSet<PathBuf> {
+        &mut self.shots.captured
     }
 
     /// Where and how screenshots are saved, from the settings; `None`
@@ -100,6 +224,7 @@ impl App {
             area: self.settings.screenshot_area,
             game_folders: self.settings.screenshot_game_folders,
             month_folders: self.settings.screenshot_month_folders,
+            keep_originals: self.settings.keep_originals,
             delay: Duration::from_secs(self.settings.screenshot_delay.min(60).into()),
         })
     }
@@ -119,7 +244,7 @@ impl App {
                 *options = wanted;
             }
             let region = (
-                self.settings.region_shortcut(),
+                self.settings.region_shortcut,
                 self.settings.screenshot_shortcut,
             );
             let region_changed = self.shots.region_registered != Some(region);
@@ -198,18 +323,35 @@ impl App {
             let in_front = restored || (!self.hidden && ctx.input(|i| i.focused));
             match outcome {
                 Ok(shot) => {
+                    let convert = !self.settings.save_folder_missing();
                     let note = saved_note(
                         &shot,
-                        self.settings.after_screenshot(),
-                        !self.settings.save_folder_missing(),
+                        self.settings.after_shot,
+                        self.settings.copy_kind,
+                        convert,
                     );
-                    self.screenshot_note(note, in_front, ctx);
+                    self.shots
+                        .titles
+                        .insert(shot.path.clone(), note.title.clone());
+                    let jxr = lexical(&shot.path);
+                    self.shots.captured.insert(jxr.clone());
+                    let saved = std::fs::metadata(&shot.path).and_then(|m| m.modified());
+                    self.shots.last = Some(LastShot {
+                        saved: saved.unwrap_or_else(|_| std::time::SystemTime::now()),
+                        jxr,
+                        made: None,
+                    });
+                    // Once converted, a note names the files made. In the
+                    // background, one notification then says it all; in
+                    // front, the toast says it's saved right away.
+                    let later = convert && !note.warning && !in_front && self.tray.is_some();
+                    if !later {
+                        self.screenshot_note(note, in_front, ctx);
+                    }
                     // A watch folder that holds it reports it already: the
                     // watch includes subfolders, such as a game's.
-                    let watched = self
-                        .watching
-                        .as_ref()
-                        .is_some_and(|w| shot.path.starts_with(&w.dir));
+                    let watched =
+                        (self.watching.as_ref()).is_some_and(|w| w.folder.holds(&shot.path));
                     if !watched {
                         let _ = self.watched.0.send(shot.path);
                     }
@@ -277,6 +419,8 @@ impl App {
             _ => {
                 let seconds = if note.warning {
                     PASTE_TOAST_SECONDS
+                } else if note.toast.contains('\n') {
+                    FILES_TOAST_SECONDS
                 } else {
                     SAVED_TOAST_SECONDS
                 };
@@ -287,6 +431,48 @@ impl App {
                     ));
                 }
             }
+        }
+    }
+
+    /// Once screenshots are converted, names every file written for them
+    /// (and the JPEG XR original kept), so nobody is surprised by the files
+    /// in the folder; with `copied`, says what went on the clipboard too.
+    pub(crate) fn screenshot_files_note(&mut self, copied: Option<String>, ctx: &egui::Context) {
+        let results = std::mem::take(&mut self.batch.results);
+        if results.is_empty() {
+            return;
+        }
+        let title = match results.as_slice() {
+            [(path, _)] => self.shots.titles.remove(path),
+            _ => None,
+        };
+        for (path, _) in &results {
+            self.shots.titles.remove(path);
+        }
+        let title = title.unwrap_or_else(|| match results.len() {
+            1 => "Saved a screenshot".to_owned(),
+            n => format!("Saved {n} screenshots"),
+        });
+        let (files, warning) = files_note(&results);
+        let mut text = files;
+        if let Some(copied) = copied {
+            text = format!("{text}\n{copied}");
+        }
+        let in_front = !self.hidden && ctx.input(|i| i.focused);
+        let note = Note {
+            toast: format!("{title}\n{text}"),
+            title,
+            text,
+            warning,
+        };
+        self.screenshot_note(note, in_front, ctx);
+    }
+
+    /// Drops the titles kept for screenshots whose batch went wrong, which
+    /// the batch's own note reports.
+    pub(crate) fn forget_screenshot_notes(&mut self) {
+        for (path, _) in &self.batch.results {
+            self.shots.titles.remove(path);
         }
     }
 
@@ -389,15 +575,36 @@ impl App {
             window::Pasted::Nothing => false,
         };
         let own = self.screenshot_dir();
-        if let Some(path) = watching::recent_capture(own.as_deref(), RECENT_CAPTURE) {
-            let name = path
-                .file_name()
+        let name = |path: &Path| {
+            path.file_name()
                 .unwrap_or_default()
                 .to_string_lossy()
-                .into_owned();
-            self.add_paths([path]);
+                .into_owned()
+        };
+        // hdrshot's own latest screenshot, if converted: the one it took
+        // last, else, since it started, the newest image by its name.
+        let converted = match &self.shots.last {
+            Some(last) => last.converted_to(),
+            None => (self.shots.newest_made.clone())
+                .filter(|(_, image)| image.exists())
+                .map(|(start, image)| (watching::Taken::InSecond(start), image)),
+        };
+        let text = match watching::recent_capture(own.as_deref(), converted, RECENT_CAPTURE) {
+            Some(watching::Recent::Jxr(path)) => {
+                let text = format!("Added your latest HDR screenshot, {}", name(&path));
+                self.add_paths([path]);
+                Some(text)
+            }
+            // A picture copied is likelier meant than a screenshot.
+            Some(watching::Recent::Converted(path)) if !picture => Some(format!(
+                "Your latest HDR screenshot is converted already: {}",
+                name(&path)
+            )),
+            _ => None,
+        };
+        if let Some(text) = text {
             self.settings_open = false;
-            self.long_toast(format!("Added your latest HDR screenshot, {name}"), ctx);
+            self.long_toast(text, ctx);
             return;
         }
         let take = match self.shortcut_name() {
@@ -463,23 +670,26 @@ impl App {
 
             theme::row_label(ui, "Region shortcut");
             ui.vertical(|ui| {
-                let current = self.settings.region_shortcut();
-                egui::ComboBox::from_id_salt("region shortcut")
-                    .selected_text(current.label())
-                    .show_ui(ui, |ui| {
-                        for shortcut in Shortcut::ALL {
-                            ui.selectable_value(
-                                &mut self.settings.region_shortcut,
-                                Some(shortcut),
-                                shortcut.label(),
-                            );
-                        }
-                    })
-                    .response
-                    .on_hover_text(
-                        "Freezes the screen with the mouse pointer: drag a box to save that \
-                         part, or click a window to save it. Escape cancels.",
-                    );
+                let current = self.settings.region_shortcut;
+                theme::explained(
+                    ui,
+                    "Freezes the screen with the mouse pointer: drag a box to save that \
+                     part, or click a window to save it. Escape cancels.",
+                    |ui| {
+                        egui::ComboBox::from_id_salt("region shortcut")
+                            .selected_text(current.label())
+                            .show_ui(ui, |ui| {
+                                for shortcut in Shortcut::ALL {
+                                    ui.selectable_value(
+                                        &mut self.settings.region_shortcut,
+                                        shortcut,
+                                        shortcut.label(),
+                                    );
+                                }
+                            })
+                            .response
+                    },
+                );
                 if let Some(error) = &self.shots.region_error {
                     ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
                 }
@@ -492,20 +702,27 @@ impl App {
 
             theme::row_label(ui, "Capture");
             let current = self.settings.screenshot_area;
-            egui::ComboBox::from_id_salt("screenshot area")
-                .selected_text(current.label())
-                .show_ui(ui, |ui| {
-                    for area in Area::ALL {
-                        ui.selectable_value(&mut self.settings.screenshot_area, area, area.label());
-                    }
-                })
-                .response
-                .on_hover_text(
-                    "Game window takes only the window in front, without the taskbar or \
-                     other windows. A game in full screen fills the screen either way. \
-                     All screens takes every screen in one picture. The tray menu takes \
-                     the whole screen it is on, or all screens.",
-                );
+            theme::explained(
+                ui,
+                "Game window takes only the window in front, without the taskbar or \
+                 other windows. A game in full screen fills the screen either way. \
+                 All screens takes every screen in one picture. The tray menu takes \
+                 the whole screen it is on, or all screens.",
+                |ui| {
+                    egui::ComboBox::from_id_salt("screenshot area")
+                        .selected_text(current.label())
+                        .show_ui(ui, |ui| {
+                            for area in Area::ALL {
+                                ui.selectable_value(
+                                    &mut self.settings.screenshot_area,
+                                    area,
+                                    area.label(),
+                                );
+                            }
+                        })
+                        .response
+                },
+            );
             ui.end_row();
 
             theme::row_label(ui, "Wait");
@@ -514,21 +731,40 @@ impl App {
                 0 => "No wait".to_owned(),
                 s => format!("{s} seconds"),
             };
-            egui::ComboBox::from_id_salt("screenshot delay")
-                .selected_text(delay_label(delay))
-                .show_ui(ui, |ui| {
-                    for s in DELAYS {
-                        ui.selectable_value(&mut self.settings.screenshot_delay, s, delay_label(s));
-                    }
-                })
-                .response
-                .on_hover_text(
-                    "Wait this long after a shortcut, the controller, the camera button or \
-                     the tray menu before taking the screenshot, e.g. to open a menu in the \
-                     game first",
-                );
+            theme::explained(
+                ui,
+                "Wait this long after a shortcut, the controller, the camera button or \
+                 the tray menu before taking the screenshot, e.g. to open a menu in the \
+                 game first",
+                |ui| {
+                    egui::ComboBox::from_id_salt("screenshot delay")
+                        .selected_text(delay_label(delay))
+                        .show_ui(ui, |ui| {
+                            for s in DELAYS {
+                                ui.selectable_value(
+                                    &mut self.settings.screenshot_delay,
+                                    s,
+                                    delay_label(s),
+                                );
+                            }
+                        })
+                        .response
+                },
+            );
             ui.end_row();
 
+            theme::row_label(ui, "Sound");
+            theme::explained(ui, "Play a soft click when a screenshot is taken", |ui| {
+                theme::checkbox(ui, &mut self.settings.shutter_sound, "Shutter sound")
+            });
+            ui.end_row();
+        });
+    }
+
+    /// Where screenshots are saved, in which folders and as what, with
+    /// what one becomes: the Saving screenshots card on the Settings page.
+    pub(crate) fn screenshot_saving_ui(&mut self, ui: &mut egui::Ui) {
+        settings_grid(ui, "screenshot saving", |ui| {
             theme::row_label(ui, "Save in");
             ui.horizontal(|ui| {
                 let dir = self.screenshot_dir();
@@ -559,95 +795,130 @@ impl App {
             });
             ui.end_row();
 
-            ui.label("");
-            ui.checkbox(
-                &mut self.settings.screenshot_game_folders,
-                "Save in a folder per game",
-            )
-            .on_hover_text("Put each game's screenshots in a folder named after the game");
+            theme::row_label(ui, "Folders");
+            theme::explained(
+                ui,
+                "Put each game's screenshots in a folder named after the game",
+                |ui| {
+                    theme::checkbox(
+                        ui,
+                        &mut self.settings.screenshot_game_folders,
+                        "Save in a folder per game",
+                    )
+                },
+            );
             ui.end_row();
 
             ui.label("");
-            ui.checkbox(
-                &mut self.settings.screenshot_month_folders,
-                "Save in a folder per month",
-            )
-            .on_hover_text(
+            theme::explained(
+                ui,
                 "Put screenshots in a folder per month, such as 2026-12, inside the game's \
                  folder when there is one",
+                |ui| {
+                    theme::checkbox(
+                        ui,
+                        &mut self.settings.screenshot_month_folders,
+                        "Save in a folder per month",
+                    )
+                },
+            );
+            ui.end_row();
+
+            theme::row_label(ui, "Originals");
+            theme::explained(
+                ui,
+                "Windows captures each screenshot as a JPEG XR (.jxr) file, which \
+                 hdrshot converts. Off: once converted, it goes to the Recycle Bin, \
+                 to save space; the images made stay. On: it is kept in a folder \
+                 named originals next to the images, to convert it again later, to \
+                 another format, without losing quality.",
+                |ui| {
+                    theme::checkbox(
+                        ui,
+                        &mut self.settings.keep_originals,
+                        "Keep the JPEG XR originals",
+                    )
+                },
             );
             ui.end_row();
 
             self.screenshot_output_rows(ui);
         });
+        self.what_gets_saved_ui(ui, OutputFor::Screenshots);
     }
 
-    /// What screenshots become and what happens next: rows of the
-    /// screenshot grid.
+    /// What screenshots become: rows of the Saving screenshots grid.
     fn screenshot_output_rows(&mut self, ui: &mut egui::Ui) {
+        let summary = self.settings.screenshot_summary();
         let s = &mut self.settings;
         theme::row_label(ui, "Output");
-        let label = |mode: Option<Mode>| match mode {
-            None => "Same as converting",
-            Some(Mode::Both) => "HDR + SDR",
-            Some(Mode::Hdr) => "HDR only",
-            Some(Mode::Sdr) => "SDR only",
-        };
-        let before = s.screenshot_mode;
-        egui::ComboBox::from_id_salt("screenshot output")
-            .selected_text(label(before))
-            .show_ui(ui, |ui| {
-                for mode in [None, Some(Mode::Both), Some(Mode::Hdr), Some(Mode::Sdr)] {
-                    ui.selectable_value(&mut s.screenshot_mode, mode, label(mode));
-                }
-            })
-            .response
-            .on_hover_text(format!(
-                "What screenshots are converted to. Same as converting: {}, as under \
-                 Output above.",
-                s.output_summary()
-            ));
-        if before.is_none() && s.screenshot_mode.is_some() {
-            // Start from the formats chosen for converting.
-            s.screenshot_hdr_format = s.hdr_format;
-            s.screenshot_sdr_format = s.sdr_format;
-        }
-        ui.end_row();
-
-        if let Some(mode) = s.screenshot_mode {
-            theme::row_label(ui, "HDR format");
-            ui.add_enabled_ui(mode != Mode::Sdr, |ui| {
-                hdr_format_choice(ui, &mut s.screenshot_hdr_format);
-            });
-            ui.end_row();
-
-            theme::row_label(ui, "SDR format");
-            ui.add_enabled_ui(mode != Mode::Hdr, |ui| {
-                sdr_format_choice(ui, &mut s.screenshot_sdr_format);
-            });
-            ui.end_row();
-        }
-
-        theme::row_label(ui, "Afterwards");
-        let mut after = s.after_screenshot();
-        egui::ComboBox::from_id_salt("after screenshot")
-            .selected_text(after.label())
-            .show_ui(ui, |ui| {
-                for choice in AfterShot::ALL {
-                    ui.selectable_value(&mut after, choice, choice.label());
-                }
-            })
-            .response
-            .on_hover_text(
-                "Once converted: copy it, ready to paste into Discord, show it in \
-                 Explorer, or neither",
+        let mut own = s.screenshot_mode.is_some();
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            changed = theme::segmented(
+                ui,
+                &mut own,
+                &[
+                    (false, "Same as converting files", ""),
+                    (true, "Own output", ""),
+                ],
             );
-        s.after_screenshot = Some(after);
+            theme::info_icon(
+                ui,
+                "Same as converting files: screenshots are saved like other images, as \
+                 set under Converting files below. Own output: choose what \
+                 screenshots become here, such as HDR AVIF for screenshots and HDR \
+                 PNG for everything else.",
+            );
+        });
+        if changed {
+            s.screenshot_mode = own.then(|| {
+                // Start from the output chosen for converting.
+                s.screenshot_hdr_format = s.hdr_format;
+                s.screenshot_sdr_format = s.sdr_format;
+                s.mode
+            });
+        }
         ui.end_row();
+        // With its own output, the rows under this one show it.
+        if s.screenshot_mode.is_none() {
+            ui.label("");
+            ui.label(RichText::new(format!("Saves {summary}")).weak().size(12.0));
+            ui.end_row();
+        }
 
-        ui.label("");
-        ui.checkbox(&mut s.shutter_sound, "Shutter sound")
-            .on_hover_text("Play a soft click when a screenshot is taken");
+        if let Some(mut mode) = s.screenshot_mode {
+            theme::row_label(ui, "Create");
+            if theme::segmented(ui, &mut mode, &MODE_CHOICES) {
+                s.screenshot_mode = Some(mode);
+            }
+            ui.end_row();
+            format_rows(ui, s, mode, OutputFor::Screenshots);
+        }
+    }
+
+    /// What happens once a screenshot is converted: the rows of the After a
+    /// screenshot card.
+    pub(crate) fn screenshot_after_rows(&mut self, ui: &mut egui::Ui) {
+        let s = &mut self.settings;
+        theme::row_label(ui, "Afterwards");
+        let mut after = s.after_shot;
+        theme::explained(
+            ui,
+            "Once converted: copy it (for Discord or the saved file, as Copy gives \
+             under Settings says), show it in Explorer, or neither",
+            |ui| {
+                egui::ComboBox::from_id_salt("after screenshot")
+                    .selected_text(after.label())
+                    .show_ui(ui, |ui| {
+                        for choice in AfterShot::ALL {
+                            ui.selectable_value(&mut after, choice, choice.label());
+                        }
+                    })
+                    .response
+            },
+        );
+        s.after_shot = after;
         ui.end_row();
     }
 }
@@ -718,9 +989,65 @@ struct Note {
     warning: bool,
 }
 
+/// The files written for screenshots, one per line, such as "Elden Ring
+/// 2026-12-06 00-45-28_hdr.jxl (HDR JPEG XL, 4.2 MB)", and that the JPEG
+/// XR originals are kept. Also whether something needs attention: an image
+/// that is only black.
+fn files_note(results: &[(PathBuf, hdrshot_core::Outputs)]) -> (String, bool) {
+    let mut lines = Vec::new();
+    let mut black = false;
+    for (_, outputs) in results {
+        black |= outputs.black;
+        for (path, hdr) in [(&outputs.hdr, true), (&outputs.sdr, false)] {
+            let Some(path) = path else { continue };
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let kind = files::output_kind(path, hdr);
+            match std::fs::metadata(path) {
+                Ok(meta) => lines.push(format!(
+                    "{name} ({kind}, {})",
+                    hdrshot_core::share::megabytes(meta.len())
+                )),
+                Err(_) => lines.push(format!("{name} ({kind})")),
+            }
+        }
+    }
+    if results.len() > 3 {
+        // Only the count, so the note stays short.
+        let files = lines.len();
+        lines = vec![format!(
+            "{files} files made from {} screenshots",
+            results.len()
+        )];
+    }
+    // Deleted once converted, unless kept.
+    let kept = results.iter().all(|(input, _)| input.is_file());
+    let in_originals = results.iter().all(|(input, _)| {
+        input
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|n| n == hdrshot_core::ORIGINALS_FOLDER)
+    });
+    let place = if in_originals {
+        format!(" in the {} folder", hdrshot_core::ORIGINALS_FOLDER)
+    } else {
+        String::new()
+    };
+    if kept {
+        lines.push(if results.len() == 1 {
+            format!("The original JPEG XR is kept{place}, to convert it again later.")
+        } else {
+            format!("The original JPEG XR files are kept{place}, to convert them again later.")
+        });
+    }
+    if black {
+        lines.push(format!("Warning: {}.", files::BLACK_IMAGE));
+    }
+    (lines.join("\n"), black)
+}
+
 /// What to say about `shot` once saved; `after` is what happens once it
 /// is converted, and `convert` whether it can be converted right away.
-fn saved_note(shot: &screenshot::Shot, after: AfterShot, convert: bool) -> Note {
+fn saved_note(shot: &screenshot::Shot, after: AfterShot, copy: CopyKind, convert: bool) -> Note {
     let desktop = shot.game == "Desktop";
     let title = match shot.area {
         Area::Region if desktop => "Saved a region of the screen".to_owned(),
@@ -733,6 +1060,7 @@ fn saved_note(shot: &screenshot::Shot, after: AfterShot, convert: bool) -> Note 
     let next = match after {
         // It waits in the list, as converting needs that folder.
         _ if !convert => "Choose a folder to save converted images in, then click Convert.",
+        AfterShot::Copy if copy == CopyKind::File => "Converting it, then copying the file.",
         AfterShot::Copy => "Converting it and copying it for Discord.",
         AfterShot::Reveal => "Converting it, then showing it in its folder.",
         AfterShot::Nothing => "Converting it now.",
@@ -754,9 +1082,7 @@ fn saved_note(shot: &screenshot::Shot, after: AfterShot, convert: bool) -> Note 
     }
 }
 
-/// Whether `path` is a JPEG XR file in `dir`, hdrshot's screenshot folder,
-/// or in a folder in it.
-use hdrshot_core::capture::is_screenshot_in;
+use hdrshot_core::capture::{Folder, lexical};
 
 #[cfg(test)]
 mod tests {
@@ -773,12 +1099,22 @@ mod tests {
 
     #[test]
     fn saved_note_names_the_game() {
-        let note = saved_note(&shot("Cyberpunk 2077", true), AfterShot::Copy, true);
+        let note = saved_note(
+            &shot("Cyberpunk 2077", true),
+            AfterShot::Copy,
+            CopyKind::Discord,
+            true,
+        );
         assert_eq!(note.title, "Saved a screenshot of Cyberpunk 2077");
         assert_eq!(note.toast, note.title);
         assert_eq!(note.text, "Converting it and copying it for Discord.");
         assert!(!note.warning);
-        let desktop = saved_note(&shot("Desktop", true), AfterShot::Nothing, true);
+        let desktop = saved_note(
+            &shot("Desktop", true),
+            AfterShot::Nothing,
+            CopyKind::Discord,
+            true,
+        );
         assert_eq!(desktop.title, "Saved a screenshot of the desktop");
         assert_eq!(desktop.text, "Converting it now.");
     }
@@ -790,7 +1126,7 @@ mod tests {
                 area,
                 ..shot(game, true)
             };
-            saved_note(&shot, AfterShot::Copy, true).title
+            saved_note(&shot, AfterShot::Copy, CopyKind::Discord, true).title
         };
         assert_eq!(
             note("Elden Ring", Area::Region),
@@ -813,7 +1149,12 @@ mod tests {
 
     #[test]
     fn saved_note_says_when_it_cant_be_converted_yet() {
-        let note = saved_note(&shot("Elden Ring", true), AfterShot::Copy, false);
+        let note = saved_note(
+            &shot("Elden Ring", true),
+            AfterShot::Copy,
+            CopyKind::Discord,
+            false,
+        );
         assert_eq!(
             note.text,
             "Choose a folder to save converted images in, then click Convert."
@@ -821,8 +1162,52 @@ mod tests {
     }
 
     #[test]
+    fn files_note_names_every_file_and_a_kept_original() {
+        let dir = std::env::temp_dir().join(format!("hdrshot-files-note-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let hdr = dir.join("Game 2026-12-06 00-45-28_hdr.jxl");
+        std::fs::write(&hdr, vec![0; 4_200_000]).unwrap();
+        let outputs = hdrshot_core::Outputs {
+            hdr: Some(hdr.clone()),
+            ..Default::default()
+        };
+        let input = dir.join("Game 2026-12-06 00-45-28.jxr");
+        // Deleted once converted: nothing is said about it.
+        let (text, _) = files_note(&[(input.clone(), outputs.clone())]);
+        assert_eq!(
+            text,
+            "Game 2026-12-06 00-45-28_hdr.jxl (HDR JPEG XL, 4.2 MB)"
+        );
+        // Kept.
+        std::fs::write(&input, b"jxr").unwrap();
+        let (text, warning) = files_note(&[(input.clone(), outputs.clone())]);
+        assert_eq!(
+            text,
+            "Game 2026-12-06 00-45-28_hdr.jxl (HDR JPEG XL, 4.2 MB)\n\
+             The original JPEG XR is kept, to convert it again later."
+        );
+        assert!(!warning);
+        let black = hdrshot_core::Outputs {
+            black: true,
+            ..outputs
+        };
+        let (text, warning) = files_note(&[(input, black)]);
+        assert!(
+            text.ends_with("Warning: the image is only black."),
+            "{text}"
+        );
+        assert!(warning);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn saved_note_says_when_hdr_is_off() {
-        let note = saved_note(&shot("Elden Ring", false), AfterShot::Copy, true);
+        let note = saved_note(
+            &shot("Elden Ring", false),
+            AfterShot::Copy,
+            CopyKind::Discord,
+            true,
+        );
         assert_eq!(note.title, "Saved a screenshot of Elden Ring");
         assert_eq!(note.text, HDR_OFF);
         assert!(
@@ -833,8 +1218,54 @@ mod tests {
     }
 
     #[test]
+    fn the_newest_image_made_stays_the_newest() {
+        let now = std::time::SystemTime::now();
+        let old = (
+            now - std::time::Duration::from_secs(60),
+            PathBuf::from("old_hdr.png"),
+        );
+        let new = (now, PathBuf::from("new_hdr.png"));
+        let mut newest = None;
+        newer(&mut newest, old.clone());
+        newer(&mut newest, new.clone());
+        // A scan finishing late with an older one doesn't replace it.
+        newer(&mut newest, old);
+        assert_eq!(newest, Some(new));
+    }
+
+    #[test]
+    fn the_last_screenshot_is_converted_once_its_batch_makes_its_image() {
+        let dir = std::env::temp_dir().join(format!("hdrshot-last-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let jxr = dir.join("Game 2026-11-28 09-05-02.jxr");
+        let mut last = LastShot {
+            saved: std::time::SystemTime::now(),
+            jxr: lexical(&jxr),
+            made: None,
+        };
+        assert_eq!(last.converted_to(), None);
+        // Another file converted.
+        let png = dir.join("Game 2026-11-28 09-05-02_hdr.png");
+        std::fs::write(&png, b"").unwrap();
+        last.converted(Path::new("other.jxr"), Path::new("other_hdr.png"));
+        assert_eq!(last.converted_to(), None);
+        // This one, as the watch folder spelled it: named by its image.
+        let watched = dir.join(".").join("Game 2026-11-28 09-05-02.jxr");
+        last.converted(&watched, &png);
+        let at = watching::Taken::At(last.saved);
+        assert_eq!(last.converted_to(), Some((at, png.clone())));
+        // The image deleted since: nothing converted to name.
+        std::fs::remove_file(&png).unwrap();
+        assert_eq!(last.converted_to(), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn screenshots_are_jxr_files_in_the_folder() {
         let dir = Path::new("Pictures").join("hdrshot");
+        let is_screenshot_in = |path: &Path, dir: Option<&Path>| {
+            dir.is_some_and(|dir| Folder::new(dir).holds_screenshot(path))
+        };
         let game = dir.join("Some Game").join("Some Game 2026-11-28.jxr");
         assert!(is_screenshot_in(&game, Some(&dir)));
         assert!(is_screenshot_in(&dir.join("shot.JXR"), Some(&dir)));

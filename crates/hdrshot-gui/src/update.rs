@@ -22,8 +22,7 @@ pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 pub const UPDATED_FLAG: &str = "--updated";
 
 /// The release download of the desktop app for this platform, as named by
-/// `release.yml`. Releases also carry the Windows app as `hdrshot-gui.exe`
-/// for versions up to 2.1.0, which look for a name ending in `-gui.exe`.
+/// `release.yml`.
 const ASSET: Option<&str> = if cfg!(windows) {
     Some("hdrshot.exe")
 } else if cfg!(target_os = "macos") {
@@ -466,7 +465,6 @@ mod tests {
         let names = [
             "hdrshot.exe",
             "hdrshot-cli.exe",
-            "hdrshot-gui.exe",
             "hdrshot-gui-macos.dmg",
             "hdrshot-cli-macos.tar.gz",
             "hdrshot-gui-linux-x64.tar.gz",
@@ -538,8 +536,6 @@ mod tests {
             );
         }
         assert!(workflow.contains(CHECKSUMS));
-        // Versions up to 2.1.0 update from this name.
-        assert!(workflow.contains("hdrshot-gui.exe"));
     }
 
     #[test]

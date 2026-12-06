@@ -31,18 +31,28 @@ pub(crate) struct Viewer {
     placeholder: Option<egui::TextureHandle>,
     image: Option<egui::TextureHandle>,
     error: Option<String>,
+    /// The file whose details show below the picture: the HDR file made
+    /// from it once converted, else the image itself.
+    inspected: PathBuf,
+    /// What that file is, e.g. "HDR · PNG · PQ (BT.2100), 10-bit · peak
+    /// 913 nits", once read.
+    info: Option<Result<hdrshot_core::inspect::FileInfo, String>>,
     loader: Loader,
 }
 
 /// What the loader makes: an image at most this size, with these options.
 struct Request {
     path: PathBuf,
+    inspect: PathBuf,
     size: (u32, u32),
     input: InputOptions,
     sdr: SdrOptions,
 }
 
-type Loaded = (PathBuf, Result<egui::ColorImage, String>);
+enum Loaded {
+    Image(PathBuf, Result<egui::ColorImage, String>),
+    Info(PathBuf, Result<hdrshot_core::inspect::FileInfo, String>),
+}
 
 /// Makes the large previews on one thread, one at a time. Requests made
 /// meanwhile, e.g. by holding an arrow key, are skipped but the last.
@@ -58,12 +68,21 @@ impl Loader {
         let (sender, loaded) = channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            while let Ok(mut request) = waiting.recv() {
+            let mut next: Option<Request> = None;
+            loop {
+                let mut request = match next.take() {
+                    Some(request) => request,
+                    None => match waiting.recv() {
+                        Ok(request) => request,
+                        Err(_) => break,
+                    },
+                };
                 while let Ok(newer) = waiting.try_recv() {
                     request = newer;
                 }
                 let Request {
                     path,
+                    inspect,
                     size,
                     input,
                     sdr,
@@ -71,7 +90,18 @@ impl Loader {
                 let image = hdrshot_core::preview(&path, &input, size.0, size.1)
                     .map(|preview| previews::sdr_image(&preview, &sdr))
                     .map_err(|e| e.to_string());
-                if sender.send((path, image)).is_err() {
+                if sender.send(Loaded::Image(path, image)).is_err() {
+                    break;
+                }
+                ctx.request_repaint();
+                // After the picture, which matters more; skipped when
+                // another image was asked for meanwhile.
+                if let Ok(newer) = waiting.try_recv() {
+                    next = Some(newer);
+                    continue;
+                }
+                let info = hdrshot_core::inspect::inspect(&inspect).map_err(|e| e.to_string());
+                if sender.send(Loaded::Info(inspect, info)).is_err() {
                     break;
                 }
                 ctx.request_repaint();
@@ -120,9 +150,11 @@ impl App {
             Some(viewer) => viewer.loader,
             None => Loader::new(ctx),
         };
+        let inspected = self.saved_file(&path, source);
         // Fails only if the thread panicked; the spinner then stays.
         let _ = loader.requests.send(Request {
             path: path.clone(),
+            inspect: inspected.clone(),
             size,
             input: options.input,
             sdr: options.sdr,
@@ -133,8 +165,37 @@ impl App {
             placeholder,
             image: None,
             error: None,
+            inspected,
+            info: None,
             loader,
         });
+    }
+
+    /// The file made from `path` whose details the preview shows: its HDR
+    /// file once converted (else its SDR one), or `path` itself.
+    fn saved_file(&self, path: &Path, source: Source) -> PathBuf {
+        let made = match source {
+            Source::Files => {
+                self.files
+                    .iter()
+                    .find(|e| e.path == path)
+                    .and_then(|e| match &e.status {
+                        Status::Done(outputs) => {
+                            outputs.hdr.clone().or_else(|| outputs.sdr.clone())
+                        }
+                        _ => None,
+                    })
+            }
+            Source::Gallery => {
+                let outputs =
+                    hdrshot_core::output_paths(path, &self.batch_options(Existing::Skip, true));
+                [outputs.hdr, outputs.sdr]
+                    .into_iter()
+                    .flatten()
+                    .find(|p| p.exists())
+            }
+        };
+        made.unwrap_or_else(|| path.to_path_buf())
     }
 
     /// Where the image shown is in its list, if it is still there, and
@@ -187,17 +248,17 @@ impl App {
             return;
         };
         // Images of rows shown before are dropped.
-        while let Ok((path, result)) = viewer.loader.loaded.try_recv() {
-            if path != viewer.path {
-                continue;
-            }
-            match result {
-                Ok(image) => {
+        while let Ok(loaded) = viewer.loader.loaded.try_recv() {
+            match loaded {
+                Loaded::Image(path, _) if path != viewer.path => {}
+                Loaded::Image(_, Ok(image)) => {
                     viewer.image =
                         Some(ctx.load_texture("viewer", image, egui::TextureOptions::LINEAR));
                     viewer.placeholder = None;
                 }
-                Err(e) => viewer.error = Some(e),
+                Loaded::Image(_, Err(e)) => viewer.error = Some(e),
+                Loaded::Info(path, info) if path == viewer.inspected => viewer.info = Some(info),
+                Loaded::Info(..) => {}
             }
         }
         let screen = ctx.content_rect();
@@ -307,18 +368,51 @@ impl App {
                         step = 1;
                     }
                 }
-                ui.painter().text(
-                    egui::pos2(screen.center().x, screen.bottom() - BOTTOM / 2.0),
+                let (line, warning) = info_line(&viewer.inspected, viewer.info.as_ref());
+                let bottom = egui::pos2(screen.center().x, screen.bottom() - BOTTOM / 2.0);
+                let line_rect = ui.painter().text(
+                    bottom,
                     egui::Align2::CENTER_CENTER,
-                    "SDR preview; the HDR image keeps the full brightness.",
+                    line,
                     egui::FontId::proportional(12.5),
                     dim,
                 );
+                if let Some(warning) = warning {
+                    // Hovering the line shows why some viewers show SDR.
+                    ui.allocate_rect(line_rect, Sense::hover())
+                        .on_hover_text(warning);
+                }
             });
         if close {
             self.viewer = None;
         } else if step != 0 {
             self.viewer_step(step, ctx);
+        }
+    }
+}
+
+/// The line under the large preview: that it is an SDR preview, and what
+/// the file made is, such as "SDR preview · shot_hdr.png: HDR · PNG · PQ
+/// (BT.2100), 10-bit · peak 913 nits", so users can tell whether a viewer
+/// or the file is why they see no HDR. Also any warning, for its tooltip.
+fn info_line(
+    inspected: &Path,
+    info: Option<&Result<hdrshot_core::inspect::FileInfo, String>>,
+) -> (String, Option<String>) {
+    let name = inspected.file_name().unwrap_or_default().to_string_lossy();
+    match info {
+        None => (format!("SDR preview · reading {name}…"), None),
+        Some(Err(_)) => (
+            "SDR preview; the HDR image keeps the full brightness.".to_owned(),
+            None,
+        ),
+        Some(Ok(info)) => {
+            let warning = (!info.warnings.is_empty()).then(|| info.warnings.join("\n\n"));
+            let mut line = format!("SDR preview · {name}: {}", info.summary());
+            if warning.is_some() {
+                line.push_str(" · shown in SDR by some viewers (hover)");
+            }
+            (line, warning)
         }
     }
 }

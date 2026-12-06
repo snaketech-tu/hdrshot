@@ -14,6 +14,7 @@
 use std::path::PathBuf;
 
 pub mod controller;
+pub mod history;
 pub mod region;
 pub mod sound;
 
@@ -33,9 +34,8 @@ pub enum Shortcut {
 
 impl Shortcut {
     /// The choices, in the order the Settings page offers them, for both
-    /// shortcuts. Ctrl+Alt+PrtScn, the region shortcut's default, stays a
-    /// choice for the screenshot shortcut, which 2.4.0 offered it for; the
-    /// region shortcut then says to choose another.
+    /// shortcuts. When both are the same, the region shortcut says to
+    /// choose another.
     pub const ALL: [Self; 5] = [
         Self::CtrlShiftPrintScreen,
         Self::CtrlPrintScreen,
@@ -112,6 +112,11 @@ pub struct Options {
     /// How long to wait before taking a screenshot, e.g. to open a menu
     /// first. A region screenshot waits before the screen freezes.
     pub delay: std::time::Duration,
+    /// Keep the JPEG XR files once converted, in an `originals` folder
+    /// inside the folder the screenshot's images go to (see
+    /// [`crate::ConvertOptions::originals_folder`]). Otherwise they are
+    /// saved next to the images and deleted once converted.
+    pub keep_originals: bool,
 }
 
 /// Refuses to take a screenshot without a folder for it, as the
@@ -199,13 +204,201 @@ impl Drop for Hotkey {
     }
 }
 
-/// Whether `path` is a screenshot hdrshot took: a JPEG XR file in `dir`,
-/// the screenshot folder, or a game's folder in it.
-pub fn is_screenshot_in(path: &std::path::Path, dir: Option<&std::path::Path>) -> bool {
-    dir.is_some_and(|dir| path.starts_with(dir))
-        && path
-            .extension()
+/// The screenshot folder, looked up once: files are then told to be in it
+/// from their text alone, as each frame and each file of a batch asks.
+/// When their text doesn't say, they aren't: a screenshot only goes to the
+/// Recycle Bin when sure.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Folder {
+    /// As [`lexical`] spells it.
+    lexical: std::path::PathBuf,
+    /// As the system resolves it, through links, junctions and mapped
+    /// drives, if it is there.
+    resolved: Option<std::path::PathBuf>,
+}
+
+impl Folder {
+    /// `dir`, looked up once: when it is chosen, not each frame.
+    pub fn new(dir: &std::path::Path) -> Self {
+        let resolved = std::fs::canonicalize(dir).ok().map(|full| {
+            lexical(std::path::Path::new(
+                without_verbatim(&full.to_string_lossy()).as_ref(),
+            ))
+        });
+        Self {
+            lexical: lexical(dir),
+            resolved,
+        }
+    }
+
+    /// Whether `path` is in it or in a folder in it, as either spelling has
+    /// it.
+    pub fn holds(&self, path: &std::path::Path) -> bool {
+        let path = lexical(path);
+        path.starts_with(&self.lexical)
+            || self.resolved.as_ref().is_some_and(|r| path.starts_with(r))
+    }
+
+    /// Whether `path` is a screenshot hdrshot took, a JPEG XR file in it.
+    pub fn holds_screenshot(&self, path: &std::path::Path) -> bool {
+        path.extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("jxr"))
+            && self.holds(path)
+    }
+}
+
+/// `path` spelled so that two spellings of one file are equal, from its
+/// text alone: absolute, without `.` and `..`, and on Windows, where names
+/// are the same in any case, in lower case.
+pub fn lexical(path: &std::path::Path) -> std::path::PathBuf {
+    use std::path::{Component, PathBuf};
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut clean = PathBuf::new();
+    for part in absolute.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                clean.pop();
+            }
+            part => clean.push(part),
+        }
+    }
+    #[cfg(windows)]
+    let clean = PathBuf::from(clean.to_string_lossy().to_lowercase());
+    clean
+}
+
+/// A path as Windows resolves it, `\\?\C:\…` or `\\?\UNC\server\…`, as
+/// it is spelled otherwise: `C:\…`, `\\server\…`. Others stay.
+fn without_verbatim(path: &str) -> std::borrow::Cow<'_, str> {
+    if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{share}").into();
+    }
+    match path.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.into(),
+        _ => path.into(),
+    }
+}
+
+/// When the local time `time` (year, month, day, hour, minute, second),
+/// as a screenshot's name holds it, was; on Windows, which takes them.
+pub fn local_time(time: [u16; 6]) -> Option<std::time::SystemTime> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
+        use windows::Win32::System::Time::{SystemTimeToFileTime, TzSpecificLocalTimeToSystemTime};
+        let [year, month, day, hour, minute, second] = time;
+        let local = SYSTEMTIME {
+            wYear: year,
+            wMonth: month,
+            wDay: day,
+            wHour: hour,
+            wMinute: minute,
+            wSecond: second,
+            ..Default::default()
+        };
+        let mut utc = SYSTEMTIME::default();
+        let mut file = FILETIME::default();
+        // SAFETY: plain structs, valid for the calls.
+        unsafe {
+            TzSpecificLocalTimeToSystemTime(None, &local, &mut utc).ok()?;
+            SystemTimeToFileTime(&utc, &mut file).ok()?;
+        }
+        // 100 ns steps since 1601.
+        let ticks = (u64::from(file.dwHighDateTime) << 32) | u64::from(file.dwLowDateTime);
+        let since_1970 = ticks.checked_sub(116_444_736_000_000_000)?;
+        Some(std::time::UNIX_EPOCH + std::time::Duration::from_nanos(since_1970 * 100))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = time;
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests_paths {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn resolved_windows_paths_read_as_typed() {
+        assert_eq!(without_verbatim(r"\\?\C:\Users\me"), r"C:\Users\me");
+        assert_eq!(
+            without_verbatim(r"\\?\UNC\server\share\x"),
+            r"\\server\share\x"
+        );
+        assert_eq!(without_verbatim(r"\\?\Volume{1}\x"), r"\\?\Volume{1}\x");
+        assert_eq!(without_verbatim(r"C:\Users\me"), r"C:\Users\me");
+        assert_eq!(without_verbatim("/home/me"), "/home/me");
+    }
+
+    #[test]
+    fn screenshots_are_told_by_their_text() {
+        let dir = std::env::temp_dir().join(format!("hdrshot-spelled-{}", std::process::id()));
+        let folder = Folder::new(&dir);
+        // Through a `..`, and on Windows in other case.
+        let shot = dir.join("Game").join("..").join("Game").join("Shot.jxr");
+        #[cfg(windows)]
+        let shot = std::path::PathBuf::from(shot.to_string_lossy().to_uppercase());
+        assert!(folder.holds_screenshot(&shot));
+        assert!(!folder.holds_screenshot(&dir.join("..").join("Shot.jxr")));
+        assert!(!folder.holds_screenshot(&dir.join("Shot.png")));
+        let other = std::path::PathBuf::from(format!("{}-old", dir.display()));
+        assert!(!folder.holds_screenshot(&other.join("Shot.jxr")));
+        assert_eq!(lexical(Path::new("a/./b/../c")), lexical(Path::new("a/c")));
+    }
+
+    /// Through a link to the folder: a symbolic link on Unix, a junction
+    /// on Windows, which needs no rights.
+    #[test]
+    fn a_folder_chosen_through_a_link_holds_its_files() {
+        let dir = std::env::temp_dir().join(format!("hdrshot-linked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("real")).unwrap();
+        // The temporary folder itself can be behind a link (macOS's /var
+        // is /private/var), so the real folder is taken as resolved.
+        let real = std::path::PathBuf::from(
+            without_verbatim(
+                &std::fs::canonicalize(dir.join("real"))
+                    .unwrap()
+                    .to_string_lossy(),
+            )
+            .as_ref(),
+        );
+        let link = dir.join("link");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        #[cfg(windows)]
+        {
+            let made = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(&real)
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+        }
+        assert!(Folder::new(&link).holds_screenshot(&real.join("Shot.jxr")));
+        assert!(Folder::new(&link).holds_screenshot(&link.join("Shot.jxr")));
+        // A file through a link the folder wasn't chosen by: not sure, so
+        // not a screenshot of hdrshot's.
+        assert!(!Folder::new(&real).holds_screenshot(&link.join("Shot.jxr")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn names_tell_when_on_windows() {
+        let time = local_time([2026, 11, 28, 13, 45, 2]);
+        if cfg!(windows) {
+            let time = time.unwrap().duration_since(std::time::UNIX_EPOCH).unwrap();
+            // That day, whatever the time zone.
+            let day = 1_795_824_000; // 2026-11-28 00:00 UTC
+            assert!(time.as_secs().abs_diff(day + 13 * 3600 + 45 * 60 + 2) <= 14 * 3600);
+        } else {
+            assert_eq!(time, None);
+        }
+    }
 }
 
 /// Why screenshots can't be taken here.
@@ -215,6 +408,12 @@ pub const NOT_SUPPORTED: &str = "Screenshots need Windows";
 /// XR. Callers skip it while [`region::showing`], as it would capture the
 /// region overlay, dimmed.
 pub fn take(target: Target, options: &Options) -> Taken {
+    let taken = take_now(target, options);
+    history::add("shortcut", &taken);
+    taken
+}
+
+fn take_now(target: Target, options: &Options) -> Taken {
     check_folder(options)?;
     if !options.delay.is_zero() {
         std::thread::sleep(options.delay);
@@ -231,6 +430,16 @@ pub fn take(target: Target, options: &Options) -> Taken {
         let _ = (target, options);
         Err(NOT_SUPPORTED.to_owned())
     }
+}
+
+/// Each screen as a line for a bug report, e.g. "\\.\DISPLAY1:
+/// 3840×2160, HDR on, 10-bit, up to 1015 nits". Empty where screenshots
+/// aren't supported.
+pub fn screens_report() -> Vec<String> {
+    #[cfg(windows)]
+    return imp::screens_report();
+    #[cfg(not(windows))]
+    Vec::new()
 }
 
 /// Whether every pixel of a screen's picture is black: no color in any
@@ -503,6 +712,9 @@ pub fn shot_folder(options: &Options, game: &str, (year, month): (u16, u16)) -> 
     }
     if options.month_folders {
         folder.push(month_folder(year, month));
+    }
+    if options.keep_originals {
+        folder.push(crate::ORIGINALS_FOLDER);
     }
     folder
 }
@@ -1076,6 +1288,7 @@ pub mod imp {
             if !is_black(&frame.pixels) || start.elapsed() >= BLACK_RETRY_LIMIT {
                 break;
             }
+            super::history::black_retry();
             std::thread::sleep(std::time::Duration::from_millis(wait));
             frame = capture_screen(monitor).map_err(|e| describe(&e))?;
         }
@@ -1121,6 +1334,49 @@ pub mod imp {
     pub fn capture_all() -> Result<Frame, String> {
         let frames = capture_screens()?.into_iter().map(|(f, _)| f).collect();
         super::stitch(frames).ok_or_else(|| "No screen found".to_owned())
+    }
+
+    /// Each screen attached to the desktop: its name, size, whether HDR is
+    /// on, bits per color and peak brightness, as Windows reports them.
+    pub fn screens_report() -> Vec<String> {
+        let mut lines = Vec::new();
+        // SAFETY: plain DXGI enumeration.
+        unsafe {
+            let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else {
+                return lines;
+            };
+            let mut a = 0;
+            while let Ok(adapter) = factory.EnumAdapters1(a) {
+                let mut o = 0;
+                while let Ok(output) = adapter.EnumOutputs(o) {
+                    o += 1;
+                    let Ok(desc) = output.GetDesc() else { continue };
+                    if !desc.AttachedToDesktop.as_bool() {
+                        continue;
+                    }
+                    let name = String::from_utf16_lossy(&desc.DeviceName)
+                        .trim_end_matches('\0')
+                        .to_owned();
+                    let r = desc.DesktopCoordinates;
+                    let mut line = format!("{name}: {}×{}", r.right - r.left, r.bottom - r.top);
+                    match output.cast::<IDXGIOutput6>().and_then(|o| o.GetDesc1()) {
+                        Ok(d) => {
+                            let hdr = d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+                            line.push_str(&format!(
+                                ", HDR {}, {}-bit, up to {} nits",
+                                if hdr { "on" } else { "off" },
+                                d.BitsPerColor,
+                                d.MaxLuminance.round()
+                            ));
+                        }
+                        Err(_) => line.push_str(", HDR unknown"),
+                    }
+                    lines.push(line);
+                }
+                a += 1;
+            }
+        }
+        lines
     }
 
     /// The screens that show part of the desktop.
@@ -1638,10 +1894,17 @@ mod tests {
             area: Area::Window,
             game_folders: true,
             month_folders: false,
+            keep_originals: false,
             delay: Default::default(),
         };
         let folder = |options: &Options, game: &str| shot_folder(options, game, (2026, 12));
         assert_eq!(folder(&options, "Some Game"), Path::new("shots/Some Game"));
+        options.keep_originals = true;
+        assert_eq!(
+            folder(&options, "Some Game"),
+            Path::new("shots/Some Game/originals")
+        );
+        options.keep_originals = false;
         assert_eq!(folder(&options, "A/B: C."), Path::new("shots/A B C"));
         assert_eq!(folder(&options, "..."), Path::new("shots/Desktop"));
         assert_eq!(folder(&options, "con"), Path::new("shots/con_"));
@@ -1704,6 +1967,7 @@ mod tests {
             area: Area::Window,
             game_folders: true,
             month_folders: true,
+            keep_originals: false,
             delay: Default::default(),
         };
         assert_eq!(

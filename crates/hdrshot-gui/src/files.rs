@@ -78,6 +78,20 @@ impl App {
         }
     }
 
+    /// Copies row `i`'s image as `kind` says, in the background.
+    pub(crate) fn copy_row(&mut self, i: usize, kind: CopyKind, ctx: &egui::Context) {
+        if kind == CopyKind::Discord {
+            return self.copy_for_discord(i, ctx);
+        }
+        let Status::Done(outputs) = &self.files[i].status else {
+            self.show_toast("Convert it first to copy it".into(), ctx);
+            return;
+        };
+        if let Some(saved) = outputs.hdr.clone().or_else(|| outputs.sdr.clone()) {
+            self.copy_saved(saved, ctx);
+        }
+    }
+
     /// Copies row `i`'s image for Discord, in the background.
     pub(crate) fn copy_for_discord(&mut self, i: usize, ctx: &egui::Context) {
         let entry = &self.files[i];
@@ -85,7 +99,11 @@ impl App {
             self.show_toast("Convert it first to copy it".into(), ctx);
             return;
         };
-        if outputs.hdr.is_none() && outputs.sdr.is_none() {
+        let Some(made) = outputs.hdr.as_ref().or(outputs.sdr.as_ref()) else {
+            return;
+        };
+        if let Some(gone) = gone(made) {
+            self.show_toast_for(gone, TOAST_SECONDS, true, ctx);
             return;
         }
         let (input, outputs) = (entry.path.clone(), outputs.clone());
@@ -97,6 +115,39 @@ impl App {
         convert::in_background(self.copied.0.clone(), ctx.clone(), move || {
             convert::copy(&clipboard, &input, &outputs, &options)
         });
+    }
+
+    /// Puts the saved file `path` itself on the clipboard, unchanged, for
+    /// pasting into apps that show it as saved (HDR viewers, Photos, a
+    /// folder), unlike Copy for Discord's PNG.
+    pub(crate) fn copy_saved(&mut self, path: PathBuf, ctx: &egui::Context) {
+        if let Some(gone) = gone(&path) {
+            self.show_toast_for(gone, TOAST_SECONDS, true, ctx);
+            return;
+        }
+        let clipboard = self.clipboard.clone();
+        convert::in_background(self.copied.0.clone(), ctx.clone(), move || {
+            convert::copy_saved(&clipboard, path)
+        });
+    }
+
+    /// Opens `path` in its app, or says that it isn't there anymore: the
+    /// shell would show an error box, or for Show in folder, open another
+    /// folder.
+    pub(crate) fn open_file(&mut self, path: &Path, ctx: &egui::Context) {
+        match gone(path) {
+            Some(gone) => self.show_toast_for(gone, TOAST_SECONDS, true, ctx),
+            None => open(path),
+        }
+    }
+
+    /// Shows `path` in its folder, or says that it isn't there anymore:
+    /// Explorer, given a file that doesn't exist, opens Documents instead.
+    pub(crate) fn show_file_in_folder(&mut self, path: &Path, ctx: &egui::Context) {
+        match gone(path) {
+            Some(gone) => self.show_toast_for(gone, TOAST_SECONDS, true, ctx),
+            None => show_in_folder(path),
+        }
     }
 
     /// Drags the images of row `i`, or of the selection it is in, out of
@@ -204,7 +255,7 @@ impl App {
         if (copy || command(egui::Key::C))
             && let Some(row) = self.selection.anchor()
         {
-            self.copy_for_discord(row, ctx);
+            self.copy_row(row, self.settings.copy_kind, ctx);
         }
         if pressed(egui::Key::Space)
             && let Some(row) = self.selection.anchor()
@@ -340,8 +391,12 @@ impl App {
                         ui.add_space(4.0);
                         status_icon(ui, &entry.status);
                         ui.add_space(4.0);
-                        // Buttons for the row pointed at, or picked alone.
-                        let full = pointed || (selected && self.selection.len() == 1);
+                        // Buttons for the row pointed at, or picked alone, or
+                        // whose Copy menu is open.
+                        let copy_id = row.id.with("copy kind");
+                        let full = pointed
+                            || (selected && self.selection.len() == 1)
+                            || copy_menu_open(ui.ctx(), copy_id);
                         if full
                             && !running
                             && theme::small_icon_button(ui, icons::cross)
@@ -382,12 +437,10 @@ impl App {
                         }
                         if copy {
                             ui.add_space(4.0);
-                            if ui
-                                .small_button("Copy for Discord")
-                                .on_hover_text(discord_copy_hint())
-                                .clicked()
+                            if let Some(kind) =
+                                copy_split_button(ui, self.settings.copy_kind, copy_id)
                             {
-                                action = Some(RowAction::Copy(i));
+                                action = Some(RowAction::Copy(i, kind));
                             }
                         }
                         if retry {
@@ -465,9 +518,13 @@ impl App {
                 }
             }
             Some(RowAction::View(i)) => self.open_viewer(i, &ctx),
-            Some(RowAction::Open(path)) => open(&path),
-            Some(RowAction::ShowInFolder(path)) => show_in_folder(&path),
-            Some(RowAction::Copy(i)) => self.copy_for_discord(i, &ctx),
+            Some(RowAction::Open(path)) => self.open_file(&path, &ctx),
+            Some(RowAction::ShowInFolder(path)) => self.show_file_in_folder(&path, &ctx),
+            Some(RowAction::Copy(i, kind)) => {
+                self.settings.copy_kind = kind;
+                self.copy_row(i, kind, &ctx);
+            }
+            Some(RowAction::CopyFile(path)) => self.copy_saved(path, &ctx),
             Some(RowAction::DragOut(i)) => self.drag_out(i, &ctx),
             Some(RowAction::Convert(rows)) => self.start_some(rows, &ctx),
             Some(RowAction::Remove(rows)) => self.remove(rows, &ctx),
@@ -522,6 +579,22 @@ pub(crate) struct Entry {
     /// 2.1 MB".
     pub(crate) saved: String,
     pub(crate) thumb: Thumb,
+    /// Its original went to the Recycle Bin once converted: `path` is
+    /// then the image made, which isn't converted again.
+    pub(crate) original_gone: bool,
+}
+
+impl Entry {
+    /// After its original went to the Recycle Bin: the row stands for the
+    /// image made from it, the HDR one if made, to preview, show and copy.
+    pub(crate) fn lose_original(&mut self) {
+        if let Status::Done(outputs) = &self.status
+            && let Some(made) = outputs.hdr.clone().or_else(|| outputs.sdr.clone())
+        {
+            self.path = made;
+        }
+        self.original_gone = true;
+    }
 }
 
 /// Height of a row in the list.
@@ -545,7 +618,10 @@ pub(crate) fn input_info(path: &Path, size: Option<(u32, u32)>, bytes: Option<u6
     if let Some((w, h)) = size {
         parts.push(format!("{w} × {h}"));
     }
-    if let Some(ext) = path.extension() {
+    // Only the file format: the file may be HDR or SDR.
+    if let Some(format) = hdrshot_core::input::InputFormat::from_path(path) {
+        parts.push(format.container().to_owned());
+    } else if let Some(ext) = path.extension() {
         parts.push(ext.to_string_lossy().to_uppercase());
     }
     if let Some(bytes) = bytes {
@@ -585,12 +661,18 @@ pub(crate) fn saved_summary(outputs: &Outputs) -> (String, u64) {
     if outputs.sdr_input {
         parts.push("the original is SDR".to_owned());
     }
+    if outputs.black {
+        parts.push(BLACK_IMAGE.to_owned());
+    }
     (parts.join(" · "), total)
 }
 
+/// What a row and a toast say about an image that is only black.
+pub(crate) const BLACK_IMAGE: &str = "the image is only black";
+
 /// "HDR PNG", "Ultra HDR JPEG", "HDR JPEG XL", "SDR JPEG" and so on, from the file's
 /// extension.
-fn output_kind(path: &Path, hdr: bool) -> String {
+pub(crate) fn output_kind(path: &Path, hdr: bool) -> String {
     let ext = path
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
@@ -621,8 +703,11 @@ pub(crate) enum RowAction {
     View(usize),
     Open(PathBuf),
     ShowInFolder(PathBuf),
-    /// Copy the row's image for Discord.
-    Copy(usize),
+    /// Copy the row's image as this, which becomes what the Copy button
+    /// gives.
+    Copy(usize, CopyKind),
+    /// Copy this saved file as it is.
+    CopyFile(PathBuf),
     /// Drag the row's image out of the window, with the other selected
     /// ones if it is selected.
     DragOut(usize),
@@ -759,7 +844,21 @@ pub(crate) fn row_menu(
             .on_hover_text(discord_copy_hint())
             .clicked()
     {
-        action = Some(RowAction::Copy(i));
+        action = Some(RowAction::Copy(i, CopyKind::Discord));
+    }
+    if ui
+        .add_enabled(hdr.is_some(), egui::Button::new("Copy HDR image"))
+        .on_hover_text(COPY_FILE_HINT)
+        .clicked()
+    {
+        action = hdr.clone().map(RowAction::CopyFile);
+    }
+    if ui
+        .add_enabled(sdr.is_some(), egui::Button::new("Copy SDR image"))
+        .on_hover_text(COPY_FILE_HINT)
+        .clicked()
+    {
+        action = sdr.clone().map(RowAction::CopyFile);
     }
     if matches!(entry.thumb, Thumb::Ready { .. }) && ui.button("Preview").clicked() {
         action = Some(RowAction::View(i));
@@ -776,7 +875,7 @@ pub(crate) fn row_menu(
         } else {
             "Convert"
         };
-        if ui.button(again).clicked() {
+        if !entry.original_gone && ui.button(again).clicked() {
             action = Some(RowAction::Convert(vec![i]));
         }
         if ui.button("Remove from list").clicked() {
@@ -832,8 +931,16 @@ pub(crate) fn status_icon(ui: &mut egui::Ui, status: &Status) {
                 tooltip =
                     format!("This is an SDR image, so only the SDR image was made.\n\n{tooltip}");
             }
+            if outputs.black {
+                tooltip = format!(
+                    "Every pixel of this image is black, so the files made from it are \
+                     black too.\n\n{tooltip}"
+                );
+            }
             if saved.is_empty() {
                 icons::skipped(painter, center, radius, weak);
+            } else if outputs.black {
+                icons::done(painter, center, radius, ui.visuals().warn_fg_color);
             } else {
                 icons::done(painter, center, radius, ok_color(ui));
             }
@@ -876,6 +983,119 @@ pub(crate) fn ok_color(ui: &egui::Ui) -> Color32 {
     } else {
         Color32::from_rgb(30, 130, 50)
     }
+}
+
+/// Whether the menu of the Copy button with this `id` is open, which keeps
+/// the button shown while the pointer moves into its menu.
+pub(crate) fn copy_menu_open(ctx: &egui::Context, id: egui::Id) -> bool {
+    // The id `Popup::menu` gives the menu of a response with this id.
+    egui::Popup::is_id_open(ctx, id.with("popup"))
+}
+
+/// The Copy button, drawn as one split button: a click on "Copy" copies as
+/// `kind`; the arrow on its right opens a menu to copy for Discord or the
+/// saved file, which then stays the button's choice. Returns the kind to
+/// copy as, if clicked. `id` must stay the same from frame to frame.
+pub(crate) fn copy_split_button(
+    ui: &mut egui::Ui,
+    kind: CopyKind,
+    id: egui::Id,
+) -> Option<CopyKind> {
+    const HEIGHT: f32 = 24.0;
+    const ARROW_WIDTH: f32 = 22.0;
+    const RADIUS: u8 = 6;
+    let font = egui::FontId::proportional(13.0);
+    let text_color = ui.visuals().text_color();
+    let galley = ui
+        .painter()
+        .layout_no_wrap("Copy".to_owned(), font, text_color);
+    let text_width = galley.size().x + 22.0;
+    let (rect, _) =
+        ui.allocate_exact_size(Vec2::new(text_width + ARROW_WIDTH, HEIGHT), Sense::hover());
+    let text_rect = egui::Rect::from_min_size(rect.min, Vec2::new(text_width, HEIGHT));
+    let arrow_rect = egui::Rect::from_min_max(egui::pos2(text_rect.right(), rect.top()), rect.max);
+    let text = ui
+        .interact(text_rect, id.with("text"), Sense::click())
+        .on_hover_text(kind.hint())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let arrow = ui
+        .interact(arrow_rect, id, Sense::click())
+        .on_hover_text("Copy for Discord or the saved file")
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let open = copy_menu_open(ui.ctx(), id);
+
+    let visuals = ui.visuals();
+    let edge = theme::mix(
+        visuals.widgets.noninteractive.bg_stroke.color,
+        visuals.text_color(),
+        0.3,
+    );
+    let rest = visuals.widgets.inactive.weak_bg_fill;
+    let fill = |response: &egui::Response, held: bool| {
+        if response.is_pointer_button_down_on() || held {
+            visuals.widgets.active.weak_bg_fill
+        } else if response.hovered() {
+            visuals.widgets.hovered.weak_bg_fill
+        } else {
+            rest
+        }
+    };
+    let (text_fill, arrow_fill) = (fill(&text, false), fill(&arrow, open));
+    let painter = ui.painter();
+    let left = egui::CornerRadius {
+        nw: RADIUS,
+        sw: RADIUS,
+        ne: 0,
+        se: 0,
+    };
+    let right = egui::CornerRadius {
+        nw: 0,
+        sw: 0,
+        ne: RADIUS,
+        se: RADIUS,
+    };
+    painter.rect_filled(text_rect, left, text_fill);
+    painter.rect_filled(arrow_rect, right, arrow_fill);
+    painter.vline(text_rect.right(), rect.y_range(), Stroke::new(1.0, edge));
+    painter.rect_stroke(rect, RADIUS, Stroke::new(1.0, edge), StrokeKind::Inside);
+    painter.galley(text_rect.center() - galley.size() / 2.0, galley, text_color);
+    icons::down(
+        painter,
+        egui::Rect::from_center_size(arrow_rect.center(), Vec2::splat(10.0)),
+        text_color,
+    );
+    theme::focus_ring(ui, &text, f32::from(RADIUS));
+    theme::focus_ring(ui, &arrow, f32::from(RADIUS));
+
+    let mut picked = text.clicked().then_some(kind);
+    egui::Popup::menu(&arrow).show(|ui| {
+        for choice in CopyKind::ALL {
+            // The button's current choice shows selected.
+            if ui
+                .add(egui::Button::selectable(choice == kind, choice.choice()))
+                .on_hover_text(choice.hint())
+                .clicked()
+            {
+                picked = Some(choice);
+            }
+        }
+    });
+    picked
+}
+
+/// Tooltip for Copy HDR image and Copy SDR image.
+pub(crate) const COPY_FILE_HINT: &str = "Copy the saved file as it is, to paste into an HDR \
+     viewer, Photos or a folder. For Discord, use Copy for Discord.";
+
+/// What a toast says when `path` was moved, renamed or deleted since it
+/// was made; `None` while it is there.
+pub(crate) fn gone(path: &Path) -> Option<String> {
+    (!path.exists()).then(|| {
+        format!(
+            "{} isn't there anymore. It was moved, renamed or deleted.",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        )
+    })
 }
 
 /// Open `dir` in the system's file manager.
@@ -951,6 +1171,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_row_whose_original_went_stands_for_its_image() {
+        let hdr = PathBuf::from("shots/Game 2026-11-28 09-05-02_hdr.png");
+        let sdr = PathBuf::from("shots/Game 2026-11-28 09-05-02_sdr.jpg");
+        let mut entry = Entry {
+            path: PathBuf::from("shots/Game 2026-11-28 09-05-02.jxr"),
+            status: Status::Done(Outputs {
+                hdr: Some(hdr.clone()),
+                sdr: Some(sdr.clone()),
+                ..Outputs::default()
+            }),
+            size: None,
+            info: String::new(),
+            saved: String::new(),
+            thumb: Thumb::Failed,
+            original_gone: false,
+        };
+        entry.lose_original();
+        assert_eq!(entry.path, hdr);
+        assert!(entry.original_gone);
+        // Only an SDR image made: the row shows that one.
+        entry.path = PathBuf::from("shots/b.jxr");
+        entry.status = Status::Done(Outputs {
+            sdr: Some(sdr.clone()),
+            ..Outputs::default()
+        });
+        entry.lose_original();
+        assert_eq!(entry.path, sdr);
+    }
+
+    #[test]
     fn thumbnails_are_cropped_to_fill() {
         let wide = cover_uv(2.0, 1.0);
         assert_eq!(wide.min, egui::pos2(0.25, 0.0));
@@ -969,9 +1219,13 @@ mod tests {
         let path = Path::new("shot.jxr");
         assert_eq!(
             input_info(path, Some((3840, 2160)), Some(24_100_000)),
-            "3840 × 2160 · JXR · 24.1 MB"
+            "3840 × 2160 · JPEG XR · 24.1 MB"
         );
-        assert_eq!(input_info(path, None, None), "JXR");
+        assert_eq!(input_info(path, None, None), "JPEG XR");
+        // An SDR photo isn't called HDR before it is read.
+        for (name, format) in [("a.png", "PNG"), ("a.jpg", "JPEG"), ("a.avif", "AVIF")] {
+            assert_eq!(input_info(Path::new(name), None, None), format);
+        }
         assert_eq!(output_kind(Path::new("a.jpg"), true), "Ultra HDR JPEG");
         assert_eq!(output_kind(Path::new("a.jxl"), true), "HDR JPEG XL");
         assert_eq!(output_kind(Path::new("a.avif"), true), "HDR AVIF");

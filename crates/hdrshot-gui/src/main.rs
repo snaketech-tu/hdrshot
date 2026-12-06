@@ -17,6 +17,7 @@ mod region;
 mod screenshot;
 mod selection;
 mod settings;
+mod setup;
 mod shots;
 mod single;
 mod sound;
@@ -44,7 +45,7 @@ use hdrshot_core::{
 use serde::{Deserialize, Serialize};
 
 use adding::drop_overlay;
-use convert::{Copied, Event, Job, SharedClipboard, TooBig};
+use convert::{Copied, Event, Job, Moved, Originals, SharedClipboard, TooBig};
 use files::*;
 use gallery::{Gallery, View};
 use jobs::*;
@@ -80,6 +81,13 @@ fn main() {
         single::wait_for_exit(std::time::Duration::from_secs(10));
     }
     update::clean_up();
+    // Shows the first-run setup again, for testing it.
+    let setup = files
+        .first()
+        .is_some_and(|f| f.as_os_str() == setup::SETUP_FLAG);
+    if setup {
+        files.remove(0);
+    }
     // From Explorer's "Convert with hdrshot", to convert the files right
     // away, or the start at sign-in.
     let launch = match files.first().and_then(|f| f.to_str()) {
@@ -106,7 +114,7 @@ fn main() {
         .with_drag_and_drop(true)
         .with_icon(icon());
     if let Err(e) = window::run(viewport, |ctx| {
-        App::new(ctx, files, launch, listener, updated)
+        App::new(ctx, files, launch, listener, updated, setup)
     }) {
         eprintln!("hdrshot: {e}");
         std::process::exit(1);
@@ -243,9 +251,12 @@ impl App {
         launch: single::Launch,
         listener: Option<single::Listener>,
         updated: bool,
+        setup: bool,
     ) -> Self {
         let mut settings: Settings = storage::load(SETTINGS_KEY).unwrap_or_default();
-        settings.settle();
+        if setup {
+            settings.setup = Some(SetupStep::Copy);
+        }
         let hidden = launch == single::Launch::Tray && settings.tray && tray::SUPPORTED;
         let (open, opened) = channel();
         let watched = channel();
@@ -256,6 +267,7 @@ impl App {
         macos::receive_opened_files(open.clone(), ctx.clone());
         drop(open);
         theme::apply(ctx);
+        theme::sync_motion(ctx);
         let logo = {
             let icon = icon();
             ctx.load_texture(
@@ -357,37 +369,35 @@ impl App {
         match assoc::make_default() {
             Ok(assoc::Outcome::Done) => {
                 self.is_default_app = true;
-                self.show_toast("hdrshot now opens .jxr files".into(), ctx);
+                self.show_toast(format!("hdrshot now opens {} files", assoc::DEFAULTS), ctx);
             }
-            Ok(assoc::Outcome::Confirm) => {
-                self.show_toast("In Settings, choose hdrshot for .jxr to finish".into(), ctx)
-            }
+            Ok(assoc::Outcome::Confirm) => self.show_toast(
+                format!(
+                    "In Settings, choose hdrshot for {} to finish",
+                    assoc::DEFAULTS
+                ),
+                ctx,
+            ),
             Err(e) => self.show_toast(e, ctx),
         }
     }
 
-    /// Whether hdrshot opens `.jxr` files, with a button to make it, on the
+    /// Whether hdrshot opens HDR images, with a button to make it, on the
     /// Settings page.
     fn default_app_ui(&mut self, ui: &mut egui::Ui) {
         if self.is_default_app {
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
                 icons::done(ui.painter(), rect.center(), 7.0, ok_color(ui));
-                ui.label("hdrshot opens .jxr files");
+                ui.label(format!("hdrshot opens {} files", assoc::DEFAULTS));
+                theme::info_icon(ui, assoc::EXPLANATION);
             });
             return;
         }
-        if ui
-            .button("Open .jxr files with hdrshot")
-            .on_hover_text(if cfg!(windows) {
-                "Make hdrshot the app that opens .jxr files when you double-click them, \
-                 list it under Open with for .wdp, .exr, .jxl, .hdr and .heic files, and add \
-                 Convert with hdrshot to their right-click menu"
-            } else {
-                "Make hdrshot the app that opens .jxr files when you double-click them, \
-                 and list it under Open with for .wdp, .exr, .jxl, .hdr and .heic files"
-            })
-            .clicked()
+        if theme::explained(ui, assoc::EXPLANATION, |ui| {
+            ui.button("Open HDR images with hdrshot")
+        })
+        .clicked()
         {
             let ctx = ui.ctx().clone();
             self.make_default_app(&ctx);
@@ -460,6 +470,7 @@ impl window::App for App {
             if assoc::SUPPORTED {
                 self.is_default_app = assoc::is_default();
             }
+            theme::sync_motion(&ctx);
             // Windows puts the title bar back to the system's theme when
             // any system setting changes.
             if self.settings.theme != ThemeChoice::System {
@@ -485,6 +496,7 @@ impl window::App for App {
         self.receive_opened(&ctx);
         self.sync_watch(&ctx);
         self.sync_screenshots(&ctx);
+        self.sync_newest_made();
         self.receive_watched(&ctx);
         self.sync_tray(&ctx);
         self.sync_gallery(&ctx);
@@ -497,10 +509,11 @@ impl window::App for App {
         let margin = egui::Margin::same(16);
         let panel_fill = ui.visuals().panel_fill;
         let frame = egui::Frame::new().inner_margin(margin).fill(panel_fill);
-        if self.settings_open {
-            egui::CentralPanel::default()
-                .frame(frame)
-                .show(ui, |ui| self.settings_page(ui));
+        // The Settings page slides in over the view and out again; the
+        // view stays put under it, and isn't drawn while it is covered.
+        let settings = theme::slide(&ctx, egui::Id::unique("settings slide"), self.settings_open);
+        if settings == 1.0 {
+            egui::CentralPanel::default().frame(frame).show(ui, |_| {});
         } else if self.showing_gallery() {
             egui::Panel::bottom("actions")
                 .show_separator_line(false)
@@ -528,10 +541,14 @@ impl window::App for App {
                 }
             });
         }
+        if settings > 0.0 {
+            self.settings_layer(&ctx, frame, settings);
+        }
         self.viewer_ui(&ctx);
         drop_overlay(&ctx);
         self.existing_dialog(&ctx);
         self.update_dialog(&ctx);
+        self.setup_dialog(&ctx);
         self.toast_ui(&ctx);
     }
 

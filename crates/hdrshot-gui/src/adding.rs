@@ -18,7 +18,7 @@ const FORMATS: [&str; 8] = [
 
 /// Names of the tips under the empty drop area, kept in the settings once
 /// hidden.
-const WATCH_TIP: &str = "watch-folder";
+pub(crate) const WATCH_TIP: &str = "watch-folder";
 const SCREENSHOT_TIP: &str = "screenshots";
 
 /// A tip under the empty drop area. Only one shows at a time.
@@ -60,22 +60,48 @@ fn choose_tip(
 /// Smallest height of the empty window's drop area, which fits its text.
 const MIN_DROP_HEIGHT: f32 = 180.0;
 
+/// Each file of `paths` once, however spelled, with its row among `rows`
+/// if it has one there. Each path is read once, so thousands of files on
+/// thousands of rows take no time.
+fn rows_of<'a>(
+    rows: impl Iterator<Item = &'a Path>,
+    paths: Vec<PathBuf>,
+) -> Vec<(PathBuf, Option<usize>)> {
+    use hdrshot_core::capture::lexical;
+    // A row of the list, or a file of `paths` taken already.
+    let mut known: std::collections::HashMap<PathBuf, Option<usize>> = rows
+        .enumerate()
+        .map(|(i, row)| (lexical(row), Some(i)))
+        .collect();
+    let mut found = Vec::new();
+    for path in paths {
+        let row = known.entry(lexical(&path)).or_insert(Some(usize::MAX));
+        match row.take() {
+            Some(usize::MAX) => found.push((path, None)),
+            Some(i) => found.push((path, Some(i))),
+            // Reported twice: taken once.
+            None => {}
+        }
+    }
+    found
+}
+
 impl App {
     pub(crate) fn add_paths(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
         let mut skipped = 0;
+        let mut files = Vec::new();
         for path in paths {
             // Added files show at once, even from the Screenshots view.
             self.settings.view = View::Files;
             if path.is_dir() {
-                for file in hdrshot_core::find_inputs(&path, true) {
-                    self.add_file(file);
-                }
+                files.extend(hdrshot_core::find_inputs(&path, true));
             } else if hdrshot_core::is_supported(&path) {
-                self.add_file(path);
+                files.push(path);
             } else {
                 skipped += 1;
             }
         }
+        self.add_files(files);
         self.notice = (skipped > 0).then(|| {
             format!(
                 "Skipped {skipped} file{} that {} not a supported image.",
@@ -85,20 +111,29 @@ impl App {
         });
     }
 
-    pub(crate) fn add_file(&mut self, path: PathBuf) {
-        if !self.files.iter().any(|e| e.path == path) {
-            let size = hdrshot_core::input::dimensions(&path).ok();
-            let bytes = std::fs::metadata(&path).ok().map(|m| m.len());
-            self.previews.request(&path);
-            self.files.push(Entry {
-                info: input_info(&path, size, bytes),
-                path,
-                status: Status::Waiting,
-                size,
-                saved: String::new(),
-                thumb: Thumb::Loading,
-            });
-        }
+    /// Adds the files at `paths` that aren't in the list yet, each once,
+    /// however spelled; the rows of all of them.
+    pub(crate) fn add_files(&mut self, paths: Vec<PathBuf>) -> Vec<usize> {
+        let rows = rows_of(self.files.iter().map(|e| e.path.as_path()), paths);
+        rows.into_iter()
+            .map(|(path, row)| {
+                row.unwrap_or_else(|| {
+                    let size = hdrshot_core::input::dimensions(&path).ok();
+                    let bytes = std::fs::metadata(&path).ok().map(|m| m.len());
+                    self.previews.request(&path);
+                    self.files.push(Entry {
+                        info: input_info(&path, size, bytes),
+                        path,
+                        status: Status::Waiting,
+                        size,
+                        saved: String::new(),
+                        thumb: Thumb::Loading,
+                        original_gone: false,
+                    });
+                    self.files.len() - 1
+                })
+            })
+            .collect()
     }
 
     /// Asks for images with the system's file dialog and adds them.
@@ -188,7 +223,14 @@ impl App {
         } else {
             &["Got it"]
         };
-        match stacked_tip(ui, icons::camera, "Take HDR screenshots", &text, buttons) {
+        match stacked_tip(
+            ui,
+            icons::camera,
+            "Take HDR screenshots",
+            &text,
+            buttons,
+            true,
+        ) {
             Some(0) if offer_tray => {
                 let ctx = ui.ctx().clone();
                 self.settings.tray = true;
@@ -472,6 +514,7 @@ fn stacked_tip(
     title: &str,
     text: &str,
     buttons: &[&str],
+    primary_first: bool,
 ) -> Option<usize> {
     let mut clicked = None;
     theme::card(ui, |ui| {
@@ -493,7 +536,7 @@ fn stacked_tip(
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
                     for (i, label) in buttons.iter().enumerate() {
-                        let button = if i == 0 {
+                        let button = if i == 0 && primary_first {
                             theme::primary(
                                 ui,
                                 egui::Button::new(
@@ -512,6 +555,36 @@ fn stacked_tip(
         });
     });
     clicked
+}
+
+#[cfg(test)]
+mod tests_rows {
+    use super::*;
+
+    #[test]
+    fn each_file_is_added_once_and_quickly() {
+        let rows: Vec<PathBuf> = (0..5000)
+            .map(|i| PathBuf::from(format!("in/{i}.jxr")))
+            .collect();
+        // Half on the list already, one spelled otherwise, and each of
+        // them reported twice, as hdrshot and a watch folder both do.
+        let mut paths: Vec<PathBuf> = (2500..7500)
+            .map(|i| PathBuf::from(format!("in/{i}.jxr")))
+            .collect();
+        paths.push(PathBuf::from("in/./x/../7000.jxr"));
+        paths.extend(paths.clone());
+        let start = std::time::Instant::now();
+        let found = rows_of(rows.iter().map(PathBuf::as_path), paths);
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(2),
+            "{:?}",
+            start.elapsed()
+        );
+        assert_eq!(found.len(), 5000);
+        assert_eq!(found.iter().filter(|(_, row)| row.is_some()).count(), 2500);
+        assert_eq!(found[0], (PathBuf::from("in/2500.jxr"), Some(2500)));
+        assert_eq!(found[2500], (PathBuf::from("in/5000.jxr"), None));
+    }
 }
 
 #[cfg(test)]

@@ -21,9 +21,12 @@ pub mod avif;
 pub mod capture;
 pub mod color;
 pub mod decode;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod diagnostics;
 pub mod encode;
 pub mod icc;
 pub mod input;
+pub mod inspect;
 pub mod jxl;
 pub mod resize;
 pub mod share;
@@ -77,6 +80,58 @@ pub enum HdrFormat {
 }
 
 impl HdrFormat {
+    pub const ALL: [Self; 4] = [Self::Png, Self::Avif, Self::UltraHdr, Self::Jxl];
+
+    /// Its name as the app and the docs show it, e.g. "JPEG XL".
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Png => "PNG",
+            Self::Avif => "AVIF",
+            Self::UltraHdr => "Ultra HDR JPEG",
+            Self::Jxl => "JPEG XL",
+        }
+    }
+
+    /// What its files are called, e.g. "HDR PNG"; Ultra HDR says HDR
+    /// already.
+    pub fn label(self) -> String {
+        match self {
+            Self::UltraHdr => self.name().to_owned(),
+            other => format!("HDR {}", other.name()),
+        }
+    }
+
+    /// Where a file in this format is shown in HDR, in one sentence, so
+    /// users can tell a viewer without support from a broken file. The
+    /// app's format choice, the command line's `--help` and the docs'
+    /// table use these same words (a test checks the docs).
+    pub fn shows_hdr_in(self) -> &'static str {
+        match self {
+            Self::Png => {
+                "Shown in HDR by Windows Photos, Chrome, Edge and most HDR viewers. \
+                 For Discord, use Copy for Discord."
+            }
+            Self::Avif => {
+                "Shown in HDR by Chrome, Edge and Firefox. Discord shows it too \
+                 bright, so Copy for Discord gives a PNG."
+            }
+            Self::UltraHdr => {
+                "Shown in HDR by Chrome, Edge and Android, and in SDR by every \
+                 other app."
+            }
+            Self::Jxl => {
+                "Shown in HDR by Chrome and viewers with JPEG XL HDR support. \
+                 Discord can't show it."
+            }
+        }
+    }
+
+    /// Whether files in this format are lossless, so there is no quality
+    /// to set.
+    pub fn lossless(self) -> bool {
+        matches!(self, Self::Png | Self::Jxl)
+    }
+
     /// File extension, without the dot.
     pub fn extension(self) -> &'static str {
         match self {
@@ -240,7 +295,17 @@ pub struct ConvertOptions {
     /// Give the PNGs the modified time of the JXR, so folders sorted by
     /// date stay in capture order. On by default.
     pub keep_date: bool,
+    /// Inputs in a folder named [`ORIGINALS_FOLDER`] write their files to
+    /// the folder above it, when there is no `output_dir`: hdrshot's own
+    /// screenshots keep their JPEG XR there, so the folder users open holds
+    /// only the images they asked for. Off by default.
+    pub originals_folder: bool,
 }
+
+/// The folder screenshots keep their JPEG XR originals in, inside the
+/// folder their converted images go to, with
+/// [`ConvertOptions::originals_folder`].
+pub const ORIGINALS_FOLDER: &str = "originals";
 
 impl Default for ConvertOptions {
     fn default() -> Self {
@@ -255,6 +320,7 @@ impl Default for ConvertOptions {
             max_height: None,
             existing: Existing::default(),
             keep_date: true,
+            originals_folder: false,
         }
     }
 }
@@ -300,6 +366,10 @@ pub struct Outputs {
     /// The input is an 8-bit SDR JPEG XR, so no HDR PNG was made even if one
     /// was asked for: it would only be the SDR picture in an HDR file.
     pub sdr_input: bool,
+    /// Every pixel of the image is black, so the files hold only black.
+    /// They are still written, as some images are meant to be black, but
+    /// callers say so instead of reporting a plain success.
+    pub black: bool,
 }
 
 impl Outputs {
@@ -355,7 +425,15 @@ pub fn output_paths(input: &Path, options: &ConvertOptions) -> Outputs {
     let dir = options
         .output_dir
         .clone()
-        .or_else(|| input.parent().map(Path::to_path_buf))
+        .or_else(|| {
+            let parent = input.parent()?;
+            let originals = options.originals_folder
+                && parent.file_name().is_some_and(|n| n == ORIGINALS_FOLDER);
+            match parent.parent() {
+                Some(above) if originals => Some(above.to_path_buf()),
+                _ => Some(parent.to_path_buf()),
+            }
+        })
         .unwrap_or_default();
     let stem = input.file_stem().unwrap_or_default().to_string_lossy();
     let naming = &options.naming;
@@ -529,14 +607,15 @@ pub struct Preview {
     pub levels: LightLevels,
 }
 
-/// Decodes `input` and scales it to fit `max_width`×`max_height`.
+/// Decodes `input` and scales it to fit `max_width`×`max_height`. SDR
+/// PNGs and JPEGs, such as the SDR images made, show as SDR.
 pub fn preview(
     input: &Path,
     options: &InputOptions,
     max_width: u32,
     max_height: u32,
 ) -> Result<Preview> {
-    let image = input::decode_file(input, options)?;
+    let image = input::decode_to_show(&std::fs::read(input)?, options)?;
     Ok(preview_image(&image, max_width, max_height))
 }
 
@@ -556,6 +635,8 @@ pub struct Converted {
     /// The input is 8-bit SDR, so the SDR image was made in place of the
     /// HDR one, as [`Outputs::sdr_input`].
     pub sdr_input: bool,
+    /// Every pixel is black, as [`Outputs::black`].
+    pub black: bool,
 }
 
 /// Converts the image file in `bytes` as [`convert_file`] does, returning
@@ -576,6 +657,7 @@ pub fn convert_image(image: ScRgbImage, options: &ConvertOptions) -> Result<Conv
     let levels = light_levels(&image);
     let mut converted = Converted {
         sdr_input,
+        black: is_black(&levels),
         ..Converted::default()
     };
     if make_hdr {
@@ -707,6 +789,7 @@ fn convert(
     }
     let image = scale_down(image, options);
     let levels = light_levels(&image);
+    outputs.black = is_black(&levels);
     for path in [&outputs.hdr, &outputs.sdr].into_iter().flatten() {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -718,6 +801,9 @@ fn convert(
     if let Some(path) = &outputs.sdr {
         write_file(path, modified, |w| write_sdr(&image, &levels, options, w))?;
     }
+    for path in [&outputs.hdr, &outputs.sdr].into_iter().flatten() {
+        check_written(path)?;
+    }
     let discord = if discord_png && outputs.hdr.is_some() {
         let mut png = Vec::new();
         write_hdr_png(&image, &levels, &options.hdr, &options.sdr, &mut png)?;
@@ -726,6 +812,26 @@ fn convert(
         None
     };
     Ok((outputs, discord))
+}
+
+/// Whether an image with `levels` is only black.
+fn is_black(levels: &LightLevels) -> bool {
+    levels.max <= 0.0
+}
+
+/// Checks that a file just written is there and not empty, so a success is
+/// never reported for a file that didn't end up on disk (a full disk, an
+/// antivirus removing it).
+fn check_written(path: &Path) -> Result<()> {
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.len() > 0 => Ok(()),
+        Ok(_) => Err(std::io::Error::other(format!("{} was saved empty", path.display())).into()),
+        Err(e) => Err(std::io::Error::new(
+            e.kind(),
+            format!("{} is missing after saving: {e}", path.display()),
+        )
+        .into()),
+    }
 }
 
 /// Whether `a` and `b` name the same file, also when only one exists yet.
@@ -739,6 +845,34 @@ fn same_file(a: &Path, b: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn docs_say_where_each_format_shows_hdr() {
+        // Read at run time: the published crate has no docs folder.
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/desktop-app.md");
+        let Ok(docs) = std::fs::read_to_string(path) else {
+            return;
+        };
+        for format in HdrFormat::ALL {
+            let row = format!("| {} | {} |", format.name(), format.shows_hdr_in());
+            assert!(docs.contains(&row), "docs/desktop-app.md lacks: {row}");
+        }
+    }
+
+    #[test]
+    fn black_images_are_flagged() {
+        let image = |value: f32| ScRgbImage {
+            width: 2,
+            height: 1,
+            pixels: vec![[0.0, 0.0, 0.0], [value, 0.0, 0.0]],
+            alpha: None,
+            hdr: true,
+            sdr_white: None,
+        };
+        let options = ConvertOptions::default();
+        assert!(convert_image(image(0.0), &options).unwrap().black);
+        assert!(!convert_image(image(0.5), &options).unwrap().black);
+    }
 
     #[test]
     fn complete_only_when_everything_was_written() {
@@ -770,6 +904,31 @@ mod tests {
         let out = output_paths(Path::new("shots/game.jxr"), &opts);
         assert_eq!(out.hdr, Some(PathBuf::from("shots/game_hdr.png")));
         assert_eq!(out.sdr, Some(PathBuf::from("shots/game_sdr.png")));
+    }
+
+    #[test]
+    fn originals_folder_writes_next_to_it() {
+        let input = Path::new("shots/Game/originals/shot.jxr");
+        let mut options = ConvertOptions::default();
+        assert_eq!(
+            output_paths(input, &options).hdr,
+            Some(PathBuf::from("shots/Game/originals/shot_hdr.png"))
+        );
+        options.originals_folder = true;
+        assert_eq!(
+            output_paths(input, &options).hdr,
+            Some(PathBuf::from("shots/Game/shot_hdr.png"))
+        );
+        // Other folders, and a chosen output folder, are as before.
+        assert_eq!(
+            output_paths(Path::new("shots/Game/shot.jxr"), &options).hdr,
+            Some(PathBuf::from("shots/Game/shot_hdr.png"))
+        );
+        options.output_dir = Some("out".into());
+        assert_eq!(
+            output_paths(input, &options).hdr,
+            Some(PathBuf::from("out/shot_hdr.png"))
+        );
     }
 
     #[test]

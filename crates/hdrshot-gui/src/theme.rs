@@ -196,6 +196,22 @@ pub fn row_label(ui: &mut egui::Ui, text: &str) {
     );
 }
 
+/// A setting's control followed by an [`info_icon`] that explains it, the
+/// one way settings show their explanations: hovering the icon shows it,
+/// clicking it keeps it open. Returns the control's response.
+pub fn explained(
+    ui: &mut egui::Ui,
+    text: &str,
+    add: impl FnOnce(&mut egui::Ui) -> egui::Response,
+) -> egui::Response {
+    ui.horizontal(|ui| {
+        let response = add(ui);
+        info_icon(ui, text);
+        response
+    })
+    .inner
+}
+
 /// A small "i" in a circle, drawn rather than taken from a font, that
 /// explains something: hovering it shows `text` as a tooltip, and clicking
 /// it shows `text` in a box that stays until the next click elsewhere.
@@ -381,9 +397,11 @@ pub fn segmented<T: PartialEq + Copy>(
         );
         x = segment.right();
         let id = base_id.with(index);
-        let response = ui
-            .interact(segment, id, Sense::click())
-            .on_hover_text(*hint);
+        let mut response = ui.interact(segment, id, Sense::click());
+        // An empty hint: the row explains the choices with an (i) instead.
+        if !hint.is_empty() {
+            response = response.on_hover_text(*hint);
+        }
         focus_ring(ui, &response, f32::from(RADIUS - 2));
         let selected = *value == *option;
         if response.clicked() && !selected {
@@ -513,6 +531,49 @@ pub fn icon_text_button(ui: &mut egui::Ui, paint: icons::Icon, text: &str) -> eg
 
 /// The heading above a card of settings.
 pub fn section(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(14.0);
+    ui.label(
+        RichText::new(text)
+            .font(semibold(15.0))
+            .color(ui.visuals().strong_text_color()),
+    );
+}
+
+/// A checkbox whose box has a visible edge, so an unticked one stands out
+/// from the card (at least 3:1 contrast, as WCAG asks of controls); the
+/// theme's other widgets have no edge.
+pub fn checkbox(
+    ui: &mut egui::Ui,
+    checked: &mut bool,
+    text: impl Into<egui::WidgetText>,
+) -> egui::Response {
+    ui.add(checkbox_widget(checked, text))
+}
+
+/// [`checkbox`] as a widget, for `ui.add_enabled`.
+pub fn checkbox_widget<'a>(
+    checked: &'a mut bool,
+    text: impl Into<egui::WidgetText> + 'a,
+) -> impl egui::Widget + 'a {
+    let text = text.into();
+    move |ui: &mut egui::Ui| {
+        ui.scope(|ui| {
+            let edge = if ui.visuals().dark_mode {
+                Color32::from_rgb(110, 126, 148)
+            } else {
+                Color32::from_rgb(122, 136, 154)
+            };
+            let w = &mut ui.visuals_mut().widgets;
+            w.inactive.bg_stroke = Stroke::new(1.0, edge);
+            w.hovered.bg_stroke = Stroke::new(1.0, edge);
+            ui.add(egui::Checkbox::new(checked, text))
+        })
+        .inner
+    }
+}
+
+/// A smaller heading for a card within a section of the Settings page.
+pub fn subsection(ui: &mut egui::Ui, text: &str) {
     ui.add_space(6.0);
     ui.label(
         RichText::new(text)
@@ -524,10 +585,59 @@ pub fn section(ui: &mut egui::Ui, text: &str) {
 /// How long hover effects take to fade in and out, in seconds.
 const FADE: f32 = 0.12;
 
+/// How long the Settings page takes to slide in or out, in seconds.
+const SLIDE: f32 = 0.18;
+
 /// How far the widget `id` has faded towards its hovered look, from 0 to 1.
 pub fn fade(ui: &egui::Ui, id: egui::Id, hovered: bool) -> f32 {
     ui.ctx()
-        .animate_bool_with_time(id.with("hover fade"), hovered, FADE)
+        .animate_bool_with_time(id.with("hover fade"), hovered, motion(ui.ctx(), FADE))
+}
+
+/// How far the page `id` has slid in, from 0 (gone) to 1 (in place),
+/// easing out. egui repaints only while it moves.
+pub fn slide(ctx: &egui::Context, id: egui::Id, shown: bool) -> f32 {
+    ctx.animate_bool_with_time_and_easing(
+        id,
+        shown,
+        motion(ctx, SLIDE),
+        egui::emath::easing::cubic_out,
+    )
+}
+
+/// `seconds`, or none when animations are off.
+fn motion(ctx: &egui::Context, seconds: f32) -> f32 {
+    if ctx.global_style().animation_time > 0.0 {
+        seconds
+    } else {
+        0.0
+    }
+}
+
+/// Turns animations, popups' fades included, on or off as the system's
+/// setting says: on Windows, "Animation effects" in Settings,
+/// Accessibility, Visual effects.
+pub fn sync_motion(ctx: &egui::Context) {
+    let time = if animations_on() { 1.0 / 12.0 } else { 0.0 };
+    ctx.all_styles_mut(|style| style.animation_time = time);
+}
+
+#[cfg(windows)]
+fn animations_on() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+    };
+    let mut on = 1i32;
+    // SAFETY: the call writes one BOOL to the pointer, which lives
+    // through it.
+    let ok =
+        unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0) };
+    ok == 0 || on != 0
+}
+
+#[cfg(not(windows))]
+fn animations_on() -> bool {
+    true
 }
 
 /// The color `t` of the way from `a` to `b`.
@@ -600,32 +710,14 @@ pub fn strip(ui: &mut egui::Ui, items: &[StripItem]) -> Vec<egui::Response> {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, STRIP_HEIGHT), Sense::hover());
     let base_id = ui.scope_id().with("strip");
-    let natural: Vec<f32> = items
-        .iter()
-        .map(|item| {
-            let measure = |text: &str, font: &FontId| {
-                ui.painter()
-                    .layout_no_wrap(text.to_owned(), font.clone(), Color32::PLACEHOLDER)
-                    .size()
-                    .x
-            };
-            measure(&item.value, &value_font).max(measure(item.label, &label_font)) + 2.0 * pad
-        })
-        .collect();
-    let total: f32 = natural.iter().sum();
-    // Extra room goes to every part alike; missing room comes off the
-    // widest ones first.
-    let widths: Vec<f32> = if total <= width {
-        let extra = (width - total) / items.len().max(1) as f32;
-        natural.iter().map(|w| w + extra).collect()
-    } else {
-        let mut cap = natural.iter().cloned().fold(0.0_f32, f32::max);
-        let fits = |cap: f32| natural.iter().map(|w| w.min(cap)).sum::<f32>() <= width;
-        while cap > 40.0 && !fits(cap) {
-            cap -= 1.0;
-        }
-        natural.iter().map(|w| w.min(cap)).collect()
-    };
+    // Every part gets the same width, whatever its value says, so that
+    // changing a setting doesn't move the parts or the menu open above
+    // one; a value too long for its part is cut short with "…".
+    let count = items.len().max(1);
+    let share = (width / count as f32).floor();
+    let mut widths = vec![share; count];
+    // The last one takes what rounding down left over.
+    widths[count - 1] = width - share * (count - 1) as f32;
     let visuals = ui.visuals().clone();
     let edge = visuals.widgets.noninteractive.bg_stroke.color;
     let radius = 10.0;
@@ -691,6 +783,7 @@ pub fn strip(ui: &mut egui::Ui, items: &[StripItem]) -> Vec<egui::Response> {
         };
         let label = elided(item.label, &label_font, weak);
         let shown = elided(&item.value, &value_font, value);
+        let cut = shown.elided;
         let top = part.center().y - (label.size().y + 1.0 + shown.size().y) / 2.0;
         painter.galley(egui::pos2(part.left() + pad, top), label.clone(), weak);
         painter.galley(
@@ -699,6 +792,12 @@ pub fn strip(ui: &mut egui::Ui, items: &[StripItem]) -> Vec<egui::Response> {
             value,
         );
         focus_ring(ui, &response, 6.0);
+        // The whole value, when its part is too narrow to show it.
+        let response = if cut {
+            response.on_hover_text(&item.value)
+        } else {
+            response
+        };
         responses.push(response.on_hover_cursor(egui::CursorIcon::PointingHand));
     }
     responses

@@ -132,6 +132,10 @@ impl App {
                 if self.settings.save_to_folder && self.settings.output_dir.is_none() {
                     response =
                         response.on_disabled_hover_text("Choose a folder to save into first");
+                } else if !self.files.is_empty() && self.files.iter().all(|e| e.original_gone) {
+                    response = response.on_disabled_hover_text(
+                        "The originals went to the Recycle Bin once converted",
+                    );
                 }
                 if response.clicked() {
                     if again {

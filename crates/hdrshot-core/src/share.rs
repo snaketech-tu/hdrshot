@@ -17,6 +17,15 @@ pub struct Smaller {
     pub height: u32,
 }
 
+/// The file name of the copy for Discord of the HDR file `path`, e.g.
+/// `shot_hdr_discord.png` for `shot_hdr.avif`. The copy lacks the `cICP`
+/// chunk most HDR viewers need, so it never takes the name of a saved HDR
+/// file: dropped or pasted into a folder, it can't pass for one.
+pub fn discord_name(path: &Path) -> String {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    format!("{stem}_discord.png")
+}
+
 /// Writes `png` to a temporary folder that only ever holds the latest copy,
 /// as `name`, and returns its path. An HDR PNG loses its `cICP` chunk
 /// first (see [`crate::for_discord`]).
@@ -92,9 +101,14 @@ fn smaller_png_at(
     Ok(None)
 }
 
-/// File size in megabytes, as Discord counts them, e.g. "14.2 MB".
+/// File size in megabytes, as Discord counts them, e.g. "14.2 MB"; under
+/// 0.1 MB in kilobytes, e.g. "48 KB", so small files don't read "0.0 MB".
 pub fn megabytes(bytes: u64) -> String {
-    format!("{:.1} MB", bytes as f64 / 1_000_000.0)
+    if bytes < 100_000 {
+        format!("{} KB", bytes.div_ceil(1000))
+    } else {
+        format!("{:.1} MB", bytes as f64 / 1_000_000.0)
+    }
 }
 
 #[cfg(test)]
@@ -160,8 +174,23 @@ mod tests {
     }
 
     #[test]
+    fn discord_copies_have_their_own_name() {
+        assert_eq!(
+            discord_name(Path::new("a/shot_hdr.png")),
+            "shot_hdr_discord.png"
+        );
+        assert_eq!(
+            discord_name(Path::new("shot_hdr.avif")),
+            "shot_hdr_discord.png"
+        );
+    }
+
+    #[test]
     fn megabytes_are_decimal() {
         assert_eq!(megabytes(14_230_000), "14.2 MB");
         assert_eq!(megabytes(DISCORD_LIMIT), "10.0 MB");
+        assert_eq!(megabytes(100_000), "0.1 MB");
+        assert_eq!(megabytes(48_200), "49 KB");
+        assert_eq!(megabytes(0), "0 KB");
     }
 }

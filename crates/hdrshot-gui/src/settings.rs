@@ -114,6 +114,28 @@ impl App {
     }
 
     /// The Settings page, in place of the file list.
+    /// The Settings page over the window, `shown` of the way in: it slides
+    /// in from the right as it fades in. Only in place does it take clicks.
+    pub(crate) fn settings_layer(&mut self, ctx: &egui::Context, frame: egui::Frame, shown: f32) {
+        let screen = ctx.content_rect();
+        let offset = (1.0 - shown) * screen.width() * 0.15;
+        egui::Area::new(egui::Id::unique("settings page"))
+            .order(egui::Order::Middle)
+            .fixed_pos(screen.min + Vec2::new(offset, 0.0))
+            .constrain(false)
+            .fade_in(false)
+            .interactable(self.settings_open)
+            .show(ctx, |ui| {
+                ui.set_opacity(shown);
+                frame.show(ui, |ui| {
+                    let size = screen.size() - frame.total_margin().sum();
+                    ui.set_min_size(size);
+                    ui.set_max_size(size);
+                    self.settings_page(ui);
+                });
+            });
+    }
+
     pub(crate) fn settings_page(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             if theme::icon_button(ui, icons::back)
@@ -132,38 +154,54 @@ impl App {
                 if self.running() {
                     ui.weak("Settings can be changed once the images are converted.");
                 }
-                theme::section(ui, "General");
-                theme::card(ui, |ui| {
-                    settings_grid(ui, "general", |ui| self.general_rows(ui));
-                });
+                // Ordered by job: taking screenshots first, as most use the
+                // app for that, then converting files, then the app itself,
+                // and settings few need last.
                 ui.add_enabled_ui(!self.running(), |ui| {
-                    theme::section(ui, "Output");
+                    if screenshot::SUPPORTED {
+                        theme::section(ui, "Screenshots");
+                        theme::card(ui, |ui| self.screenshot_ui(ui));
+                        theme::subsection(ui, "Saving screenshots");
+                        theme::card(ui, |ui| self.screenshot_saving_ui(ui));
+                        theme::subsection(ui, "After a screenshot");
+                        theme::card(ui, |ui| {
+                            settings_grid(ui, "after screenshot", |ui| {
+                                self.screenshot_after_rows(ui)
+                            })
+                        });
+                    }
+                    theme::section(ui, "Converting files");
                     theme::card(ui, |ui| {
                         settings_grid(ui, "output", |ui| {
                             self.output_rows(ui);
                             self.resolution_row(ui);
-                            self.quality_rows(ui);
                         });
+                        self.what_gets_saved_ui(ui, OutputFor::Converting);
                     });
-                    theme::section(ui, "Saving");
+                    theme::subsection(ui, "Saving");
                     theme::card(ui, |ui| self.saving_ui(ui));
-                    theme::section(ui, "After converting");
+                    theme::subsection(ui, "After converting");
                     theme::card(ui, |ui| {
                         settings_grid(ui, "after", |ui| self.after_rows(ui))
                     });
-                    if screenshot::SUPPORTED {
-                        theme::section(ui, "Screenshots");
-                        theme::card(ui, |ui| self.screenshot_ui(ui));
-                    }
                     theme::section(ui, "Watch folder");
                     theme::card(ui, |ui| self.watch_ui(ui));
-                    if tray::SUPPORTED {
-                        theme::section(ui, "Background");
-                        theme::card(ui, |ui| {
-                            settings_grid(ui, "background", |ui| self.background_rows(ui))
-                        });
-                    }
-                    theme::section(ui, "Fine-tuning");
+                });
+                theme::section(ui, "App");
+                theme::card(ui, |ui| {
+                    settings_grid(ui, "general", |ui| self.general_rows(ui));
+                });
+                if tray::SUPPORTED {
+                    theme::subsection(ui, "Background");
+                    theme::card(ui, |ui| {
+                        settings_grid(ui, "background", |ui| self.background_rows(ui))
+                    });
+                }
+                ui.add_enabled_ui(!self.running(), |ui| {
+                    theme::section(ui, "Advanced");
+                    theme::subsection(ui, "File names");
+                    theme::card(ui, |ui| self.names_ui(ui));
+                    theme::subsection(ui, "Fine-tuning");
                     theme::card(ui, |ui| self.tuning_ui(ui));
                 });
             });
@@ -191,14 +229,18 @@ impl App {
         ui.end_row();
 
         theme::row_label(ui, "Updates");
-        ui.checkbox(
-            &mut self.settings.update_check,
-            "Check for updates once a week",
-        )
-        .on_hover_text(
+        theme::explained(
+            ui,
             "When hdrshot starts, ask GitHub for its latest release at most once \
              a week. If there is a newer one, the link at the bottom of the window \
              offers it; nothing is downloaded until you choose Update.",
+            |ui| {
+                theme::checkbox(
+                    ui,
+                    &mut self.settings.update_check,
+                    "Check for updates once a week",
+                )
+            },
         );
         ui.end_row();
 
@@ -210,8 +252,29 @@ impl App {
 
         theme::row_label(ui, "Feedback");
         ui.horizontal(|ui| {
-            ui.hyperlink_to("Report a problem", report_url())
-                .on_hover_text("Opens a bug report on GitHub, with this version filled in");
+            if ui
+                .hyperlink_to("Report a problem", report_url())
+                .on_hover_text(
+                    "Copies the details a report needs (see Copy diagnostics), then opens \
+                     a bug report on GitHub with this version filled in. Paste them there, \
+                     and attach the file you saw the problem with.",
+                )
+                .clicked()
+            {
+                self.copy_diagnostics(ui.ctx());
+            }
+            ui.add_space(12.0);
+            if ui
+                .link("Copy diagnostics")
+                .on_hover_text(
+                    "Copies the version, Windows version, each screen's HDR state, your \
+                     settings and how the last screenshots went, to paste into a bug \
+                     report. No images or folder names are included.",
+                )
+                .clicked()
+            {
+                self.copy_diagnostics(ui.ctx());
+            }
             ui.add_space(12.0);
             ui.hyperlink_to("Ask a question", DISCUSSIONS_URL)
                 .on_hover_text("Opens hdrshot's Discussions on GitHub");
@@ -219,147 +282,68 @@ impl App {
         ui.end_row();
     }
 
-    /// What to create, in which formats: rows of a two-column grid.
+    /// Puts the details a bug report needs on the clipboard, and says so.
+    pub(crate) fn copy_diagnostics(&mut self, ctx: &egui::Context) {
+        let report = hdrshot_core::diagnostics::report("Desktop app", &self.diagnostic_settings());
+        ctx.copy_text(report);
+        self.show_toast(
+            "Copied the diagnostics. Paste them into the bug report.".to_owned(),
+            ctx,
+        );
+    }
+
+    /// The settings a bug report needs, in plain words.
+    fn diagnostic_settings(&self) -> Vec<(&'static str, String)> {
+        let s = &self.settings;
+        let on = |b: bool| if b { "on" } else { "off" }.to_owned();
+        let mut list = vec![
+            ("Output", s.output_summary()),
+            ("Save to", s.save_summary()),
+            ("After converting", s.after_summary()),
+            ("Resolution", size_value(self.max_height)),
+            (
+                "Fine-tuning",
+                if self.tuning.is_default() {
+                    "automatic"
+                } else {
+                    "changed"
+                }
+                .to_owned(),
+            ),
+            ("Full 16-bit", on(s.hdr_png_16bit)),
+            ("Discord-compatible PNG", on(s.discord_png)),
+            ("Watch folder", on(self.watching.is_some())),
+        ];
+        if screenshot::SUPPORTED {
+            list.extend([
+                ("Screenshot output", s.screenshot_summary()),
+                ("Screenshot area", s.screenshot_area.label().to_owned()),
+                (
+                    "Screenshot shortcut",
+                    s.screenshot_shortcut.label().to_owned(),
+                ),
+                ("Region shortcut", s.region_shortcut.label().to_owned()),
+                ("Wait", format!("{} s", s.screenshot_delay)),
+                ("Afterwards", s.after_shot.label().to_owned()),
+            ]);
+        }
+        if tray::SUPPORTED {
+            list.push(("Tray", on(s.tray)));
+        }
+        list
+    }
+
+    /// What to create, in which formats, with each format's own settings
+    /// right under it: rows of a two-column grid. Only the settings of the
+    /// formats made show, so none looks like it applies when it doesn't.
+    /// The same on the Settings page and in the Output menu under the list.
     pub(crate) fn output_rows(&mut self, ui: &mut egui::Ui) {
-        theme::row_label(ui, "Create");
-        theme::segmented(
-            ui,
-            &mut self.settings.mode,
-            &[
-                (
-                    Mode::Both,
-                    "HDR + SDR",
-                    "An HDR image and a tone-mapped SDR image for each image",
-                ),
-                (
-                    Mode::Hdr,
-                    "HDR only",
-                    "Only the HDR image, in the format chosen below",
-                ),
-                (
-                    Mode::Sdr,
-                    "SDR only",
-                    "Tone-mapped 8-bit image that looks right everywhere",
-                ),
-            ],
-        );
-        ui.end_row();
-
-        theme::row_label(ui, "HDR format");
-        ui.add_enabled_ui(self.settings.mode != Mode::Sdr, |ui| {
-            hdr_format_choice(ui, &mut self.settings.hdr_format);
-        });
-        ui.end_row();
-
-        ui.label("");
-        let png = self.settings.mode != Mode::Sdr && self.settings.hdr_format == Format::Png;
-        ui.horizontal(|ui| {
-            ui.add_enabled(
-                png,
-                egui::Checkbox::new(&mut self.settings.discord_png, "Discord-compatible PNG"),
-            );
-            // Explains the option even while it doesn't apply.
-            theme::info_icon(
-                ui,
-                "Saves HDR PNGs without their cICP and mDCV chunks. Discord turns \
-                 PNGs with cICP yellow; without it, Discord shows them in HDR with \
-                 the right colors.\n\n\
-                 Windows Photos and most other HDR viewers need cICP to show HDR, \
-                 so they show these PNGs in SDR only. Leave this off unless you \
-                 upload the saved files to Discord yourself: Copy for Discord \
-                 already copies a Discord-compatible version.",
-            );
-        });
-        ui.end_row();
-
-        theme::row_label(ui, "SDR format");
-        ui.add_enabled_ui(self.settings.mode != Mode::Hdr, |ui| {
-            sdr_format_choice(ui, &mut self.settings.sdr_format);
-        });
-        ui.end_row();
-    }
-
-    /// The PNG, AVIF and JPEG encoder settings: rows of the Settings page's
-    /// output grid, as the command line's `--png-16bit`, `--avif-quality`,
-    /// `--avif-speed`, `--avif-420` and `--jpeg-quality`.
-    fn quality_rows(&mut self, ui: &mut egui::Ui) {
         let s = &mut self.settings;
-        let avif = s.mode != Mode::Sdr && s.hdr_format == Format::Avif
-            || s.screenshot_mode.is_some_and(|m| m != Mode::Sdr)
-                && s.screenshot_hdr_format == Format::Avif;
-        let jpeg = s.mode != Mode::Hdr && s.sdr_format == SdrKind::Jpeg
-            || s.screenshot_mode.is_some_and(|m| m != Mode::Hdr)
-                && s.screenshot_sdr_format == SdrKind::Jpeg;
-        let lossless = |f: Format| matches!(f, Format::Png | Format::Jxl);
-        let png = s.mode != Mode::Sdr && lossless(s.hdr_format)
-            || s.screenshot_mode.is_some_and(|m| m != Mode::Sdr)
-                && lossless(s.screenshot_hdr_format);
-        let defaults = AvifOptions::default();
-
-        ui.label("");
-        ui.add_enabled(
-            png,
-            egui::Checkbox::new(&mut s.hdr_png_16bit, "Full 16-bit HDR PNG and JPEG XL"),
-        )
-        .on_hover_text(
-            "Keep all 16 bits of brightness steps instead of 10, the precision HDR \
-             screens show. The files get about twice as large for a difference you \
-             won't see; for editing, the JPEG XR original keeps everything anyway.",
-        );
+        theme::row_label(ui, "Create");
+        theme::segmented(ui, &mut s.mode, &MODE_CHOICES);
         ui.end_row();
-
-        theme::row_label(ui, "AVIF quality");
-        ui.add_enabled_ui(avif, |ui| {
-            ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut s.avif_quality, 1..=100))
-                    .on_hover_text("Higher is closer to the original and larger");
-                if s.avif_quality != defaults.quality && ui.small_button("Reset").clicked() {
-                    s.avif_quality = defaults.quality;
-                }
-            });
-        });
-        ui.end_row();
-
-        theme::row_label(ui, "AVIF speed");
-        ui.add_enabled_ui(avif, |ui| {
-            ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut s.avif_speed, 0..=10))
-                    .on_hover_text("0 is the slowest and gives the smallest file, 10 the fastest");
-                if s.avif_speed != defaults.speed && ui.small_button("Reset").clicked() {
-                    s.avif_speed = defaults.speed;
-                }
-            });
-        });
-        ui.end_row();
-
-        ui.label("");
-        ui.add_enabled(
-            avif,
-            egui::Checkbox::new(&mut s.avif_420, "Smaller AVIF color (4:2:0)"),
-        )
-        .on_hover_text(
-            "Store color at half resolution: smaller files, but colored text and thin \
-             colored edges get softer",
-        );
-        ui.end_row();
-
-        theme::row_label(ui, "SDR JPEG quality");
-        ui.add_enabled_ui(jpeg, |ui| {
-            ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut s.jpeg_quality, 1..=100))
-                    .on_hover_text(
-                        "Quality of SDR JPEGs; higher is sharper and larger. HDR PNG and \
-                         JPEG XL are lossless, so they have no quality setting.",
-                    );
-                let default = SdrFormat::DEFAULT_JPEG_QUALITY;
-                if s.jpeg_quality != default && ui.small_button("Reset").clicked() {
-                    s.jpeg_quality = default;
-                }
-            });
-        });
-        ui.end_row();
+        format_rows(ui, s, s.mode, OutputFor::Converting);
     }
-
     /// The Resolution row of the Settings page's grid.
     pub(crate) fn resolution_row(&mut self, ui: &mut egui::Ui) {
         theme::row_label(ui, "Resolution");
@@ -368,15 +352,16 @@ impl App {
             .iter()
             .map(|&h| (h, self.resolution_label(h)))
             .collect();
-        egui::ComboBox::from_id_salt("resolution")
-            .selected_text(selected)
-            .show_ui(ui, |ui| {
-                for (h, label) in labels {
-                    ui.selectable_value(&mut self.max_height, h, label);
-                }
-            })
-            .response
-            .on_hover_text(RESOLUTION_HINT);
+        theme::explained(ui, RESOLUTION_HINT, |ui| {
+            egui::ComboBox::from_id_salt("resolution")
+                .selected_text(selected)
+                .show_ui(ui, |ui| {
+                    for (h, label) in labels {
+                        ui.selectable_value(&mut self.max_height, h, label);
+                    }
+                })
+                .response
+        });
         ui.end_row();
     }
 
@@ -446,35 +431,47 @@ impl App {
             ui.end_row();
         });
         ui.add_space(4.0);
-        ui.checkbox(&mut self.settings.keep_date, "Keep the capture date")
-            .on_hover_text(
-                "Give each PNG the date of its screenshot, so folders sorted \
-                 by date stay in capture order",
-            );
+        theme::explained(
+            ui,
+            "Give each PNG the date of its screenshot, so folders sorted \
+             by date stay in capture order",
+            |ui| theme::checkbox(ui, &mut self.settings.keep_date, "Keep the capture date"),
+        );
+    }
+
+    /// How the files are named: subfolders, the _hdr and _sdr endings and a
+    /// custom pattern, under Advanced.
+    fn names_ui(&mut self, ui: &mut egui::Ui) {
         let s = &mut self.settings;
-        ui.checkbox(&mut s.subfolders, "Save HDR and SDR images in subfolders")
-            .on_hover_text("Put them in folders named hdr and sdr");
+        theme::explained(ui, "Put them in folders named hdr and sdr", |ui| {
+            theme::checkbox(
+                ui,
+                &mut s.subfolders,
+                "Save HDR and SDR images in subfolders",
+            )
+        });
         let needed = s.suffix_needed();
         let mut suffix = s.type_suffix || needed;
         ui.add_enabled_ui(!needed && !s.custom_names, |ui| {
-            if ui
-                .checkbox(&mut suffix, "End file names in _hdr and _sdr")
-                .on_hover_text("Off: shot.jxr becomes shot.png")
-                .on_disabled_hover_text(
-                    "Needed to tell the two PNGs apart when both are saved in the \
+            if theme::explained(ui, "Off: shot.jxr becomes shot.png", |ui| {
+                theme::checkbox(ui, &mut suffix, "End file names in _hdr and _sdr")
+            })
+            .on_disabled_hover_text(
+                "Needed to tell the two PNGs apart when both are saved in the \
                      same folder",
-                )
-                .changed()
+            )
+            .changed()
             {
                 s.type_suffix = suffix;
             }
         });
         ui.horizontal(|ui| {
-            ui.checkbox(&mut s.custom_names, "Custom file names")
-                .on_hover_text(
-                    "Name files by a pattern: {name} is the original's name, {type} is \
-                     hdr or sdr",
-                );
+            theme::checkbox(ui, &mut s.custom_names, "Custom file names");
+            theme::info_icon(
+                ui,
+                "Name files by a pattern: {name} is the original's name, {type} is \
+                 hdr or sdr",
+            );
             ui.add_enabled(
                 s.custom_names,
                 egui::TextEdit::singleline(&mut s.name_pattern)
@@ -497,17 +494,56 @@ impl App {
                     .color(ui.visuals().error_fg_color),
             );
         }
-        self.name_preview_ui(ui);
     }
 
-    /// The names of the files an image gets with the current settings,
-    /// using the first listed image or a sample name.
-    fn name_preview_ui(&self, ui: &mut egui::Ui) {
-        let input = self
-            .files
-            .first()
-            .map_or_else(|| PathBuf::from(SAMPLE_INPUT), |entry| entry.path.clone());
-        let names = name_preview(&input, &self.convert_options(Existing::Skip));
+    /// What gets saved for one image with the current settings: the exact
+    /// names of the files made, where they go and what happens to the
+    /// original, using the first listed image or a sample name; for
+    /// screenshots, a sample screenshot. Shown right under the output
+    /// choices, so a change there shows its effect at once.
+    pub(crate) fn what_gets_saved_ui(&self, ui: &mut egui::Ui, which: OutputFor) {
+        let (input, names, original) = match which {
+            OutputFor::Converting => {
+                let input = self
+                    .files
+                    .iter()
+                    .find(|e| !self.is_screenshot(&e.path))
+                    .map_or_else(|| PathBuf::from(SAMPLE_INPUT), |entry| entry.path.clone());
+                let options = self.convert_options(Existing::Skip);
+                let original = if self.settings.trash_originals {
+                    format!("The original goes to the {RECYCLE_BIN}.")
+                } else {
+                    "The original stays where it is.".to_owned()
+                };
+                (input.clone(), saved_names(&input, &options), original)
+            }
+            OutputFor::Screenshots => {
+                let dir = self.screenshot_dir().unwrap_or_default();
+                let dir = if self.settings.screenshot_game_folders {
+                    dir.join(SAMPLE_GAME)
+                } else {
+                    dir
+                };
+                let originals = self.settings.keep_originals;
+                let jxr_dir = if originals {
+                    dir.join(hdrshot_core::ORIGINALS_FOLDER)
+                } else {
+                    dir
+                };
+                let input = jxr_dir.join(format!("{SAMPLE_GAME} {SAMPLE_TIME}.jxr"));
+                let options = self.batch_options(Existing::Skip, true);
+                let original = if originals {
+                    format!(
+                        "The original JPEG XR is kept in the {} folder, to convert it \
+                         again later.",
+                        hdrshot_core::ORIGINALS_FOLDER
+                    )
+                } else {
+                    "The JPEG XR screenshot goes to the Recycle Bin once converted.".to_owned()
+                };
+                (input.clone(), saved_names(&input, &options), original)
+            }
+        };
         ui.add_space(6.0);
         // The page's color, set into the card.
         egui::Frame::new()
@@ -518,41 +554,67 @@ impl App {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 3.0;
                 let source = input.file_name().unwrap_or_default().to_string_lossy();
-                ui.label(RichText::new(format!("{source} becomes")).size(12.0).weak());
+                ui.label(
+                    RichText::new(format!("What gets saved: {source} becomes"))
+                        .size(12.0)
+                        .weak(),
+                );
                 for name in names {
                     ui.add(egui::Label::new(RichText::new(name).size(13.0)).truncate());
                 }
+                ui.label(RichText::new(original).size(12.0).weak());
             });
     }
 
     /// The clipboard copy and the Recycle Bin: rows of a two-column grid.
     pub(crate) fn after_rows(&mut self, ui: &mut egui::Ui) {
         theme::row_label(ui, "Clipboard");
-        ui.checkbox(
-            &mut self.settings.copy_to_clipboard,
-            "Copy the last converted image",
-        )
-        .on_hover_text(if screenshot::SUPPORTED {
+        let hint = if screenshot::SUPPORTED {
             "After converting, copy the last image to the clipboard as a file \
-                 (the HDR one if made), ready to paste into Discord, a browser or a \
-                 folder. Screenshots follow Afterwards under Screenshots instead."
+             (the HDR one if made), as Copy gives says. Screenshots follow \
+             Afterwards under Screenshots instead."
         } else {
             "After converting, copy the last image to the clipboard as a file \
-                 (the HDR one if made), ready to paste into Discord, a browser or a folder"
+             (the HDR one if made), as Copy gives says"
+        };
+        theme::explained(ui, hint, |ui| {
+            theme::checkbox(
+                ui,
+                &mut self.settings.copy_to_clipboard,
+                "Copy the last converted image",
+            )
         });
         ui.end_row();
 
+        // Segments rather than a drop-down: these rows also show in the
+        // strip's After menu, which a drop-down's list, opening outside
+        // it, would close.
+        theme::row_label(ui, "Copy gives");
+        let discord = discord_copy_hint();
+        theme::segmented(
+            ui,
+            &mut self.settings.copy_kind,
+            &[
+                (CopyKind::Discord, "PNG for Discord", discord.as_str()),
+                (CopyKind::File, "The saved file", COPY_FILE_HINT),
+            ],
+        );
+        ui.end_row();
+
         theme::row_label(ui, "Originals");
-        ui.checkbox(
-            &mut self.settings.trash_originals,
-            format!("Replace the original (it goes to the {RECYCLE_BIN})"),
-        )
-        .on_hover_text(format!(
+        let hint = format!(
             "Once all of an image's files are saved, move the original to the \
              {RECYCLE_BIN}, so only the converted files are left. It can \
              be restored from there. Images that fail, or whose files already \
              existed, are kept, and so is everything when you stop the batch."
-        ));
+        );
+        theme::explained(ui, &hint, |ui| {
+            theme::checkbox(
+                ui,
+                &mut self.settings.trash_originals,
+                format!("Replace the original (it goes to the {RECYCLE_BIN})"),
+            )
+        });
         ui.end_row();
     }
 
@@ -578,11 +640,12 @@ impl App {
             .spacing([12.0, 8.0])
             .show(ui, |ui| {
                 ui.add_enabled_ui(mode != Mode::Sdr, |ui| {
-                    ui.checkbox(&mut t.limit_hdr_peak, "Limit HDR peak")
-                        .on_hover_text(
-                            "Roll off highlights brighter than this in the HDR image. \
-                             Off keeps the original brightness.",
-                        );
+                    theme::explained(
+                        ui,
+                        "Roll off highlights brighter than this in the HDR image. \
+                         Off keeps the original brightness.",
+                        |ui| theme::checkbox(ui, &mut t.limit_hdr_peak, "Limit HDR peak"),
+                    );
                 });
                 ui.add_enabled(
                     mode != Mode::Sdr && t.limit_hdr_peak,
@@ -590,10 +653,12 @@ impl App {
                 );
                 ui.end_row();
 
-                ui.label("SDR white").on_hover_text(
+                theme::explained(
+                    ui,
                     "HDR brightness that becomes white in the SDR image. \
                      Lower makes the SDR picture brighter. At the default, 80, \
                      phone photos keep their own SDR white.",
+                    |ui| ui.label("SDR white"),
                 );
                 ui.horizontal(|ui| {
                     ui.add(nits(&mut t.sdr_white, 10.0));
@@ -604,20 +669,22 @@ impl App {
                 });
                 ui.end_row();
 
-                ui.checkbox(&mut t.fixed_sdr_peak, "Fixed SDR peak")
-                    .on_hover_text(
-                        "HDR brightness that maps to full SDR white. \
+                theme::explained(
+                    ui,
+                    "HDR brightness that maps to full SDR white. \
                      Off uses the brightest 0.1% of each image.",
-                    );
+                    |ui| theme::checkbox(ui, &mut t.fixed_sdr_peak, "Fixed SDR peak"),
+                );
                 ui.add_enabled(t.fixed_sdr_peak, nits(&mut t.sdr_peak, 10.0));
                 ui.end_row();
 
-                ui.checkbox(&mut t.fixed_input_white, "Render white")
-                    .on_hover_text(
-                        "For OpenEXR, Radiance and float JPEG XL files: the \
+                theme::explained(
+                    ui,
+                    "For OpenEXR, Radiance and float JPEG XL files: the \
                      brightness of a value of 1.0. Off uses the file's own value, or 80 nits. \
                      For phone photos: the brightness of SDR white. Off uses 203 nits.",
-                    );
+                    |ui| theme::checkbox(ui, &mut t.fixed_input_white, "Render white"),
+                );
                 ui.add_enabled(t.fixed_input_white, nits(&mut t.input_white, 1.0));
                 ui.end_row();
             });
@@ -625,6 +692,188 @@ impl App {
             *t = Tuning::default();
         }
     }
+}
+
+/// The choices for what to create.
+pub(crate) const MODE_CHOICES: [(Mode, &str, &str); 3] = [
+    (
+        Mode::Both,
+        "HDR + SDR",
+        "Two files per image: the HDR image and a tone-mapped SDR copy",
+    ),
+    (
+        Mode::Hdr,
+        "HDR only",
+        "One file per image: the HDR image, in the format chosen below",
+    ),
+    (
+        Mode::Sdr,
+        "SDR only",
+        "One file per image: a tone-mapped 8-bit image that looks right everywhere",
+    ),
+];
+
+/// Which output the format rows set: the one for converting, or the
+/// screenshots' own.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum OutputFor {
+    Converting,
+    Screenshots,
+}
+
+/// The HDR and SDR format rows for `mode`, each followed by the settings
+/// of the format chosen: where it shows in HDR, and its quality, or that
+/// it is lossless. A format not made has no row, so no choice shows that
+/// would do nothing.
+pub(crate) fn format_rows(ui: &mut egui::Ui, s: &mut Settings, mode: Mode, target: OutputFor) {
+    if mode != Mode::Sdr {
+        theme::row_label(ui, "HDR format");
+        let format = match target {
+            OutputFor::Converting => &mut s.hdr_format,
+            OutputFor::Screenshots => &mut s.screenshot_hdr_format,
+        };
+        hdr_format_choice(ui, format);
+        ui.end_row();
+        let format = *format;
+        ui.label("");
+        ui.add(
+            egui::Label::new(
+                RichText::new(HdrFormat::from(format).shows_hdr_in())
+                    .weak()
+                    .size(12.0),
+            )
+            .wrap(),
+        );
+        ui.end_row();
+        hdr_detail_rows(ui, s, format);
+    }
+
+    if mode != Mode::Hdr {
+        theme::row_label(ui, "SDR format");
+        let kind = match target {
+            OutputFor::Converting => &mut s.sdr_format,
+            OutputFor::Screenshots => &mut s.screenshot_sdr_format,
+        };
+        sdr_format_choice(ui, kind);
+        ui.end_row();
+        if *kind == SdrKind::Jpeg {
+            jpeg_quality_row(ui, s);
+        }
+    }
+}
+
+/// The settings of the HDR format `format`, under its choice.
+fn hdr_detail_rows(ui: &mut egui::Ui, s: &mut Settings, format: Format) {
+    let defaults = AvifOptions::default();
+    match format {
+        Format::Png | Format::Jxl => {
+            ui.label("");
+            ui.label(RichText::new("Lossless, so there is no quality to set.").weak());
+            ui.end_row();
+        }
+        Format::Avif => {
+            theme::row_label(ui, "AVIF quality");
+            ui.horizontal(|ui| {
+                ui.add(egui::Slider::new(&mut s.avif_quality, 1..=100));
+                theme::info_icon(ui, "Higher is closer to the original and larger");
+                if s.avif_quality != defaults.quality && ui.small_button("Reset").clicked() {
+                    s.avif_quality = defaults.quality;
+                }
+            });
+            ui.end_row();
+
+            theme::row_label(ui, "AVIF speed");
+            ui.horizontal(|ui| {
+                ui.add(egui::Slider::new(&mut s.avif_speed, 0..=10));
+                theme::info_icon(
+                    ui,
+                    "0 is the slowest and gives the smallest file, 10 the fastest",
+                );
+                if s.avif_speed != defaults.speed && ui.small_button("Reset").clicked() {
+                    s.avif_speed = defaults.speed;
+                }
+            });
+            ui.end_row();
+
+            ui.label("");
+            theme::explained(
+                ui,
+                "Store color at half resolution: smaller files, but colored text and \
+                 thin colored edges get softer",
+                |ui| theme::checkbox(ui, &mut s.avif_420, "Smaller AVIF color (4:2:0)"),
+            );
+            ui.end_row();
+        }
+        Format::UltraHdr => {
+            ui.label("");
+            ui.label(RichText::new("Its quality is set for screenshots, with sharp text.").weak());
+            ui.end_row();
+        }
+    }
+    if format == Format::Png {
+        ui.label("");
+        theme::explained(
+            ui,
+            "Saves HDR PNGs without their cICP and mDCV chunks. Discord turns \
+             PNGs with cICP yellow; without it, Discord shows them in HDR with \
+             the right colors.\n\n\
+             Windows Photos and most other HDR viewers need cICP to show HDR, \
+             so they show these PNGs in SDR only. Leave this off unless you \
+             upload the saved files to Discord yourself: Copy for Discord \
+             already copies a Discord-compatible version.",
+            |ui| theme::checkbox(ui, &mut s.discord_png, "Discord-compatible PNG"),
+        );
+        ui.end_row();
+        if s.discord_png {
+            // What it costs, where it can't be missed.
+            ui.label("");
+            ui.label(
+                RichText::new("Windows Photos and most HDR viewers show these PNGs in SDR.")
+                    .color(ui.visuals().warn_fg_color),
+            );
+            ui.end_row();
+        }
+    }
+    if HdrFormat::from(format).lossless() {
+        ui.label("");
+        theme::explained(
+            ui,
+            "Keep all 16 bits of brightness steps instead of 10, the precision HDR \
+             screens show. The files get about twice as large for a difference you \
+             won't see; for editing, the JPEG XR original keeps everything anyway. \
+             Applies to both HDR PNG and JPEG XL.",
+            |ui| {
+                theme::checkbox(
+                    ui,
+                    &mut s.hdr_png_16bit,
+                    match format {
+                        Format::Jxl => "Full 16-bit JPEG XL",
+                        _ => "Full 16-bit HDR PNG",
+                    },
+                )
+            },
+        );
+        ui.end_row();
+        if s.hdr_png_16bit {
+            ui.label("");
+            ui.label(RichText::new("Files about twice as large.").weak());
+            ui.end_row();
+        }
+    }
+}
+
+/// The SDR JPEG quality, under the SDR format when it is JPEG.
+fn jpeg_quality_row(ui: &mut egui::Ui, s: &mut Settings) {
+    theme::row_label(ui, "SDR JPEG quality");
+    ui.horizontal(|ui| {
+        ui.add(egui::Slider::new(&mut s.jpeg_quality, 1..=100));
+        theme::info_icon(ui, "Quality of SDR JPEGs; higher is sharper and larger");
+        let default = SdrFormat::DEFAULT_JPEG_QUALITY;
+        if s.jpeg_quality != default && ui.small_button("Reset").clicked() {
+            s.jpeg_quality = default;
+        }
+    });
+    ui.end_row();
 }
 
 /// The HDR format choice of the output rows.
@@ -636,26 +885,24 @@ pub(crate) fn hdr_format_choice(ui: &mut egui::Ui, format: &mut Format) {
             (
                 Format::Png,
                 "PNG",
-                "16-bit lossless PNG, shown in HDR by Windows Photos, Chrome \
-                 and Edge. The largest files.",
+                "Lossless PNG. The largest files, shown in HDR almost everywhere.",
             ),
             (
                 Format::Avif,
                 "AVIF",
-                "10-bit AVIF, about a twentieth of the PNG's size, shown in HDR \
-                 by Chrome, Edge and Firefox. Takes a few seconds per image.",
+                "10-bit AVIF, about a twentieth of the PNG's size. Takes a few \
+                 seconds per image.",
             ),
             (
                 Format::UltraHdr,
                 "Ultra HDR JPEG",
-                "A JPEG that every app shows in SDR and that Chrome, Edge \
-                 and Android show in HDR.",
+                "A JPEG with a gain map: SDR in every app, HDR where gain maps \
+                 are read.",
             ),
             (
                 Format::Jxl,
                 "JPEG XL",
-                "Lossless JPEG XL, shown in HDR by Chrome and by viewers with \
-                 JPEG XL support. Smaller than the PNG for games and photos; \
+                "Lossless JPEG XL. Smaller than the PNG for games and photos; \
                  desktop screenshots can come out larger.",
             ),
         ],
@@ -677,8 +924,7 @@ pub(crate) fn sdr_format_choice(ui: &mut egui::Ui, kind: &mut SdrKind) {
                 SdrKind::Jpeg,
                 "JPEG",
                 "JPEG, a fraction of the PNG's size, for chats and forums \
-                 that don't show HDR. Transparency is lost. The quality is \
-                 under Output in Settings.",
+                 that don't show HDR. Transparency is lost.",
             ),
         ],
     );
@@ -690,6 +936,29 @@ const RESOLUTION_HINT: &str = "Scale images taller than this down to this height
 
 /// The image whose names the Settings page shows while the list is empty.
 const SAMPLE_INPUT: &str = "Screenshot 2026-10-14 212314.jxr";
+
+/// The screenshot whose files the Screenshots settings show.
+const SAMPLE_GAME: &str = "Game";
+const SAMPLE_TIME: &str = "2026-12-06 00-45-28";
+
+/// The files `input` becomes with `options`, each with its type, e.g.
+/// "shot_hdr.jxl (HDR JPEG XL)", and the folder they go to when it isn't
+/// the original's.
+pub(crate) fn saved_names(input: &Path, options: &ConvertOptions) -> Vec<String> {
+    let outputs = hdrshot_core::output_paths(input, options);
+    let kinds = [(outputs.hdr.as_ref(), true), (outputs.sdr.as_ref(), false)]
+        .into_iter()
+        .filter_map(|(path, hdr)| path.map(|p| files::output_kind(p, hdr)));
+    let mut names: Vec<String> = name_preview(input, options)
+        .into_iter()
+        .zip(kinds)
+        .map(|(name, kind)| format!("{name} ({kind})"))
+        .collect();
+    if let Some(dir) = &options.output_dir {
+        names.push(format!("in {}", dir.display()));
+    }
+    names
+}
 
 /// The files `input` becomes with `options`, as paths from the folder they
 /// are saved in, e.g. `hdr/shot_hdr.png` with subfolders.
@@ -755,23 +1024,6 @@ pub(crate) fn size_value(max_height: Option<u32>) -> String {
     max_height.map_or_else(|| "Source".to_owned(), |h| format!("Up to {h}p"))
 }
 
-/// Reads a saved shortcut for an optional one.
-fn some_shortcut<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<screenshot::Shortcut>, D::Error> {
-    screenshot::Shortcut::deserialize(deserializer).map(Some)
-}
-
-/// Saves an optional shortcut as a plain one; only called with one.
-fn plain_shortcut<S: serde::Serializer>(
-    shortcut: &Option<screenshot::Shortcut>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    shortcut
-        .unwrap_or(screenshot::Shortcut::CtrlAltPrintScreen)
-        .serialize(serializer)
-}
-
 /// What the user picked last time. Tuning options are deliberately not
 /// remembered: every session starts out matching the original screenshots.
 #[derive(Serialize, Deserialize)]
@@ -783,6 +1035,8 @@ pub(crate) struct Settings {
     pub(crate) save_to_folder: bool,
     pub(crate) output_dir: Option<PathBuf>,
     pub(crate) copy_to_clipboard: bool,
+    /// What copying puts on the clipboard.
+    pub(crate) copy_kind: CopyKind,
     pub(crate) keep_date: bool,
     /// Put HDR and SDR PNGs into `hdr` and `sdr` subfolders.
     pub(crate) subfolders: bool,
@@ -816,17 +1070,15 @@ pub(crate) struct Settings {
     pub(crate) notify: bool,
     /// Whether the note that hdrshot keeps running in the tray showed.
     pub(crate) tray_note_shown: bool,
+    /// The step of the first-run setup the empty window shows. New
+    /// installs start at the first; settings saved before the setup
+    /// existed have none, and keep their choices.
+    #[serde(default)]
+    pub(crate) setup: Option<SetupStep>,
     /// The shortcut that takes an HDR screenshot (Windows).
     pub(crate) screenshot_shortcut: screenshot::Shortcut,
-    /// The shortcut that takes a region screenshot (Windows); see
-    /// [`Settings::region_shortcut`]. `None` in settings from before it
-    /// existed. Saved as a plain shortcut.
-    #[serde(
-        deserialize_with = "some_shortcut",
-        serialize_with = "plain_shortcut",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub(crate) region_shortcut: Option<screenshot::Shortcut>,
+    /// The shortcut that takes a region screenshot (Windows).
+    pub(crate) region_shortcut: screenshot::Shortcut,
     /// Where screenshots are saved; `None` is `hdrshot` in Pictures.
     pub(crate) screenshot_dir: Option<PathBuf>,
     /// Whether screenshots show the window in front or the whole screen.
@@ -835,6 +1087,9 @@ pub(crate) struct Settings {
     pub(crate) screenshot_game_folders: bool,
     /// Save screenshots in a subfolder per month, inside the game's.
     pub(crate) screenshot_month_folders: bool,
+    /// Keep screenshots' JPEG XR files once converted, in an `originals`
+    /// subfolder; otherwise they are deleted once converted.
+    pub(crate) keep_originals: bool,
     /// Seconds to wait before taking a screenshot, 0 for none.
     pub(crate) screenshot_delay: u8,
     /// The buttons on a game controller that take a screenshot (Windows).
@@ -848,10 +1103,8 @@ pub(crate) struct Settings {
     pub(crate) screenshot_mode: Option<Mode>,
     pub(crate) screenshot_hdr_format: Format,
     pub(crate) screenshot_sdr_format: SdrKind,
-    /// What happens once a screenshot is converted; see
-    /// [`Settings::after_screenshot`]. `None` in settings from before the
-    /// choice existed.
-    pub(crate) after_screenshot: Option<AfterShot>,
+    /// What happens once a screenshot is converted.
+    pub(crate) after_shot: AfterShot,
     /// Play a click when a screenshot is taken.
     pub(crate) shutter_sound: bool,
     /// AVIF quality from 1 to 100, as `--avif-quality`.
@@ -934,6 +1187,9 @@ impl Settings {
     /// took: their own mode and formats, if chosen. Where and how files
     /// are saved, the tuning and the size stay the same.
     pub(crate) fn screenshot_options(&self, mut options: ConvertOptions) -> ConvertOptions {
+        // Screenshots in an originals folder write their images above it,
+        // also those kept there before the setting was turned off.
+        options.originals_folder = true;
         let Some(mode) = self.screenshot_mode else {
             return options;
         };
@@ -950,55 +1206,34 @@ impl Settings {
         self.save_to_folder && self.output_dir.is_none()
     }
 
-    /// What happens once a screenshot is converted. Until chosen, it
-    /// follows **Copy the last converted image**, which screenshots used
-    /// in 2.4.0, so turning that off then still leaves the clipboard alone.
-    pub(crate) fn after_screenshot(&self) -> AfterShot {
-        self.after_screenshot.unwrap_or(if self.copy_to_clipboard {
-            AfterShot::Copy
-        } else {
-            AfterShot::Nothing
-        })
-    }
-
-    /// The region shortcut. Until chosen, Ctrl+Alt+PrtScn, or the first
-    /// other choice when the screenshot shortcut has that, as 2.4.0 let
-    /// it, so that both work.
-    pub(crate) fn region_shortcut(&self) -> screenshot::Shortcut {
-        use screenshot::Shortcut;
-        self.region_shortcut.unwrap_or_else(|| {
-            let main = self.screenshot_shortcut;
-            if main != Shortcut::CtrlAltPrintScreen {
-                return Shortcut::CtrlAltPrintScreen;
-            }
-            Shortcut::ALL
-                .into_iter()
-                .find(|&s| s != main && s != Shortcut::Off)
-                .unwrap_or(Shortcut::Off)
-        })
-    }
-
-    /// Fixes the choices that follow others until made, once loaded, so
-    /// they stay as they are when those others change later.
-    pub(crate) fn settle(&mut self) {
-        self.after_screenshot = Some(self.after_screenshot());
-        self.region_shortcut = Some(self.region_shortcut());
-    }
-
     /// What the output chip says, e.g. "HDR PNG + SDR JPEG".
     pub(crate) fn output_summary(&self) -> String {
-        let hdr = match self.hdr_format {
+        self.summary_of(self.mode, self.hdr_format, self.sdr_format)
+    }
+
+    /// What screenshots are converted to, e.g. "HDR JPEG XL".
+    pub(crate) fn screenshot_summary(&self) -> String {
+        match self.screenshot_mode {
+            Some(mode) => {
+                self.summary_of(mode, self.screenshot_hdr_format, self.screenshot_sdr_format)
+            }
+            None => self.output_summary(),
+        }
+    }
+
+    fn summary_of(&self, mode: Mode, hdr: Format, sdr: SdrKind) -> String {
+        let hdr = match hdr {
             Format::Png if self.discord_png => "HDR PNG for Discord",
             Format::Png => "HDR PNG",
             Format::Avif => "HDR AVIF",
             Format::UltraHdr => "Ultra HDR JPEG",
             Format::Jxl => "HDR JPEG XL",
         };
-        let sdr = match self.sdr_format {
+        let sdr = match sdr {
             SdrKind::Png => "SDR PNG",
             SdrKind::Jpeg => "SDR JPEG",
         };
-        match self.mode {
+        match mode {
             Mode::Both => format!("{hdr} + {sdr}"),
             Mode::Hdr => hdr.to_owned(),
             Mode::Sdr => sdr.to_owned(),
@@ -1061,6 +1296,7 @@ impl Default for Settings {
             save_to_folder: false,
             output_dir: None,
             copy_to_clipboard: true,
+            copy_kind: CopyKind::Discord,
             keep_date: true,
             subfolders: false,
             type_suffix: true,
@@ -1078,12 +1314,14 @@ impl Default for Settings {
             start_with_windows: false,
             notify: true,
             tray_note_shown: false,
+            setup: Some(SetupStep::Copy),
             screenshot_shortcut: screenshot::Shortcut::CtrlShiftPrintScreen,
-            region_shortcut: None,
+            region_shortcut: screenshot::Shortcut::CtrlAltPrintScreen,
             screenshot_dir: None,
             screenshot_area: screenshot::Area::Window,
             screenshot_game_folders: true,
             screenshot_month_folders: false,
+            keep_originals: false,
             screenshot_delay: 0,
             controller_shortcut: screenshot::Buttons::DEFAULT,
             hdr_png_16bit: false,
@@ -1091,7 +1329,7 @@ impl Default for Settings {
             screenshot_mode: None,
             screenshot_hdr_format: Format::Png,
             screenshot_sdr_format: SdrKind::Png,
-            after_screenshot: None,
+            after_shot: AfterShot::Copy,
             shutter_sound: false,
             avif_quality: AvifOptions::default().quality,
             avif_speed: AvifOptions::default().speed,
@@ -1103,10 +1341,50 @@ impl Default for Settings {
     }
 }
 
+/// A step of the first-run setup, which a new install shows once, in the
+/// empty window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum SetupStep {
+    /// What Copy gives.
+    Copy,
+    /// Which folder to watch, if any.
+    Watch,
+}
+
+/// What copying puts on the clipboard: the Copy buttons (whose arrow
+/// changes it), Ctrl+C and the copy after converting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum CopyKind {
+    /// A PNG made for Discord.
+    #[default]
+    Discord,
+    /// The saved file as it is.
+    File,
+}
+
+impl CopyKind {
+    pub(crate) const ALL: [Self; 2] = [Self::Discord, Self::File];
+
+    /// The choice in the Copy button's menu and in Settings.
+    pub(crate) fn choice(self) -> &'static str {
+        match self {
+            Self::Discord => "Copy for Discord",
+            Self::File => "Copy the saved file",
+        }
+    }
+
+    pub(crate) fn hint(self) -> String {
+        match self {
+            Self::Discord => discord_copy_hint(),
+            Self::File => COPY_FILE_HINT.to_owned(),
+        }
+    }
+}
+
 /// What happens once a screenshot is converted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum AfterShot {
-    /// Copy it to the clipboard as Copy for Discord does.
+    /// Copy it to the clipboard as [`CopyKind`] says.
     Copy,
     /// Show it in its folder.
     Reveal,
@@ -1118,7 +1396,7 @@ impl AfterShot {
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Copy => "Copy for Discord",
+            Self::Copy => "Copy to the clipboard",
             Self::Reveal => "Open the folder",
             Self::Nothing => "Nothing",
         }
@@ -1266,6 +1544,13 @@ pub(crate) fn output_size(files: &[Entry], max_height: Option<u32>) -> OutputSiz
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_new_installs_get_the_setup() {
+        assert_eq!(Settings::default().setup, Some(SetupStep::Copy));
+        let saved: Settings = serde_json::from_str(r#"{"copy_to_clipboard": true}"#).unwrap();
+        assert_eq!(saved.setup, None);
+    }
+
     fn entry(size: Option<(u32, u32)>) -> Entry {
         Entry {
             path: PathBuf::new(),
@@ -1274,6 +1559,7 @@ mod tests {
             info: String::new(),
             saved: String::new(),
             thumb: Thumb::Failed,
+            original_gone: false,
         }
     }
 
@@ -1325,8 +1611,7 @@ mod tests {
     #[test]
     fn every_setting_is_in_the_parity_table() {
         let table = include_str!("../../../docs/feature-parity.md");
-        let mut settings = Settings::default();
-        settings.settle();
+        let settings = Settings::default();
         let saved = serde_json::to_value(&settings).unwrap();
         let missing: Vec<&String> = saved
             .as_object()
@@ -1451,62 +1736,6 @@ mod tests {
         let sdr = s.screenshot_options(batch);
         assert_eq!(sdr.mode, OutputMode::Sdr);
         assert_eq!(name_preview(&input, &sdr), ["Game 2026-11-28 20-15-00.jpg"]);
-    }
-
-    #[test]
-    fn after_screenshot_follows_the_clipboard_setting_from_2_4_0() {
-        let copying: Settings = serde_json::from_str(r#"{"copy_to_clipboard": true}"#).unwrap();
-        assert_eq!(copying.after_screenshot(), AfterShot::Copy);
-        let mut off: Settings = serde_json::from_str(r#"{"copy_to_clipboard": false}"#).unwrap();
-        assert_eq!(off.after_screenshot(), AfterShot::Nothing);
-        // Once settled, turning copying back on doesn't change it.
-        off.settle();
-        off.copy_to_clipboard = true;
-        assert_eq!(off.after_screenshot(), AfterShot::Nothing);
-        // A choice made is kept, whatever copying is.
-        let chosen: Settings =
-            serde_json::from_str(r#"{"copy_to_clipboard": false, "after_screenshot": "Reveal"}"#)
-                .unwrap();
-        assert_eq!(chosen.after_screenshot(), AfterShot::Reveal);
-        assert_eq!(Settings::default().after_screenshot(), AfterShot::Copy);
-    }
-
-    #[test]
-    fn region_shortcut_moves_off_the_screenshot_shortcut_from_2_4_0() {
-        use screenshot::Shortcut;
-        // 2.4.0 with Ctrl+Alt+PrtScn for screenshots: the region shortcut
-        // takes the first other choice.
-        let mut s: Settings =
-            serde_json::from_str(r#"{"screenshot_shortcut": "CtrlAltPrintScreen"}"#).unwrap();
-        assert_eq!(s.region_shortcut(), Shortcut::CtrlShiftPrintScreen);
-        s.settle();
-        assert_eq!(s.region_shortcut, Some(Shortcut::CtrlShiftPrintScreen));
-        // Otherwise the default.
-        let mut s: Settings =
-            serde_json::from_str(r#"{"screenshot_shortcut": "ShiftPrintScreen"}"#).unwrap();
-        s.settle();
-        assert_eq!(s.region_shortcut(), Shortcut::CtrlAltPrintScreen);
-        assert_eq!(
-            Settings::default().region_shortcut(),
-            Shortcut::CtrlAltPrintScreen
-        );
-        // A choice saved is kept, even the same one, which then says to
-        // choose another.
-        let mut s: Settings = serde_json::from_str(
-            r#"{"screenshot_shortcut": "CtrlAltPrintScreen", "region_shortcut": "CtrlAltPrintScreen"}"#,
-        )
-        .unwrap();
-        s.settle();
-        assert_eq!(s.region_shortcut(), Shortcut::CtrlAltPrintScreen);
-        // Saved as a plain shortcut, as before, and read back the same.
-        s.region_shortcut = Some(Shortcut::ShiftPrintScreen);
-        let saved = ron::to_string(&s).unwrap();
-        assert!(
-            saved.contains("region_shortcut:ShiftPrintScreen"),
-            "{saved}"
-        );
-        let back: Settings = ron::from_str(&saved).unwrap();
-        assert_eq!(back.region_shortcut, Some(Shortcut::ShiftPrintScreen));
     }
 
     #[test]

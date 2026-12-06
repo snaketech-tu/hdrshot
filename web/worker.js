@@ -28,6 +28,7 @@ self.onmessage = async ({ data }) => {
       height: result.height,
       format: result.format,
       hdrInput: result.hdr_input,
+      black: result.black,
       thumb: { width: result.thumb_width, height: result.thumb_height, rgba: result.take_thumb() },
       hdr: result.take_hdr(),
       sdr: result.take_sdr(),

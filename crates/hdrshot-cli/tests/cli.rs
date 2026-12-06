@@ -263,6 +263,109 @@ fn watch_converts_new_images() {
     assert!(!dir.join("old_sdr.png").exists());
 }
 
+/// Waits up to a minute for `path` to be there.
+fn wait_for(path: &Path) -> bool {
+    let start = Instant::now();
+    while !path.exists() && start.elapsed() < Duration::from_secs(60) {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    path.exists()
+}
+
+#[test]
+fn watch_keeps_screenshots_it_did_not_take() {
+    // A screenshot folder that is also watched: the JPEG XR files there
+    // weren't taken by this run, so none of them is deleted.
+    let dir = temp_dir("watch-shots");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hdrshot"))
+        .args(["--sdr", "--screenshot-dir"])
+        .arg(&dir)
+        .arg("--watch")
+        .arg(&dir)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stderr = BufReader::new(child.stderr.take().unwrap());
+    let mut line = String::new();
+    stderr.read_line(&mut line).unwrap();
+    assert!(line.starts_with("Watching"), "{line}");
+
+    let shot = with_shot(&dir, "Game 2026-11-29 10-00-00.jxr");
+    let made = wait_for(&dir.join("Game 2026-11-29 10-00-00_sdr.png"));
+    // Time for it to delete the original, if it would.
+    std::thread::sleep(Duration::from_secs(1));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(made, "the new screenshot wasn't converted");
+    assert!(shot.exists(), "the screenshot it didn't take was deleted");
+}
+
+/// A file name that isn't Unicode, as Windows and Linux allow.
+fn not_unicode() -> std::ffi::OsString {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        // "s", a lone surrogate, ".jxr"
+        std::ffi::OsString::from_wide(&[0x73, 0xD800, 0x2E, 0x6A, 0x78, 0x72])
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        std::ffi::OsString::from_vec(b"s\xFF.jxr".to_vec())
+    }
+}
+
+#[test]
+fn diagnostics_show_no_folders_and_take_any_name() {
+    let dir = temp_dir("diagnostics");
+    let out = hdrshot(args![
+        "--diagnostics",
+        "--output",
+        &dir,
+        &dir.join(not_unicode()),
+        &format!("--screenshot-dir={}", dir.display()),
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let report = text(&out.stdout);
+    let given = report
+        .lines()
+        .find(|l| l.contains("Options given"))
+        .unwrap();
+    // Each path by its name alone, without the folders it is in.
+    let name = dir.file_name().unwrap().to_str().unwrap();
+    assert!(
+        given.ends_with(&format!(
+            "--diagnostics --output {name} s\u{FFFD}.jxr --screenshot-dir={name}"
+        )),
+        "{given}"
+    );
+    assert!(!report.contains("hdrshot-cli"), "{report}");
+}
+
+#[test]
+fn watch_takes_the_screenshot_output_options() {
+    // The watch folder may hold screenshots, which get their own output,
+    // so its options aren't reported as having no effect.
+    let dir = temp_dir("watch-options");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hdrshot"))
+        .args(["--screenshot-format", "avif", "--avif-quality", "50"])
+        .arg("--screenshot-dir")
+        .arg(&dir)
+        .arg("--watch")
+        .arg(&dir)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stderr = BufReader::new(child.stderr.take().unwrap());
+    let mut line = String::new();
+    stderr.read_line(&mut line).unwrap();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(line.starts_with("Watching"), "{line}");
+}
+
 #[test]
 fn keep_both_writes_a_numbered_file() {
     let dir = temp_dir("keep-both");
@@ -359,4 +462,97 @@ fn controller_shortcut_is_checked() {
     let out = hdrshot(args!["--controller-shortcut", "view+home", "x.jxr"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(text(&out.stderr).contains("unknown button"));
+}
+
+#[test]
+fn warns_about_format_options_no_output_uses() {
+    let dir = temp_dir("unused-options");
+    let shot = with_shot(&dir, "shot.jxr");
+    let out = hdrshot(args!["--jpeg-quality", "80", "--avif-speed", "3", &shot]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("--jpeg-quality has no effect"), "{stderr}");
+    assert!(stderr.contains("--avif-speed has no effect"), "{stderr}");
+    assert!(stderr.contains("the output is HDR PNG"), "{stderr}");
+
+    // Used: no warning.
+    let out = hdrshot(args![
+        "--both",
+        "--sdr-format",
+        "jpeg",
+        "--jpeg-quality",
+        "80",
+        "--overwrite",
+        &shot
+    ]);
+    assert!(
+        !text(&out.stderr).contains("warning"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn warns_about_black_images() {
+    let dir = temp_dir("black");
+    let black = dir.join("black.hdr");
+    // A 2×1 Radiance HDR image whose pixels are all zero.
+    let mut bytes = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n".to_vec();
+    bytes.extend_from_slice(&[0; 8]);
+    std::fs::write(&black, bytes).unwrap();
+    let out = hdrshot(args!["--json", &black]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stdout).contains("\"black\":true"),
+        "{}",
+        text(&out.stdout)
+    );
+    let out = hdrshot(args!["--overwrite", &black]);
+    assert!(
+        text(&out.stderr).contains("only black"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn dry_run_lists_the_files_without_writing() {
+    let dir = temp_dir("dry-run");
+    let shot = with_shot(&dir, "shot.jxr");
+    let out = hdrshot(args!["--dry-run", "--both", "--sdr-format", "jpeg", &shot]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("shot_hdr.png (HDR PNG)"), "{stdout}");
+    assert!(stdout.contains("shot_sdr.jpg (SDR JPEG)"), "{stdout}");
+    assert!(stdout.contains("the original is kept"), "{stdout}");
+    assert_eq!(files(&dir), ["shot.jxr"]);
+    // Ultra HDR says HDR in its name already.
+    let out = hdrshot(args!["--dry-run", "--hdr", "--format", "ultrahdr", &shot]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("shot_hdr.jpg (Ultra HDR JPEG)"), "{stdout}");
+    assert!(!stdout.contains("HDR Ultra"), "{stdout}");
+}
+
+#[test]
+fn info_says_whether_a_file_is_hdr() {
+    let dir = temp_dir("info");
+    let shot = with_shot(&dir, "shot.jxr");
+    let out = hdrshot(args!["--both", &shot]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let (hdr, sdr) = (dir.join("shot_hdr.png"), dir.join("shot_sdr.png"));
+    let out = hdrshot(args!["--info", &hdr, &sdr]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert!(
+        stdout.contains("shot_hdr.png: HDR · PNG · PQ (BT.2100)"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("Shown in HDR by Windows Photos"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("shot_sdr.png: SDR · PNG"), "{stdout}");
+    // Nothing new was written.
+    assert_eq!(files(&dir), ["shot.jxr", "shot_hdr.png", "shot_sdr.png"]);
 }
