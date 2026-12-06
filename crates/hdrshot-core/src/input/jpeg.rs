@@ -272,6 +272,29 @@ pub(super) fn decode(bytes: &[u8], options: &InputOptions) -> Result<ScRgbImage>
     Ok(image)
 }
 
+/// An SDR JPEG, as sRGB.
+pub(super) fn decode_sdr(bytes: &[u8]) -> Result<ScRgbImage> {
+    let orientation = Segments::read(bytes, 0).orientation();
+    let (width, height, rgb) = decode_jpeg(bytes, ColorSpace::RGB)?;
+    let pixels = rgb
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|p| p.map(|v| srgb_decode(f32::from(v) / 255.0)))
+        .collect();
+    let (pixels, width, height) = orientation.apply(pixels, width, height);
+    let mut image = to_scrgb(
+        width,
+        height,
+        pixels,
+        None,
+        &crate::color::Primaries::BT709,
+        1.0,
+    );
+    image.hdr = false;
+    Ok(image)
+}
+
 /// Decodes a JPEG to 8-bit samples in `color`.
 fn decode_jpeg(jpeg: &[u8], color: ColorSpace) -> Result<(u32, u32, Vec<u8>)> {
     let options = DecoderOptions::default()

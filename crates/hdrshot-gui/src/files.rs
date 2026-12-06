@@ -579,6 +579,22 @@ pub(crate) struct Entry {
     /// 2.1 MB".
     pub(crate) saved: String,
     pub(crate) thumb: Thumb,
+    /// Its original went to the Recycle Bin once converted: `path` is
+    /// then the image made, which isn't converted again.
+    pub(crate) original_gone: bool,
+}
+
+impl Entry {
+    /// After its original went to the Recycle Bin: the row stands for the
+    /// image made from it, the HDR one if made, to preview, show and copy.
+    pub(crate) fn lose_original(&mut self) {
+        if let Status::Done(outputs) = &self.status
+            && let Some(made) = outputs.hdr.clone().or_else(|| outputs.sdr.clone())
+        {
+            self.path = made;
+        }
+        self.original_gone = true;
+    }
 }
 
 /// Height of a row in the list.
@@ -602,9 +618,9 @@ pub(crate) fn input_info(path: &Path, size: Option<(u32, u32)>, bytes: Option<u6
     if let Some((w, h)) = size {
         parts.push(format!("{w} × {h}"));
     }
-    // The format's name, as the format choices and docs say it.
+    // Only the file format: the file may be HDR or SDR.
     if let Some(format) = hdrshot_core::input::InputFormat::from_path(path) {
-        parts.push(format.name().to_owned());
+        parts.push(format.container().to_owned());
     } else if let Some(ext) = path.extension() {
         parts.push(ext.to_string_lossy().to_uppercase());
     }
@@ -859,7 +875,7 @@ pub(crate) fn row_menu(
         } else {
             "Convert"
         };
-        if ui.button(again).clicked() {
+        if !entry.original_gone && ui.button(again).clicked() {
             action = Some(RowAction::Convert(vec![i]));
         }
         if ui.button("Remove from list").clicked() {
@@ -1155,6 +1171,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_row_whose_original_went_stands_for_its_image() {
+        let hdr = PathBuf::from("shots/Game 2026-11-28 09-05-02_hdr.png");
+        let sdr = PathBuf::from("shots/Game 2026-11-28 09-05-02_sdr.jpg");
+        let mut entry = Entry {
+            path: PathBuf::from("shots/Game 2026-11-28 09-05-02.jxr"),
+            status: Status::Done(Outputs {
+                hdr: Some(hdr.clone()),
+                sdr: Some(sdr.clone()),
+                ..Outputs::default()
+            }),
+            size: None,
+            info: String::new(),
+            saved: String::new(),
+            thumb: Thumb::Failed,
+            original_gone: false,
+        };
+        entry.lose_original();
+        assert_eq!(entry.path, hdr);
+        assert!(entry.original_gone);
+        // Only an SDR image made: the row shows that one.
+        entry.path = PathBuf::from("shots/b.jxr");
+        entry.status = Status::Done(Outputs {
+            sdr: Some(sdr.clone()),
+            ..Outputs::default()
+        });
+        entry.lose_original();
+        assert_eq!(entry.path, sdr);
+    }
+
+    #[test]
     fn thumbnails_are_cropped_to_fill() {
         let wide = cover_uv(2.0, 1.0);
         assert_eq!(wide.min, egui::pos2(0.25, 0.0));
@@ -1176,6 +1222,10 @@ mod tests {
             "3840 × 2160 · JPEG XR · 24.1 MB"
         );
         assert_eq!(input_info(path, None, None), "JPEG XR");
+        // An SDR photo isn't called HDR before it is read.
+        for (name, format) in [("a.png", "PNG"), ("a.jpg", "JPEG"), ("a.avif", "AVIF")] {
+            assert_eq!(input_info(Path::new(name), None, None), format);
+        }
         assert_eq!(output_kind(Path::new("a.jpg"), true), "Ultra HDR JPEG");
         assert_eq!(output_kind(Path::new("a.jxl"), true), "HDR JPEG XL");
         assert_eq!(output_kind(Path::new("a.avif"), true), "HDR AVIF");

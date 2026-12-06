@@ -150,7 +150,7 @@ screenshot is SDR and hdrshot says so.
 | `--screenshot-dir <FOLDER>` | Save screenshots in this folder (default `Pictures\hdrshot`) |
 | `--no-game-folders` | Save screenshots in the folder itself, not in a subfolder per game |
 | `--month-folders` | Save screenshots in a subfolder per month, such as `2026-12`, inside the game's subfolder |
-| `--keep-originals` | Keep screenshots' JPEG XR files once converted, in an `originals` subfolder; their converted images go to the folder above it. By default each is deleted once all its images are written, and kept when converting fails. Screenshots already in an `originals` folder always write their images above it |
+| `--keep-originals` | Keep screenshots' JPEG XR files once converted, in an `originals` subfolder; their converted images go to the folder above it. By default the JPEG XR of each screenshot the run takes (`--capture`, `--shortcuts`) goes to the Recycle Bin once all its images are written, and stays when converting fails; screenshots converted again, or only watched with `--watch`, keep theirs. Screenshots already in an `originals` folder always write their images above it |
 | `--screenshot-output <both\|hdr\|sdr>` | What screenshots become (default: as for other images) |
 | `--screenshot-format <png\|avif\|ultrahdr\|jxl>` | HDR format of screenshots (default: `--format`) |
 | `--screenshot-sdr-format <png\|jpeg>` | SDR format of screenshots (default: `--sdr-format`) |

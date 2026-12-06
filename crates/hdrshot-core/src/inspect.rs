@@ -8,7 +8,7 @@ use std::path::Path;
 use rayon::prelude::*;
 
 use crate::encode::HdrTransform;
-use crate::input::{InputFormat, InputOptions, decode};
+use crate::input::{InputFormat, InputOptions, decode, header_dimensions};
 use crate::{Error, HdrOptions, Result};
 
 /// What [`inspect`] found.
@@ -61,23 +61,19 @@ pub fn inspect_bytes(bytes: &[u8]) -> Result<FileInfo> {
     let decoded = decode(bytes, &InputOptions::default());
     let image = match decoded {
         Ok(image) => Some(image),
-        // SDR PNGs and JPEGs are what hdrshot's SDR outputs are.
-        Err(Error::NotHdr(_)) if matches!(format, InputFormat::Png | InputFormat::Jpeg) => None,
+        // An SDR file, as hdrshot's SDR outputs and many photos are.
+        Err(Error::NotHdr(_)) => None,
         Err(e) => return Err(e),
     };
-    let (width, height) = match (&image, &png) {
-        (Some(image), _) => (image.width, image.height),
-        (None, Some(chunks)) => (chunks.width, chunks.height),
-        (None, None) => jpeg_size(bytes).unwrap_or((0, 0)),
+    let (width, height) = match &image {
+        Some(image) => (image.width, image.height),
+        None => header_dimensions(bytes).unwrap_or((0, 0)),
     };
     let hdr = image.as_ref().is_some_and(|i| i.hdr);
     let mut warnings = Vec::new();
     let name = match format {
-        InputFormat::Png => "PNG",
         InputFormat::Jpeg if hdr => "Ultra HDR JPEG",
-        InputFormat::Jpeg => "JPEG",
-        InputFormat::Avif => "AVIF",
-        other => other.name(),
+        other => other.container(),
     };
     let encoding = match (format, &png) {
         (InputFormat::Png, Some(chunks)) => {
@@ -178,25 +174,6 @@ fn png_chunks(bytes: &[u8]) -> PngChunks {
     chunks
 }
 
-/// A JPEG's size, from its first frame header.
-fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
-    let mut at = 2;
-    while at + 9 < bytes.len() {
-        if bytes[at] != 0xFF {
-            return None;
-        }
-        let marker = bytes[at + 1];
-        let len = usize::from(u16::from_be_bytes([bytes[at + 2], bytes[at + 3]]));
-        if matches!(marker, 0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF) {
-            let h = u16::from_be_bytes([bytes[at + 5], bytes[at + 6]]);
-            let w = u16::from_be_bytes([bytes[at + 7], bytes[at + 8]]);
-            return Some((w.into(), h.into()));
-        }
-        at += 2 + len;
-    }
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,6 +224,41 @@ mod tests {
             let info = inspect_bytes(&converted(options).hdr.unwrap()).unwrap();
             assert!(info.hdr, "{format:?}: {info:?}");
             assert!(info.peak_nits.is_some(), "{format:?}");
+        }
+    }
+
+    /// `bytes` with the first `from` replaced by `to`, as long.
+    fn patched(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+        assert_eq!(from.len(), to.len());
+        let at = bytes
+            .windows(from.len())
+            .position(|w| w == from)
+            .expect("in the fixture");
+        let mut bytes = bytes.to_vec();
+        bytes[at..at + to.len()].copy_from_slice(to);
+        bytes
+    }
+
+    #[test]
+    fn sdr_avif_heic_and_jpeg_xl_read_as_sdr() {
+        // A PQ AVIF marked sRGB instead: an SDR AVIF.
+        let pq = include_bytes!("../tests/fixtures/pq_p3.avif");
+        let at = pq.windows(8).position(|w| w == b"colrnclx").unwrap() + 8;
+        let mut avif = pq.to_vec();
+        avif[at + 2..at + 4].copy_from_slice(&13u16.to_be_bytes());
+        // An iPhone photo whose gain map isn't named one: an SDR HEIC.
+        let heic = patched(
+            include_bytes!("../tests/fixtures/iphone_gainmap.heic"),
+            b"hdrgainmap",
+            b"xxxxxxxxxx",
+        );
+        let jxl = include_bytes!("../tests/fixtures/sdr8.jxl").to_vec();
+        for (bytes, format) in [(avif, "AVIF"), (heic, "HEIF"), (jxl, "JPEG XL")] {
+            let info = inspect_bytes(&bytes).unwrap_or_else(|e| panic!("{format}: {e}"));
+            assert!(!info.hdr, "{format}");
+            assert!(info.width > 0 && info.height > 0, "{format}: {info:?}");
+            assert_eq!(info.peak_nits, None, "{format}");
+            assert!(info.summary().starts_with("SDR"), "{}", info.summary());
         }
     }
 

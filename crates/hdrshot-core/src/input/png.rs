@@ -154,6 +154,49 @@ pub(super) fn decode(bytes: &[u8]) -> Result<ScRgbImage> {
     ))
 }
 
+/// An SDR PNG, as sRGB.
+pub(super) fn decode_sdr(bytes: &[u8]) -> Result<ScRgbImage> {
+    let mut decoder = Decoder::new(Cursor::new(bytes));
+    decoder.set_transformations(Transformations::EXPAND | Transformations::STRIP_16);
+    let mut reader = decoder.read_info().map_err(decode_error)?;
+    let mut buf = vec![
+        0;
+        reader
+            .output_buffer_size()
+            .ok_or_else(|| decode_error("image too large"))?
+    ];
+    let frame = reader.next_frame(&mut buf).map_err(decode_error)?;
+    buf.truncate(frame.buffer_size());
+    let channels = frame.color_type.samples();
+    let value = |v: u8| f32::from(v) / 255.0;
+    let pixels = buf
+        .chunks_exact(channels)
+        .map(|p| {
+            let rgb = if channels < 3 {
+                [p[0]; 3]
+            } else {
+                [p[0], p[1], p[2]]
+            };
+            rgb.map(|v| crate::color::srgb_decode(value(v)))
+        })
+        .collect();
+    let alpha = (channels % 2 == 0).then(|| {
+        buf.chunks_exact(channels)
+            .map(|p| value(p[channels - 1]))
+            .collect()
+    });
+    let mut image = to_scrgb(
+        frame.width,
+        frame.height,
+        pixels,
+        alpha,
+        &Primaries::BT709,
+        1.0,
+    );
+    image.hdr = false;
+    Ok(image)
+}
+
 /// The four code points of an ICC profile's `cicp` tag, if it has one.
 fn icc_cicp(icc: &[u8]) -> Option<[u8; 4]> {
     let u32_at = |at: usize| Some(u32::from_be_bytes(icc.get(at..at + 4)?.try_into().ok()?));

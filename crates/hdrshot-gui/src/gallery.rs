@@ -203,12 +203,23 @@ fn weekday(year: u16, month: u8, day: u8) -> usize {
     (year + year / 4 - year / 100 + year / 400 + OFFSETS[month - 1] + usize::from(day)) % 7
 }
 
+/// What an image of a screenshot is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ImageKind {
+    Hdr,
+    Sdr,
+    /// A copy made for Discord.
+    Discord,
+}
+
 /// One screenshot in the folder.
 pub(crate) struct Shot {
-    /// Its JPEG XR file, which may have been deleted once converted.
-    pub(crate) path: PathBuf,
-    /// The file shown: the JPEG XR file if it is there, else the image
-    /// made from it (the HDR one if made).
+    /// Its JPEG XR file, unless it was deleted once converted.
+    original: Option<PathBuf>,
+    /// The images made from it that are there, the HDR ones first.
+    images: Vec<(ImageKind, PathBuf)>,
+    /// The file shown: the JPEG XR file if it is there, else the first
+    /// image.
     pub(crate) image: PathBuf,
     pub(crate) game: String,
     /// When it was taken, from its name; `None` for files named otherwise.
@@ -222,21 +233,33 @@ pub(crate) struct Shot {
 impl Shot {
     /// Whether its JPEG XR file is there.
     fn original(&self) -> bool {
-        self.image == self.path
+        self.original.is_some()
     }
 
-    /// What moving it to the Recycle Bin takes: the JPEG XR file if it is
-    /// there, else the images made from it, `outputs`.
-    fn files(&self, outputs: &Outputs) -> Vec<PathBuf> {
-        if self.original() {
-            vec![self.path.clone()]
-        } else {
-            [&outputs.hdr, &outputs.sdr]
-                .into_iter()
-                .flatten()
-                .cloned()
-                .collect()
+    fn made(&self, kind: ImageKind) -> Option<&PathBuf> {
+        self.images
+            .iter()
+            .find(|(k, _)| *k == kind)
+            .map(|(_, path)| path)
+    }
+
+    /// Its HDR and SDR images.
+    fn outputs(&self) -> Outputs {
+        Outputs {
+            hdr: self.made(ImageKind::Hdr).cloned(),
+            sdr: self.made(ImageKind::Sdr).cloned(),
+            ..Outputs::default()
         }
+    }
+
+    /// Every file of it, for the Recycle Bin: the JPEG XR file and the
+    /// images made from it, so none of them shows up as a tile again.
+    fn files(&self) -> Vec<PathBuf> {
+        self.original
+            .iter()
+            .chain(self.images.iter().map(|(_, path)| path))
+            .cloned()
+            .collect()
     }
 }
 
@@ -249,83 +272,222 @@ fn newest_first(a: &Shot, b: &Shot) -> Ordering {
         (None, Some(_)) => Ordering::Greater,
         (None, None) => b.modified.cmp(&a.modified),
     }
-    .then_with(|| b.path.cmp(&a.path))
+    .then_with(|| b.image.cmp(&a.image))
 }
 
 /// Image files a screenshot's images can be.
 const IMAGE_EXTENSIONS: [&str; 5] = ["png", "avif", "jxl", "jpg", "jpeg"];
 
-/// The screenshots in `dir` and its subfolders, newest first: each JPEG
-/// XR file, and the images of those whose JPEG XR was deleted once
-/// converted, as `options` name them.
-fn scan(dir: &Path, options: &ConvertOptions) -> Vec<Shot> {
-    fn walk(dir: &Path, depth: usize, jxr: &mut Vec<PathBuf>, images: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            // Links aren't followed, so a link up the tree can't loop.
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            let path = entry.path();
-            let is = |ext: &str| {
-                path.extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case(ext))
-            };
-            if kind.is_dir() {
-                if depth > 0 {
-                    walk(&path, depth - 1, jxr, images);
-                }
-            } else if kind.is_file() && is("jxr") {
-                jxr.push(path);
-            } else if kind.is_file() && IMAGE_EXTENSIONS.into_iter().any(is) {
-                images.push(path);
-            }
-        }
-    }
-    let (mut jxr, mut images) = (Vec::new(), Vec::new());
-    walk(dir, MAX_DEPTH, &mut jxr, &mut images);
-    // The images of a JPEG XR that is there are part of it.
-    let claimed: HashSet<PathBuf> = jxr
+/// What image names end in after the screenshot's name, as `{type}` and
+/// the Discord copy write them.
+const TYPE_ENDINGS: [(&str, ImageKind); 3] = [
+    ("_discord", ImageKind::Discord),
+    ("_hdr", ImageKind::Hdr),
+    ("_sdr", ImageKind::Sdr),
+];
+
+/// The name of the screenshot an image named `stem` was made from, and
+/// what its ending says the image is.
+fn split_type(stem: &str) -> (&str, Option<ImageKind>) {
+    let mut name = stem;
+    let mut kind = None;
+    while let Some((rest, k)) = TYPE_ENDINGS
         .iter()
-        .flat_map(|path| {
-            let outputs = hdrshot_core::output_paths(path, options);
-            [outputs.hdr, outputs.sdr]
+        .find_map(|&(ending, k)| Some((name.strip_suffix(ending)?, k)))
+    {
+        name = rest;
+        kind = kind.or(Some(k));
+    }
+    (name, kind)
+}
+
+/// What `image` is, by `named` (its name's ending), else the folder it is
+/// in, else its format: AVIF and JPEG XL are only made in HDR.
+fn kind_of(image: &Path, named: Option<ImageKind>) -> ImageKind {
+    let folder = image
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|n| n.to_str())
+        .map(str::to_ascii_lowercase);
+    let extension = image
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    named
+        .or(match folder.as_deref() {
+            Some("hdr") => Some(ImageKind::Hdr),
+            Some("sdr") => Some(ImageKind::Sdr),
+            _ => None,
         })
-        .flatten()
-        .collect();
-    let mut shots: HashMap<PathBuf, PathBuf> = jxr.into_iter().map(|p| (p.clone(), p)).collect();
-    for image in images.into_iter().filter(|p| !claimed.contains(p)) {
-        if let Some((source, hdr)) = source_of(&image, options) {
-            let shown = shots.entry(source).or_insert_with(|| image.clone());
-            // The HDR image shows when there are both.
-            if hdr {
-                *shown = image;
+        .unwrap_or(match extension.as_deref() {
+            Some("jpg" | "jpeg") => ImageKind::Sdr,
+            _ => ImageKind::Hdr,
+        })
+}
+
+/// The folder a screenshot's file belongs to: its own, or the one above
+/// for an originals, hdr or sdr folder.
+fn home(path: &Path) -> PathBuf {
+    let parent = path.parent().unwrap_or(Path::new(""));
+    let up = parent
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| {
+            [hdrshot_core::ORIGINALS_FOLDER, "hdr", "sdr"]
+                .iter()
+                .any(|f| n.eq_ignore_ascii_case(f))
+        });
+    match parent.parent() {
+        Some(above) if up => above.to_path_buf(),
+        _ => parent.to_path_buf(),
+    }
+}
+
+/// A screenshot, by the folder it belongs to and its name.
+type Key = (PathBuf, String);
+
+fn key_of(original: &Path) -> Key {
+    let stem = original.file_stem().unwrap_or_default().to_string_lossy();
+    (home(original), stem.into_owned())
+}
+
+/// The files of a screenshot found.
+#[derive(Default)]
+struct Found {
+    original: Option<PathBuf>,
+    images: Vec<(ImageKind, PathBuf)>,
+}
+
+/// Puts the JPEG XR files `jxr` and `images` in `dir` and its subfolders.
+fn walk(dir: &Path, depth: usize, jxr: &mut Vec<PathBuf>, images: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        // Links aren't followed, so a link up the tree can't loop.
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        let is = |ext: &str| {
+            path.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+        };
+        if kind.is_dir() {
+            if depth > 0 {
+                walk(&path, depth - 1, jxr, images);
             }
+        } else if kind.is_file() && is("jxr") {
+            jxr.push(path);
+        } else if kind.is_file() && IMAGE_EXTENSIONS.into_iter().any(is) {
+            images.push(path);
         }
     }
-    let mut shots: Vec<Shot> = shots
+}
+
+/// The screenshots in `dir` and its subfolders, newest first: each JPEG
+/// XR file with the images made from it, and the images of those whose
+/// JPEG XR was deleted once converted. Images go with a screenshot by
+/// name, whatever format, type and naming made them, so changing those
+/// settings later loses none; `options` name them first, for a pattern of
+/// one's own. The output folder of `options`, if elsewhere, is looked
+/// through too. Other images aren't screenshots: their name has no time.
+fn scan(dir: &Path, options: &ConvertOptions) -> Vec<Shot> {
+    let (mut jxr, mut images, mut elsewhere) = (Vec::new(), Vec::new(), Vec::new());
+    walk(dir, MAX_DEPTH, &mut jxr, &mut images);
+    if let Some(out) = options.output_dir.as_deref()
+        && !out.starts_with(dir)
+    {
+        // Maybe with hdr and sdr folders.
+        walk(out, 1, &mut Vec::new(), &mut elsewhere);
+    }
+    let mut found: HashMap<Key, Found> = HashMap::new();
+    // A screenshot's key by its name, for images in the output folder.
+    let mut by_name: HashMap<String, Key> = HashMap::new();
+    for path in jxr {
+        let mut key = key_of(&path);
+        // The same name in a folder and its originals folder: both show.
+        if found.contains_key(&key) {
+            key = (path.clone(), key.1);
+        }
+        by_name.entry(key.1.clone()).or_insert_with(|| key.clone());
+        found.entry(key).or_default().original = Some(path);
+    }
+    let images = images.into_iter().map(|p| (p, false));
+    for (image, away) in images.chain(elsewhere.into_iter().map(|p| (p, true))) {
+        let Some(stem) = image.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let (name, named) = split_type(stem);
+        let by_options = source_of(&image, options)
+            .map(|(source, hdr)| {
+                let kind = if hdr { ImageKind::Hdr } else { ImageKind::Sdr };
+                (key_of(&source), kind)
+            })
+            .filter(|(key, _)| found.contains_key(key));
+        let (key, kind) = by_options.unwrap_or_else(|| {
+            let key = away
+                .then(|| by_name.get(name).cloned())
+                .flatten()
+                .unwrap_or_else(|| (home(&image), name.to_owned()));
+            (key, kind_of(&image, named))
+        });
+        if !found.contains_key(&key) && parse_stem(&key.1).taken.is_none() {
+            continue;
+        }
+        found.entry(key).or_default().images.push((kind, image));
+    }
+    let mut shots: Vec<Shot> = found
         .into_iter()
-        .map(|(path, image)| {
-            let relative = path.strip_prefix(dir).unwrap_or(&path);
-            let (game, taken, number) = describe(relative);
-            let modified = match taken {
-                Some(_) => None,
-                None => std::fs::metadata(&image).and_then(|m| m.modified()).ok(),
-            };
-            Shot {
-                path,
-                image,
-                game,
-                taken,
-                number,
-                modified,
-            }
-        })
+        .filter_map(
+            |(
+                (folder, name),
+                Found {
+                    original,
+                    mut images,
+                },
+            )| {
+                images.sort();
+                let image = original
+                    .clone()
+                    .or_else(|| images.first().map(|(_, path)| path.clone()))?;
+                let place = original
+                    .clone()
+                    .unwrap_or_else(|| folder.join(format!("{name}.jxr")));
+                let relative = place
+                    .strip_prefix(dir)
+                    .unwrap_or(Path::new(place.file_name().unwrap_or_default()));
+                let (game, taken, number) = describe(relative);
+                let modified = match taken {
+                    Some(_) => None,
+                    None => std::fs::metadata(&image).and_then(|m| m.modified()).ok(),
+                };
+                Some(Shot {
+                    original,
+                    images,
+                    image,
+                    game,
+                    taken,
+                    number,
+                    modified,
+                })
+            },
+        )
         .collect();
     shots.sort_by(newest_first);
     shots
+}
+
+/// The screenshot in `dir` saved last, as [`scan`] finds them, and when:
+/// its JPEG XR file, else its image, the HDR one if made.
+pub(crate) fn latest_shot(dir: &Path, options: &ConvertOptions) -> Option<(SystemTime, PathBuf)> {
+    scan(dir, options)
+        .into_iter()
+        .filter_map(|shot| {
+            let saved = std::fs::metadata(&shot.image).and_then(|m| m.modified());
+            Some((saved.ok()?, shot.image))
+        })
+        .max()
 }
 
 /// The JPEG XR screenshot `image` was made from, deleted or not, if
@@ -353,16 +515,6 @@ fn source_of(image: &Path, options: &ConvertOptions) -> Option<(PathBuf, bool)> 
             None
         }
     })
-}
-
-/// The paths `options` give the outputs of `input`, for those that exist.
-fn converted(input: &Path, options: &ConvertOptions) -> Outputs {
-    let outputs = hdrshot_core::output_paths(input, options);
-    Outputs {
-        hdr: outputs.hdr.filter(|p| p.is_file()),
-        sdr: outputs.sdr.filter(|p| p.is_file()),
-        ..Outputs::default()
-    }
 }
 
 /// A thumbnail and the frame it was last in sight.
@@ -530,9 +682,13 @@ impl Gallery {
         self.shown.len()
     }
 
-    /// Where `path` is among those the filter lets through.
+    /// Where the screenshot of `path`, the file shown or its JPEG XR, is
+    /// among those the filter lets through.
     pub(crate) fn position(&self, path: &Path) -> Option<usize> {
-        self.shown.iter().position(|&i| self.shots[i].image == path)
+        self.shown.iter().position(|&i| {
+            let shot = &self.shots[i];
+            shot.image == path || shot.original.as_deref() == Some(path)
+        })
     }
 
     fn shot(&self, index: usize) -> Option<&Shot> {
@@ -572,8 +728,9 @@ impl Gallery {
 enum ShotAction {
     /// Show the large preview of the one at this place in the grid.
     View(usize),
-    /// Copy it as this, which becomes what the Copy button gives.
-    Copy(PathBuf, CopyKind),
+    /// Copy it as this, which becomes what the Copy button gives: its
+    /// JPEG XR file if there, and its images.
+    Copy(Option<PathBuf>, Outputs, CopyKind),
     /// Copy this saved file as it is.
     CopyFile(PathBuf),
     Open(PathBuf),
@@ -597,7 +754,7 @@ impl App {
     }
 
     /// The options the outputs of a screenshot were made with.
-    fn shot_options(&self) -> ConvertOptions {
+    pub(crate) fn shot_options(&self) -> ConvertOptions {
         self.batch_options(Existing::Skip, true)
     }
 
@@ -867,7 +1024,6 @@ impl App {
 
     /// The tiles, by day, laid out and drawn only where in sight.
     fn grid(&mut self, ui: &mut egui::Ui) {
-        let options = self.shot_options();
         let copy_kind = self.settings.copy_kind;
         let ctx = ui.ctx().clone();
         let mut action = None;
@@ -934,8 +1090,7 @@ impl App {
                                     Vec2::new(tile_width, tile_height),
                                 );
                                 let texture = thumb.map(|t| t.texture.as_ref());
-                                if let Some(done) =
-                                    tile(ui, rect, shot, place, texture, &options, copy_kind)
+                                if let Some(done) = tile(ui, rect, shot, place, texture, copy_kind)
                                 {
                                     action = Some(done);
                                 }
@@ -970,9 +1125,9 @@ impl App {
         match action {
             None => {}
             Some(ShotAction::View(place)) => self.open_gallery_viewer(place, &ctx),
-            Some(ShotAction::Copy(path, kind)) => {
+            Some(ShotAction::Copy(original, outputs, kind)) => {
                 self.settings.copy_kind = kind;
-                self.copy_shot(path, kind, &ctx);
+                self.copy_shot(original, outputs, kind, &ctx);
             }
             Some(ShotAction::Open(path)) => self.open_file(&path, &ctx),
             Some(ShotAction::ShowInFolder(path)) => self.show_file_in_folder(&path, &ctx),
@@ -987,17 +1142,21 @@ impl App {
     /// The saved file: its converted image (the HDR one if made), else the
     /// JPEG XR screenshot itself. Without the JPEG XR file, its images
     /// stand in for it.
-    fn copy_shot(&mut self, path: PathBuf, kind: CopyKind, ctx: &egui::Context) {
+    fn copy_shot(
+        &mut self,
+        original: Option<PathBuf>,
+        outputs: Outputs,
+        kind: CopyKind,
+        ctx: &egui::Context,
+    ) {
         let options = self.shot_options();
-        let outputs = converted(&path, &options);
         let made_image = outputs.hdr.clone().or_else(|| outputs.sdr.clone());
+        let Some(path) = original.or_else(|| made_image.clone()) else {
+            return;
+        };
         if kind == CopyKind::File {
             return self.copy_saved(made_image.unwrap_or(path), ctx);
         }
-        let path = match made_image {
-            Some(image) if !path.is_file() => image,
-            _ => path,
-        };
         let clipboard = self.clipboard.clone();
         let made = outputs.hdr.is_some() || outputs.sdr.is_some();
         if !made || convert::copy_makes_png(&outputs) {
@@ -1032,9 +1191,7 @@ impl App {
             return;
         };
         let gallery = &mut self.gallery;
-        gallery
-            .shots
-            .retain(|s| !files.contains(&s.path) && !files.contains(&s.image));
+        gallery.shots.retain(|s| !files.contains(&s.image));
         for path in &files {
             gallery.thumbs.remove(path);
         }
@@ -1130,7 +1287,6 @@ fn tile(
     shot: &Shot,
     place: usize,
     texture: Option<Option<&egui::TextureHandle>>,
-    options: &ConvertOptions,
     copy_kind: CopyKind,
 ) -> Option<ShotAction> {
     let thumb_height = rect.height() - CAPTION_HEIGHT;
@@ -1138,7 +1294,7 @@ fn tile(
     let response = ui
         .interact(
             rect,
-            ui.scope_id().with(("shot", &shot.path)),
+            ui.scope_id().with(("shot", &shot.image)),
             Sense::click(),
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1230,9 +1386,9 @@ fn tile(
     }
     // Also while the Copy menu is open, so it stays while the pointer
     // moves into it.
-    let copy_id = ui.scope_id().with(("copy pill", &shot.path));
+    let copy_id = ui.scope_id().with(("copy pill", &shot.image));
     if pointed || copy_menu_open(ui.ctx(), copy_id) {
-        let outputs = converted(&shot.path, options);
+        let outputs = shot.outputs();
         let size = 26.0;
         let mut right = thumb_rect.right() - 6.0;
         let mut button = |icon: icons::Icon, hint: String| {
@@ -1244,7 +1400,7 @@ fn tile(
             tile_button(ui, at, icon, &hint).clicked()
         };
         if button(icons::trash, format!("Move to the {RECYCLE_BIN}")) {
-            action = Some(ShotAction::Trash(shot.files(&outputs)));
+            action = Some(ShotAction::Trash(shot.files()));
         }
         if button(icons::folder, "Show in folder".to_owned()) {
             action = Some(ShotAction::ShowInFolder(shot.image.clone()));
@@ -1262,11 +1418,11 @@ fn tile(
         }
         let at = egui::pos2(thumb_rect.left() + 6.0, thumb_rect.bottom() - 6.0);
         if let Some(kind) = copy_pill(ui, at, copy_kind, copy_id) {
-            action = Some(ShotAction::Copy(shot.path.clone(), kind));
+            action = Some(ShotAction::Copy(shot.original.clone(), outputs, kind));
         }
     }
     response.context_menu(|ui| {
-        if let Some(menu) = shot_menu(ui, shot, place, options) {
+        if let Some(menu) = shot_menu(ui, shot, place) {
             action = Some(menu);
             ui.close();
         }
@@ -1275,20 +1431,19 @@ fn tile(
 }
 
 /// The right-click menu of a screenshot's tile.
-fn shot_menu(
-    ui: &mut egui::Ui,
-    shot: &Shot,
-    place: usize,
-    options: &ConvertOptions,
-) -> Option<ShotAction> {
+fn shot_menu(ui: &mut egui::Ui, shot: &Shot, place: usize) -> Option<ShotAction> {
     let mut action = None;
-    let outputs = converted(&shot.path, options);
+    let outputs = shot.outputs();
     if ui
         .button("Copy for Discord")
         .on_hover_text(COPY_HINT)
         .clicked()
     {
-        action = Some(ShotAction::Copy(shot.path.clone(), CopyKind::Discord));
+        action = Some(ShotAction::Copy(
+            shot.original.clone(),
+            outputs.clone(),
+            CopyKind::Discord,
+        ));
     }
     if ui
         .add_enabled(outputs.hdr.is_some(), egui::Button::new("Copy HDR image"))
@@ -1323,17 +1478,23 @@ fn shot_menu(
     if ui.button("Show in folder").clicked() {
         action = Some(ShotAction::ShowInFolder(shot.image.clone()));
     }
-    let convert_hint = if shot.original() {
-        "Add it to the file list and convert it"
-    } else {
-        "Add its image to the file list and convert it; its JPEG XR original \
-         wasn't kept"
-    };
-    if ui.button("Convert").on_hover_text(convert_hint).clicked() {
-        action = Some(ShotAction::Convert(shot.image.clone()));
+    // Without its JPEG XR, converting again would only re-encode an
+    // image already made, and lose quality.
+    if ui
+        .add_enabled(shot.original(), egui::Button::new("Convert"))
+        .on_hover_text("Add it to the file list and convert it")
+        .on_disabled_hover_text(
+            "Its JPEG XR original was deleted once converted. To convert \
+             screenshots again later, turn on Keep the JPEG XR originals in \
+             Settings.",
+        )
+        .clicked()
+        && let Some(original) = &shot.original
+    {
+        action = Some(ShotAction::Convert(original.clone()));
     }
     let trash_hint = if shot.original() {
-        "Only the JPEG XR screenshot, not the images made from it"
+        "The JPEG XR screenshot and the images made from it"
     } else {
         "Its images"
     };
@@ -1342,7 +1503,7 @@ fn shot_menu(
         .on_hover_text(trash_hint)
         .clicked()
     {
-        action = Some(ShotAction::Trash(shot.files(&outputs)));
+        action = Some(ShotAction::Trash(shot.files()));
     }
     action
 }
@@ -1565,8 +1726,9 @@ mod tests {
             let path = PathBuf::from(name);
             let (game, taken, number) = describe(&path);
             Shot {
-                image: path.clone(),
-                path,
+                original: Some(path.clone()),
+                images: Vec::new(),
+                image: path,
                 game,
                 taken,
                 number,
@@ -1582,7 +1744,7 @@ mod tests {
             shot("A 2026-11-28 09-05-02 (10).jxr", 0),
         ];
         shots.sort_by(newest_first);
-        let names: Vec<_> = shots.iter().map(|s| s.path.to_str().unwrap()).collect();
+        let names: Vec<_> = shots.iter().map(|s| s.image.to_str().unwrap()).collect();
         assert_eq!(
             names,
             [
@@ -1596,11 +1758,24 @@ mod tests {
         );
     }
 
-    #[test]
-    fn shows_the_images_of_screenshots_whose_original_was_deleted() {
-        let dir = std::env::temp_dir().join(format!("hdrshot-gallery-gone-{}", std::process::id()));
+    /// A fresh folder for a test.
+    fn test_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("hdrshot-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn touch(paths: &[&PathBuf]) {
+        for path in paths {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"").unwrap();
+        }
+    }
+
+    #[test]
+    fn shows_the_images_of_screenshots_whose_original_was_deleted() {
+        let dir = test_dir("gallery-gone");
         let options = ConvertOptions {
             mode: hdrshot_core::OutputMode::Both,
             ..ConvertOptions::default()
@@ -1610,21 +1785,113 @@ mod tests {
         let (hdr, sdr) = (made.hdr.unwrap(), made.sdr.unwrap());
         let kept = dir.join("Game 2026-11-28 10-00-00.jxr");
         let kept_sdr = hdrshot_core::output_paths(&kept, &options).sdr.unwrap();
+        // Not a screenshot: no time in its name.
         let other = dir.join("holiday.png");
-        for path in [&hdr, &sdr, &kept, &kept_sdr, &other] {
-            std::fs::write(path, b"").unwrap();
-        }
+        touch(&[&hdr, &sdr, &kept, &kept_sdr, &other]);
         let shots = scan(&dir, &options);
-        let found: Vec<_> = shots.iter().map(|s| (&s.path, &s.image)).collect();
+        let found: Vec<_> = shots.iter().map(|s| (&s.original, &s.image)).collect();
         // One tile each: the deleted one shows its HDR image, the other its
-        // JPEG XR; other images aren't screenshots.
-        assert_eq!(found, [(&kept, &kept), (&gone, &hdr)]);
+        // JPEG XR.
+        assert_eq!(found, [(&Some(kept.clone()), &kept), (&None, &hdr)]);
         assert!(!shots[1].original());
+        assert_eq!(shots[1].files(), [hdr.clone(), sdr.clone()]);
+        // The kept one's image goes to the Recycle Bin with it, so it
+        // doesn't come back as a tile of its own.
+        assert_eq!(shots[0].files(), [kept.clone(), kept_sdr.clone()]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn finds_images_after_the_settings_that_made_them_change() {
+        let dir = test_dir("gallery-changed");
+        let game = dir.join("Game").join("2026-11");
+        let avif = game.join("Game 2026-11-28 09-05-02_hdr.avif");
+        let jpeg = game.join("sdr").join("Game 2026-11-28 09-05-02_sdr.jpg");
+        // Named by a pattern of the name only.
+        let plain = game.join("Game 2026-11-28 09-06-00.png");
+        let kept = game.join("originals").join("Game 2026-11-28 09-07-00.jxr");
+        let kept_hdr = game.join("Game 2026-11-28 09-07-00_hdr.jxl");
+        let discord = game.join("Game 2026-11-28 09-07-00_hdr_discord.png");
+        let holiday = game.join("holiday.png");
+        touch(&[&avif, &jpeg, &plain, &kept, &kept_hdr, &discord, &holiday]);
+        // Now set to HDR PNGs with SDR in a folder, which made none of them.
+        let mut options = ConvertOptions::default();
+        options.naming.subfolders = true;
+        let shots = scan(&dir, &options);
+        let found: Vec<_> = shots
+            .iter()
+            .map(|s| (s.image.clone(), s.files(), s.game.as_str()))
+            .collect();
         assert_eq!(
-            shots[1].files(&converted(&gone, &options)),
-            [hdr.clone(), sdr.clone()]
+            found,
+            [
+                (
+                    kept.clone(),
+                    vec![kept.clone(), kept_hdr.clone(), discord.clone()],
+                    "Game"
+                ),
+                (plain.clone(), vec![plain.clone()], "Game"),
+                (avif.clone(), vec![avif.clone(), jpeg.clone()], "Game"),
+            ]
+        );
+        assert_eq!(shots[2].outputs().hdr, Some(avif.clone()));
+        assert_eq!(shots[2].outputs().sdr, Some(jpeg.clone()));
+        assert_eq!(shots[0].outputs().hdr, Some(kept_hdr.clone()));
+        // A preview open on its image or JPEG XR finds it.
+        let mut gallery = Gallery {
+            shots,
+            ..Default::default()
+        };
+        gallery.refilter();
+        assert_eq!(gallery.position(&kept), Some(0));
+        assert_eq!(gallery.position(&avif), Some(2));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn finds_images_in_an_output_folder_elsewhere() {
+        let dir = test_dir("gallery-shots");
+        let out = test_dir("gallery-out");
+        let kept = dir.join("Game").join("Game 2026-11-28 09-05-02.jxr");
+        let kept_hdr = out.join("Game 2026-11-28 09-05-02_hdr.png");
+        let gone_hdr = out.join("Other 2026-11-28 10-00-00_hdr.png");
+        let unrelated = out.join("holiday_hdr.png");
+        touch(&[&kept, &kept_hdr, &gone_hdr, &unrelated]);
+        let options = ConvertOptions {
+            output_dir: Some(out.clone()),
+            ..ConvertOptions::default()
+        };
+        let shots = scan(&dir, &options);
+        let found: Vec<_> = shots
+            .iter()
+            .map(|s| (s.image.clone(), s.files(), s.game.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (gone_hdr.clone(), vec![gone_hdr.clone()], "Other"),
+                (kept.clone(), vec![kept.clone(), kept_hdr.clone()], "Game"),
+            ]
         );
         std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&out).unwrap();
+    }
+
+    #[test]
+    fn image_names_say_what_they_are() {
+        assert_eq!(
+            split_type("A 2026-11-28 09-05-02"),
+            ("A 2026-11-28 09-05-02", None)
+        );
+        assert_eq!(split_type("A_hdr"), ("A", Some(ImageKind::Hdr)));
+        assert_eq!(split_type("A_hdr_discord"), ("A", Some(ImageKind::Discord)));
+        assert_eq!(kind_of(Path::new("x/sdr/A.png"), None), ImageKind::Sdr);
+        assert_eq!(kind_of(Path::new("x/A.jpg"), None), ImageKind::Sdr);
+        assert_eq!(
+            kind_of(Path::new("x/A.jpg"), Some(ImageKind::Hdr)),
+            ImageKind::Hdr
+        );
+        assert_eq!(kind_of(Path::new("x/A.avif"), None), ImageKind::Hdr);
     }
 
     #[test]
@@ -1656,7 +1923,7 @@ mod tests {
         let names: Vec<_> = gallery
             .shots
             .iter()
-            .map(|s| s.path.file_name().unwrap().to_str().unwrap())
+            .map(|s| s.image.file_name().unwrap().to_str().unwrap())
             .collect();
         assert_eq!(
             names,

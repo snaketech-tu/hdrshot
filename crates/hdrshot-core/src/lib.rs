@@ -92,6 +92,15 @@ impl HdrFormat {
         }
     }
 
+    /// What its files are called, e.g. "HDR PNG"; Ultra HDR says HDR
+    /// already.
+    pub fn label(self) -> String {
+        match self {
+            Self::UltraHdr => self.name().to_owned(),
+            other => format!("HDR {}", other.name()),
+        }
+    }
+
     /// Where a file in this format is shown in HDR, in one sentence, so
     /// users can tell a viewer without support from a broken file. The
     /// app's format choice, the command line's `--help` and the docs'
@@ -598,14 +607,15 @@ pub struct Preview {
     pub levels: LightLevels,
 }
 
-/// Decodes `input` and scales it to fit `max_width`×`max_height`.
+/// Decodes `input` and scales it to fit `max_width`×`max_height`. SDR
+/// PNGs and JPEGs, such as the SDR images made, show as SDR.
 pub fn preview(
     input: &Path,
     options: &InputOptions,
     max_width: u32,
     max_height: u32,
 ) -> Result<Preview> {
-    let image = input::decode_file(input, options)?;
+    let image = input::decode_to_show(&std::fs::read(input)?, options)?;
     Ok(preview_image(&image, max_width, max_height))
 }
 

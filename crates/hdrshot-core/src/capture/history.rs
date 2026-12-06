@@ -34,6 +34,12 @@ pub(crate) fn black_retry() {
     BLACK_RETRIES.fetch_add(1, Ordering::Relaxed);
 }
 
+/// Forgets the black captures of a screenshot that was cancelled, as a
+/// region not picked, so the next one doesn't count them.
+pub(crate) fn cancelled() {
+    BLACK_RETRIES.store(0, Ordering::Relaxed);
+}
+
 /// Remembers how the screenshot `taken` went.
 pub(crate) fn add(how: &'static str, taken: &Taken) {
     let outcome = match taken {
@@ -86,8 +92,21 @@ pub fn lines() -> Vec<String> {
 mod tests {
     use super::*;
 
+    /// The tests share the records.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn a_cancelled_screenshot_leaves_no_retries() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        black_retry();
+        cancelled();
+        add("region", &Err("next".into()));
+        assert_eq!(records().last().unwrap().black_retries, 0);
+    }
+
     #[test]
     fn keeps_the_last_screenshots() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         for i in 0..MAX + 3 {
             if i == MAX + 2 {
                 black_retry();

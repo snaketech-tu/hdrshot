@@ -34,14 +34,49 @@ pub struct Job {
 }
 
 /// What happens to the originals of a batch once converted.
-#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Originals {
     Keep,
     /// Moved to the Recycle Bin.
     Trash,
-    /// Deleted: the JPEG XR files of hdrshot's own screenshots, unless
-    /// kept.
-    Delete,
+    /// These are moved to the Recycle Bin without a word, the others
+    /// kept: the JPEG XR files of screenshots hdrshot just took, unless
+    /// they are to be kept.
+    Captured(std::collections::HashSet<PathBuf>),
+}
+
+impl Originals {
+    /// What happens to the originals of a batch of `files`. With
+    /// `screenshots`, those in `captured`, the screenshots hdrshot just
+    /// took, go unless kept, and leave `captured`: each is only in one
+    /// batch, so converted again, even after a stopped batch, it stays.
+    /// Other originals all go when `trash`.
+    pub fn of<'a>(
+        files: impl IntoIterator<Item = &'a PathBuf>,
+        screenshots: bool,
+        keep: bool,
+        trash: bool,
+        captured: &mut std::collections::HashSet<PathBuf>,
+    ) -> Self {
+        if !screenshots {
+            return if trash { Self::Trash } else { Self::Keep };
+        }
+        let these: std::collections::HashSet<PathBuf> =
+            files.into_iter().filter_map(|p| captured.take(p)).collect();
+        if keep || these.is_empty() {
+            Self::Keep
+        } else {
+            Self::Captured(these)
+        }
+    }
+
+    /// Whether `path` goes once converted.
+    pub fn goes(&self, path: &Path) -> bool {
+        match self {
+            Self::Keep => false,
+            Self::Trash => true,
+            Self::Captured(these) => these.contains(path),
+        }
+    }
 }
 
 impl Job {
@@ -82,7 +117,7 @@ impl Job {
                 // one copied after the batch. Other rows make theirs when
                 // they are copied, from the original, so when the originals
                 // go every file gets one now.
-                let goes = originals != Originals::Keep;
+                let goes = originals.goes(&path);
                 let result = if goes || (for_discord && n + 1 == count) {
                     hdrshot_core::convert_file_with_discord_png(&path, &options).map(
                         |(outputs, discord)| {
@@ -116,18 +151,9 @@ impl Job {
             // After the copy, which may still read the last original.
             if !stop.load(Ordering::Relaxed) {
                 for (index, path) in complete {
-                    match originals {
-                        Originals::Keep => {}
-                        Originals::Trash => {
-                            let result = ::trash::delete(&path).map_err(|e| e.to_string());
-                            send(&tx, Event::Trashed(index, result));
-                        }
-                        // Silent unless it fails.
-                        Originals::Delete => {
-                            if let Err(e) = std::fs::remove_file(&path) {
-                                send(&tx, Event::Trashed(index, Err(e.to_string())));
-                            }
-                        }
+                    if originals.goes(&path) {
+                        let result = ::trash::delete(&path).map_err(|e| e.to_string());
+                        send(&tx, Event::Trashed(index, result));
                     }
                 }
             }

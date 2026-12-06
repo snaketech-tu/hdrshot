@@ -539,7 +539,7 @@ impl App {
                         hdrshot_core::ORIGINALS_FOLDER
                     )
                 } else {
-                    "The JPEG XR screenshot is deleted once converted.".to_owned()
+                    "The JPEG XR screenshot goes to the Recycle Bin once converted.".to_owned()
                 };
                 (input.clone(), saved_names(&input, &options), original)
             }
@@ -1559,6 +1559,7 @@ mod tests {
             info: String::new(),
             saved: String::new(),
             thumb: Thumb::Failed,
+            original_gone: false,
         }
     }
 

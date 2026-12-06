@@ -64,7 +64,7 @@ feature lives when it isn't a saved setting.
 | Screenshot folder | `--screenshot-dir` | `screenshot_dir` |
 | A folder per game | `--no-game-folders` | `screenshot_game_folders` |
 | A folder per month | `--month-folders` | `screenshot_month_folders` |
-| Keep screenshots' JPEG XR originals, in an "originals" subfolder (otherwise deleted once converted) | `--keep-originals` | `keep_originals` |
+| Keep screenshots' JPEG XR originals, in an "originals" subfolder (otherwise moved to the Recycle Bin once converted) | `--keep-originals` | `keep_originals` |
 | Screenshot output | `--screenshot-output` | `screenshot_mode` |
 | Screenshot HDR format | `--screenshot-format` | `screenshot_hdr_format` |
 | Screenshot SDR format | `--screenshot-sdr-format` | `screenshot_sdr_format` |

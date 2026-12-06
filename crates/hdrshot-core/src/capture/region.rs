@@ -202,8 +202,9 @@ pub fn fill_preview(pixels: &[[u16; 4]], white: f32, bright: &mut [u32], dim: &m
 /// cancels.
 pub fn take(options: &Options) -> Option<Taken> {
     let taken = take_now(options);
-    if let Some(taken) = &taken {
-        super::history::add("region", taken);
+    match &taken {
+        Some(taken) => super::history::add("region", taken),
+        None => super::history::cancelled(),
     }
     taken
 }

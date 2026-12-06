@@ -68,9 +68,12 @@ mod imp {
         Everyday,
     }
 
-    /// Every type hdrshot reads, with its file type, that type's name and
-    /// hdrshot's role.
-    const TYPES: [(&str, &str, &str, Role); 12] = [
+    /// A file type hdrshot reads: its extension, hdrshot's file type for
+    /// it, that type's name and hdrshot's role.
+    type Type = (&'static str, &'static str, &'static str, Role);
+
+    /// Every type hdrshot reads.
+    const TYPES: [Type; 12] = [
         (".jxr", PROG_ID, "JPEG XR image", Role::Default),
         (".wdp", PROG_ID, "JPEG XR image", Role::Default),
         (".exr", "hdrshot.exr", "OpenEXR image", Role::Default),
@@ -113,17 +116,32 @@ mod imp {
         }
     }
 
-    /// Point an existing registration at this copy of the program, in case
-    /// it was moved since.
+    /// Points the types registered at this copy of the program, in case it
+    /// was moved since. Only those: others, added in a later version, wait
+    /// for the Settings button.
     pub fn refresh() {
         let user = RegKey::predef(HKEY_CURRENT_USER);
-        if user.open_subkey(format!(r"{CLASSES}\{PROG_ID}")).is_ok() {
-            let _ = register();
+        let types = registered(|ext, prog_id| {
+            user.open_subkey(format!(r"{CLASSES}\{ext}\OpenWithProgids"))
+                .and_then(|k| k.get_raw_value(prog_id))
+                .is_ok()
+        });
+        if !types.is_empty() {
+            let _ = register(&types, false);
         }
     }
 
+    /// The types hdrshot is registered for, as `has` says from an
+    /// extension and hdrshot's file type for it.
+    fn registered(has: impl Fn(&str, &str) -> bool) -> Vec<Type> {
+        TYPES
+            .into_iter()
+            .filter(|&(ext, prog_id, ..)| has(ext, prog_id))
+            .collect()
+    }
+
     pub fn make_default() -> Result<Outcome, String> {
-        register().map_err(|e| format!("Could not register hdrshot: {e}"))?;
+        register(&TYPES, true).map_err(|e| format!("Could not register hdrshot: {e}"))?;
         if is_default() {
             return Ok(Outcome::Done);
         }
@@ -135,7 +153,9 @@ mod imp {
         Ok(Outcome::Confirm)
     }
 
-    fn register() -> io::Result<()> {
+    /// Registers hdrshot for `types`; with `widen`, also as the default of
+    /// HDR-only types without one yet.
+    fn register(types: &[Type], widen: bool) -> io::Result<()> {
         let exe = std::env::current_exe()?.display().to_string();
         let user = RegKey::predef(HKEY_CURRENT_USER);
 
@@ -149,21 +169,21 @@ mod imp {
                 .0
                 .set_value("", &format!("\"{exe}\" \"%1\""))
         };
-        for (ext, prog_id, name, role) in TYPES {
+        for &(ext, prog_id, name, role) in types {
             set_command(prog_id, name)?;
             let (key, _) = user.create_subkey(format!(r"{CLASSES}\{ext}"))?;
             key.create_subkey("OpenWithProgids")?
                 .0
                 .set_value(prog_id, &"")?;
             // Become the default where Windows hasn't recorded a choice yet.
-            if role == Role::Default && key.get_value::<String, _>("").is_err() {
+            if widen && role == Role::Default && key.get_value::<String, _>("").is_err() {
                 key.set_value("", &prog_id)?;
             }
         }
 
         // "Convert with hdrshot" in the right-click menu, which converts with
         // the saved settings. On Windows 11 it is under "Show more options".
-        let convertible = TYPES.iter().filter(|t| t.3 != Role::Everyday);
+        let convertible = types.iter().filter(|t| t.3 != Role::Everyday);
         for &(ext, ..) in convertible {
             let (verb, _) = user.create_subkey(format!(
                 r"{CLASSES}\SystemFileAssociations\{ext}\shell\{CONVERT_VERB}"
@@ -183,7 +203,7 @@ mod imp {
         caps.set_value("ApplicationName", &"hdrshot")?;
         caps.set_value("ApplicationDescription", &"HDR image tool")?;
         let (associations, _) = caps.create_subkey("FileAssociations")?;
-        for (ext, prog_id, ..) in TYPES {
+        for &(ext, prog_id, ..) in types {
             associations.set_value(ext, &prog_id)?;
         }
         user.create_subkey(r"Software\RegisteredApplications")?
@@ -201,6 +221,27 @@ mod imp {
             );
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn refresh_keeps_to_the_types_registered() {
+            // Registered by a version that knew only JPEG XR and OpenEXR.
+            let types = registered(|ext, prog_id| {
+                [
+                    (".jxr", PROG_ID),
+                    (".wdp", PROG_ID),
+                    (".exr", "hdrshot.exr"),
+                ]
+                .contains(&(ext, prog_id))
+            });
+            let extensions: Vec<_> = types.iter().map(|t| t.0).collect();
+            assert_eq!(extensions, [".jxr", ".wdp", ".exr"]);
+            assert!(registered(|_, _| false).is_empty());
+        }
     }
 }
 
@@ -240,14 +281,24 @@ mod imp {
             .all(|mime| default_app(mime).is_some_and(|app| app == DESKTOP_FILE))
     }
 
+    /// Points the desktop file at this copy of the program, in case it
+    /// was moved since, with the types it already lists: others, added in
+    /// a later version, wait for the Settings button.
     pub fn refresh() {
-        if desktop_file().is_some_and(|p| p.exists()) {
-            let _ = write_desktop_file();
+        if let Some(old) = desktop_file().and_then(|p| std::fs::read_to_string(p).ok()) {
+            let types = mime_types_in(&old).unwrap_or(MIME_TYPES).to_owned();
+            let _ = write_desktop_file(&types);
         }
     }
 
+    /// The types a desktop file lists.
+    fn mime_types_in(entry: &str) -> Option<&str> {
+        entry.lines().find_map(|l| l.strip_prefix("MimeType="))
+    }
+
     pub fn make_default() -> Result<Outcome, String> {
-        write_desktop_file().map_err(|e| format!("Could not install hdrshot.desktop: {e}"))?;
+        write_desktop_file(MIME_TYPES)
+            .map_err(|e| format!("Could not install hdrshot.desktop: {e}"))?;
         let status = Command::new("xdg-mime")
             .args(["default", DESKTOP_FILE])
             .args(DEFAULT_TYPES)
@@ -269,7 +320,7 @@ mod imp {
         Some(data_home()?.join("applications").join(DESKTOP_FILE))
     }
 
-    fn write_desktop_file() -> std::io::Result<()> {
+    fn write_desktop_file(mime_types: &str) -> std::io::Result<()> {
         let path = desktop_file().ok_or(std::io::ErrorKind::NotFound)?;
         let exe = std::env::current_exe()?;
         // Quoted as the Desktop Entry spec requires.
@@ -296,7 +347,7 @@ mod imp {
                  Comment=HDR image tool\n\
                  Icon=hdrshot\n\
                  Exec=\"{exe}\" %F\n\
-                 MimeType={MIME_TYPES}\n\
+                 MimeType={mime_types}\n\
                  Categories=Graphics;\n\
                  Terminal=false\n"
             ),
@@ -305,6 +356,19 @@ mod imp {
             .arg(path.parent().expect("has parent"))
             .status();
         Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn refresh_keeps_to_the_types_listed() {
+            let old = "[Desktop Entry]\nExec=\"/old/hdrshot\" %F\n\
+                       MimeType=image/vnd.ms-photo;image/x-exr;\nTerminal=false\n";
+            assert_eq!(mime_types_in(old), Some("image/vnd.ms-photo;image/x-exr;"));
+            assert_eq!(mime_types_in("[Desktop Entry]\n"), None);
+        }
     }
 }
 

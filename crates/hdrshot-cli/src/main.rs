@@ -270,7 +270,8 @@ struct Args {
 
     /// Keep screenshots' JPEG XR files once converted, in an "originals"
     /// subfolder of the folder their images go to, to convert them again
-    /// later. By default they are deleted once converted.
+    /// later. By default those this run takes go to the Recycle Bin once
+    /// converted.
     #[arg(long, help_heading = SCREENSHOTS)]
     keep_originals: bool,
 
@@ -456,10 +457,9 @@ fn main() -> ExitCode {
     };
     let options = convert_options(&args);
     if args.diagnostics {
-        let given: Vec<String> = std::env::args().skip(1).collect();
         let settings = [
             ("Output", output_summary(&options)),
-            ("Options given", given.join(" ")),
+            ("Options given", given_options(std::env::args_os().skip(1))),
         ];
         println!(
             "{}",
@@ -482,8 +482,12 @@ fn main() -> ExitCode {
     }
     capture::sound::set_shutter(args.shutter_sound);
     if !args.quiet && !args.json {
-        let capturing = args.capture || args.shortcuts;
-        let outputs: Vec<&ConvertOptions> = if capturing {
+        // Screenshots taken, watched or given get the screenshot output.
+        let screenshots = args.capture
+            || args.shortcuts
+            || args.watch.is_some()
+            || args.inputs.iter().any(|input| shots.contains(input));
+        let outputs: Vec<&ConvertOptions> = if screenshots {
             vec![&options, &shots.convert]
         } else {
             vec![&options]
@@ -632,6 +636,7 @@ fn main() -> ExitCode {
         args: &args,
         options: &options,
         shots: &shots,
+        taken: Default::default(),
     };
     let mut capture_failed = false;
     if args.capture {
@@ -643,6 +648,7 @@ fn main() -> ExitCode {
         match taken {
             Ok(shot) => {
                 run.saved(&shot);
+                run.taken.borrow_mut().insert(full_path(&shot.path));
                 capture_failed = !run.handle(&shot.path);
             }
             Err(e) => {
@@ -790,10 +796,7 @@ fn print_info(files: &[PathBuf], args: &Args, missing: bool) -> ExitCode {
 
 /// The output `options` make, e.g. "HDR PNG + SDR JPEG".
 fn output_summary(options: &ConvertOptions) -> String {
-    let hdr = options
-        .mode
-        .hdr()
-        .then(|| format!("HDR {}", options.hdr.format.name()));
+    let hdr = options.mode.hdr().then(|| options.hdr.format.label());
     let sdr = options.mode.sdr().then(|| match options.sdr_format {
         SdrFormat::Png => "SDR PNG".to_owned(),
         SdrFormat::Jpeg { .. } => "SDR JPEG".to_owned(),
@@ -846,7 +849,7 @@ fn dry_run_lines(
     for (path, hdr) in [(&outputs.hdr, true), (&outputs.sdr, false)] {
         let Some(path) = path else { continue };
         let kind = match (hdr, path.extension().and_then(|e| e.to_str())) {
-            (true, _) => format!("HDR {}", options.hdr.format.name()),
+            (true, _) => options.hdr.format.label(),
             (false, Some("jpg")) => "SDR JPEG".to_owned(),
             (false, _) => "SDR PNG".to_owned(),
         };
@@ -1040,6 +1043,10 @@ struct Run<'a> {
     args: &'a Args,
     options: &'a ConvertOptions,
     shots: &'a Shots,
+    /// Screenshots taken by this run and not converted yet: only their
+    /// JPEG XR files go to the Recycle Bin once converted, not those
+    /// converted again.
+    taken: std::cell::RefCell<std::collections::HashSet<PathBuf>>,
 }
 
 /// Something that came while running: a new image in the watch folder or
@@ -1110,19 +1117,19 @@ impl Run<'_> {
         if !outputs.complete() {
             return ok;
         }
-        // A screenshot's JPEG XR goes once converted, unless kept; other
-        // originals with --trash-originals.
-        let removed = if self.shots.contains(input) {
-            (!self.shots.keep_originals).then(|| {
-                std::fs::remove_file(input).map_err(|e| format!("could not delete it: {e}"))
-            })
+        // The JPEG XR of a screenshot just taken goes once converted,
+        // unless kept; other originals with --trash-originals, except
+        // screenshots converted again.
+        let goes = if self.taken.borrow_mut().remove(&full_path(input)) {
+            !self.shots.keep_originals
         } else {
-            self.args.trash_originals.then(|| {
-                trash::delete(input).map_err(|e| format!("could not move to the Recycle Bin: {e}"))
-            })
+            self.args.trash_originals && !self.shots.contains(input)
         };
-        if let Some(Err(e)) = removed {
-            eprintln!("{}: {e}", input.display());
+        if goes && let Err(e) = trash::delete(input) {
+            eprintln!(
+                "{}: could not move to the Recycle Bin: {e}",
+                input.display()
+            );
             ok = false;
         }
         ok
@@ -1237,7 +1244,8 @@ impl Run<'_> {
             }
             eprintln!("Press Ctrl+C to stop.");
         }
-        let watched = self.args.watch.as_deref();
+        // Compared as full paths: `--watch .` holds screenshots too.
+        let watched = self.args.watch.as_deref().map(full_path);
         for event in rx {
             match event {
                 Event::File(input) => {
@@ -1245,9 +1253,13 @@ impl Run<'_> {
                 }
                 Event::Shot(Ok(shot)) => {
                     self.saved(&shot);
+                    self.taken.borrow_mut().insert(full_path(&shot.path));
                     // The watch folder reports it too, as it includes
                     // subfolders, such as a game's.
-                    if !watched.is_some_and(|dir| shot.path.starts_with(dir)) {
+                    if !watched
+                        .as_deref()
+                        .is_some_and(|dir| full_path(&shot.path).starts_with(dir))
+                    {
                         self.handle(&shot.path);
                     }
                 }
@@ -1256,6 +1268,36 @@ impl Run<'_> {
         }
         ExitCode::SUCCESS
     }
+}
+
+/// The options given, for `--diagnostics`: paths by their name alone, so
+/// the report shows no folders, and any file name, also one that isn't
+/// Unicode.
+fn given_options(args: impl IntoIterator<Item = std::ffi::OsString>) -> String {
+    args.into_iter()
+        .map(|arg| {
+            let arg = arg.to_string_lossy();
+            let (flag, value) = match arg.split_once('=') {
+                Some((flag, value)) if flag.starts_with('-') => (Some(flag), value),
+                _ => (None, &*arg),
+            };
+            let separators = ['/', '\\'];
+            let name = match value.trim_end_matches(separators).rsplit(separators).next() {
+                Some(name) if value.contains(separators) => name,
+                _ => value,
+            };
+            match flag {
+                Some(flag) => format!("{flag}={name}"),
+                None => name.to_owned(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `path` with links and `..` resolved, or as given when it can't be.
+fn full_path(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Shows `file` selected in its folder, in Explorer, Finder or the file

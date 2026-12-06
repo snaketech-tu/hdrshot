@@ -97,6 +97,7 @@ impl App {
                 size,
                 saved: String::new(),
                 thumb: Thumb::Loading,
+                original_gone: false,
             });
         }
     }

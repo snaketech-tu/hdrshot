@@ -53,13 +53,17 @@ new file in the watch folder.
   folder per game (**Save in a folder per game**, on by default), named
   after the game and the time. **Save in a folder per month** adds a
   folder per month, such as `2026-12`, inside the game's folder. **Save in** chooses another folder.
-  Windows captures each screenshot as a JPEG XR file, which is deleted
-  once all its images are written (it stays when converting fails), so
-  only your chosen formats take space. **Keep the JPEG XR originals** (off
+  Windows captures each screenshot as a JPEG XR file, which goes to the
+  Recycle Bin once all its images are written (it stays when converting
+  fails), so only your chosen formats take space. **Keep the JPEG XR originals** (off
   by default) keeps it instead, in an `originals` subfolder next to the
   images, to convert it again later to another format without losing
   quality. The Screenshots view shows a screenshot whose JPEG XR is gone
-  by its image (the HDR one if made); Convert then converts that image.
+  by its image (the HDR one if made), found by name whatever format or
+  naming made it; it can't be converted again, and its row in the file
+  list stands for that image. Only screenshots hdrshot just took lose
+  their JPEG XR: one taken before, by another app or converted again
+  later keeps it.
 - **Screenshot output.** **Output** under Screenshots in Settings is
   either **Same as converting files**, with a line under it saying what
   that makes (such as "Saves HDR PNG"), or **Own output**, which gives

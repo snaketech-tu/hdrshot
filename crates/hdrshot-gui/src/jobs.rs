@@ -54,7 +54,7 @@ impl App {
     }
 
     pub(crate) fn can_convert(&self) -> bool {
-        !self.files.is_empty()
+        self.files.iter().any(|e| !e.original_gone)
             && !self.running()
             && self.asking.is_none()
             && !self.settings.save_folder_missing()
@@ -75,6 +75,8 @@ impl App {
     /// batch of their own once the others are done. That holds whenever
     /// they are converted, also again or from the list's menu.
     pub(crate) fn start_some(&mut self, mut indices: Vec<usize>, ctx: &egui::Context) {
+        // Rows whose original is gone stand for an image already made.
+        indices.retain(|&i| !self.files[i].original_gone);
         let (shots, others): (Vec<usize>, Vec<usize>) = indices
             .iter()
             .partition(|&&i| self.is_screenshot(&self.files[i].path));
@@ -180,19 +182,17 @@ impl App {
         };
         self.batch.copies = copy;
         let clipboard = copy.then(|| (self.clipboard.clone(), self.settings.copy_kind));
-        // hdrshot's own screenshots keep their JPEG XR files only when
-        // asked to; other originals go to the Recycle Bin when asked to.
-        let originals = if screenshots {
-            if self.settings.keep_originals {
-                Originals::Keep
-            } else {
-                Originals::Delete
-            }
-        } else if self.settings.trash_originals {
-            Originals::Trash
-        } else {
-            Originals::Keep
-        };
+        // The JPEG XR files of screenshots hdrshot just took go to the
+        // Recycle Bin, unless they are to be kept. Each is only in one
+        // batch: converted again, even after a stopped batch, it stays.
+        // Other originals go to the Recycle Bin when asked to.
+        let originals = Originals::of(
+            files.iter().map(|(_, path)| path),
+            screenshots,
+            self.settings.keep_originals,
+            self.settings.trash_originals,
+            self.captured_shots(),
+        );
         self.job = Some(Job::start(
             files,
             self.batch_options(existing, screenshots),
@@ -238,7 +238,15 @@ impl App {
                     self.batch.last_finished = now;
                 }
                 Event::Trashed(i, result) => match result {
-                    Ok(()) => self.batch.trashed += 1,
+                    Ok(()) => {
+                        self.batch.trashed += 1;
+                        let entry = &mut self.files[i];
+                        let latest = self.last_converted.as_ref() == Some(&entry.path);
+                        entry.lose_original();
+                        if latest {
+                            self.last_converted = Some(entry.path.clone());
+                        }
+                    }
                     Err(e) => self
                         .batch
                         .trash_errors
@@ -263,6 +271,11 @@ impl App {
         }
         if done {
             self.batch.stopped = job.is_cancelled();
+            // The Screenshots view shows the images made, and a screenshot
+            // whose JPEG XR was deleted by its image.
+            if self.batch.screenshots {
+                self.rescan_gallery(ctx);
+            }
             // A screenshot's capture was announced already, and its
             // folder is wanted only once it has gone well.
             let quiet = self.batch.screenshots && self.batch.outcome() != Outcome::Problem;
@@ -614,6 +627,35 @@ pub(crate) fn existing_outputs<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn only_screenshots_hdrshot_just_took_go() {
+        let taken = PathBuf::from("shots/Game 2026-11-28 09-05-02.jxr");
+        let there_before = PathBuf::from("shots/Game 2026-11-27 10-00-00.jxr");
+        let batch = [taken.clone(), there_before.clone()];
+        let mut captured: HashSet<PathBuf> = [taken.clone()].into();
+        let originals = Originals::of(&batch, true, false, false, &mut captured);
+        assert!(originals.goes(&taken));
+        // Another screenshot in the folder, or one of another app, stays.
+        assert!(!originals.goes(&there_before));
+        // Converted again, after a stopped batch too, it stays.
+        assert!(captured.is_empty());
+        let again = Originals::of(&batch, true, false, false, &mut captured);
+        assert!(!again.goes(&taken));
+        // Keep the JPEG XR originals.
+        let mut captured: HashSet<PathBuf> = [taken.clone()].into();
+        let kept = Originals::of(&batch, true, true, false, &mut captured);
+        assert!(!kept.goes(&taken));
+        assert!(captured.is_empty());
+        // Move originals to the Recycle Bin is for other files only.
+        let shots = Originals::of(&batch, true, false, true, &mut HashSet::new());
+        assert!(!shots.goes(&there_before));
+        let files = Originals::of(&batch, false, false, true, &mut HashSet::new());
+        assert!(files.goes(&there_before));
+        let none = Originals::of(&batch, false, false, false, &mut HashSet::new());
+        assert!(!none.goes(&there_before));
+    }
 
     #[test]
     fn banner_sums_up_the_batch() {

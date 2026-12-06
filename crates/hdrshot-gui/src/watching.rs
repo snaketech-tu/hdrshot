@@ -252,14 +252,17 @@ fn capture_folders_in(videos: &Path) -> Vec<CaptureFolder> {
     found.into_iter().map(|(_, folder)| folder).collect()
 }
 
-/// The newest `.jxr` screenshot saved in the last `max_age` in the
-/// screenshot folders on this computer or in `own`, hdrshot's, including
-/// its folders per game.
-pub(crate) fn recent_capture(own: Option<&Path>, max_age: std::time::Duration) -> Option<PathBuf> {
-    let folders = capture_folders().iter().map(|f| (f.dir.as_path(), f.depth));
-    let (time, path) = folders
-        .chain(own.map(|dir| (dir, 2)))
-        .filter_map(|(dir, depth)| newest_jxr(dir, depth))
+/// The newest screenshot saved in the last `max_age`: the newest `.jxr`
+/// file in the screenshot folders on this computer, or `own`, hdrshot's
+/// latest screenshot and when it was saved.
+pub(crate) fn recent_capture(
+    own: Option<(SystemTime, PathBuf)>,
+    max_age: std::time::Duration,
+) -> Option<PathBuf> {
+    let (time, path) = capture_folders()
+        .iter()
+        .filter_map(|f| newest_jxr(&f.dir, f.depth))
+        .chain(own)
         .max()?;
     let age = SystemTime::now().duration_since(time).unwrap_or_default();
     (age <= max_age).then_some(path)
@@ -328,26 +331,37 @@ mod tests {
     fn recent_capture_in_own_folder() {
         let dir = std::env::temp_dir().join(format!("hdrshot-shots-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
         let save = |name: &str, age: u64| {
             let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             let file = std::fs::File::create(&path).unwrap();
             file.set_modified(SystemTime::now() - Duration::from_secs(age))
                 .unwrap();
             path
         };
+        let options = hdrshot_core::ConvertOptions {
+            mode: hdrshot_core::OutputMode::Both,
+            ..Default::default()
+        };
+        let latest = || crate::gallery::latest_shot(&dir, &options).map(|(_, path)| path);
         let minutes = Duration::from_secs(300);
-        save("old.jxr", 3600);
+        let old = save("Game 2026-11-27 10-00-00.jxr", 3600);
+        assert_eq!(latest(), Some(old));
+        // Kept in a game's folder, a month's and an originals folder.
+        let kept = save("Game/2026-11/originals/Game 2026-11-28 09-00-00.jxr", 60);
+        assert_eq!(latest(), Some(kept));
+        // Converted and its JPEG XR deleted: its HDR image, though the SDR
+        // one was saved after it.
+        let hdr = save("Game/2026-11/Game 2026-11-28 09-05-00_hdr.png", 6);
+        save("Game/2026-11/Game 2026-11-28 09-05-00_sdr.png", 5);
+        save("holiday.png", 0);
+        assert_eq!(latest(), Some(hdr.clone()));
         // Other systems' capture folders may hold something newer.
         if capture_folders().is_empty() {
-            assert_eq!(recent_capture(Some(&dir), minutes), None);
-            let new = save("new.jxr", 5);
-            save("newer.png", 0);
-            assert_eq!(recent_capture(Some(&dir), minutes), Some(new));
-            // In a game's folder.
-            std::fs::create_dir_all(dir.join("Some Game")).unwrap();
-            let game = save("Some Game/newest.jxr", 1);
-            assert_eq!(recent_capture(Some(&dir), minutes), Some(game));
+            let own = crate::gallery::latest_shot(&dir, &options);
+            assert_eq!(recent_capture(own, minutes), Some(hdr));
+            let own = crate::gallery::latest_shot(&dir, &options);
+            assert_eq!(recent_capture(own, Duration::from_secs(1)), None);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

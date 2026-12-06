@@ -82,6 +82,15 @@
 
 ### Fixed
 
+- `--dry-run` called Ultra HDR output "HDR Ultra HDR JPEG".
+- `--watch` warned that screenshot options such as `--avif-quality` with
+  `--screenshot-format avif` had no effect, though watched screenshots
+  use them.
+- The large preview of an SDR PNG or JPEG, such as an SDR image made,
+  failed with "the JPEG has no gain map"; it now shows it. `--info` and
+  the preview's details read SDR AVIF and HEIC files as SDR, and the file
+  list names a PNG, JPEG or AVIF file without calling it HDR before it is
+  read.
 - The copy for Discord (Copy for Discord, dragging a row out, `--copy`)
   had the same name as the saved HDR file, such as `shot_hdr.png`, but
   lacks the `cICP` chunk most HDR viewers need, so pasted or dropped into a
@@ -107,12 +116,17 @@
 
 ### Changed
 
-- A screenshot's JPEG XR file is now deleted once all its images are
-  written, so only the formats you chose take space; it stays when
-  converting fails, and with **Keep the JPEG XR originals**. The
-  Screenshots view shows a screenshot whose JPEG XR is gone by its image,
-  and Convert, Copy and the Recycle Bin work with that image. The command
-  line does the same for `--capture` and `--shortcuts`.
+- A screenshot's JPEG XR file now goes to the Recycle Bin once all its
+  images are written, so only the formats you chose take space; it stays
+  when converting fails, and with **Keep the JPEG XR originals**. Only
+  screenshots hdrshot just took lose it: those taken before, by another
+  app, in a watched folder or converted again keep theirs. The command line
+  does the same for `--capture` and `--shortcuts`, never for `--watch`
+  alone. The Screenshots view shows a screenshot whose JPEG XR is gone by
+  its image, which Copy, Open and the Recycle Bin then use, and finds a
+  screenshot's images by name, also after changing the format, output or
+  naming that made them, or in an output folder elsewhere. Its row in the
+  file list then stands for that image; Ctrl+V finds it too.
 - **Open HDR images with hdrshot** in Settings (was "Open JPEG XR (.jxr)
   files with hdrshot") now offers to open OpenEXR (`.exr`) and Radiance
   HDR (`.hdr`) files too, and lists hdrshot under Open with for every

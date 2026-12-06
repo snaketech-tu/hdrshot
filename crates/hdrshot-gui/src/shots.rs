@@ -62,6 +62,9 @@ pub(crate) struct Shots {
     /// What to call each screenshot waiting to be converted, such as
     /// "Saved a screenshot of Elden Ring", for the note naming its files.
     titles: std::collections::HashMap<PathBuf, String>,
+    /// The JPEG XR files of screenshots taken since hdrshot started that
+    /// no batch has converted yet: the only originals it deletes.
+    captured: std::collections::HashSet<PathBuf>,
 }
 
 impl Default for Shots {
@@ -81,6 +84,7 @@ impl Default for Shots {
             taken: channel(),
             restore: false,
             titles: Default::default(),
+            captured: Default::default(),
         }
     }
 }
@@ -98,6 +102,12 @@ impl App {
     /// the screenshot output.
     pub(crate) fn is_screenshot(&self, path: &Path) -> bool {
         is_screenshot_in(path, self.screenshot_dir().as_deref())
+    }
+
+    /// The screenshots taken since hdrshot started that no batch has had
+    /// yet.
+    pub(crate) fn captured_shots(&mut self) -> &mut std::collections::HashSet<PathBuf> {
+        &mut self.shots.captured
     }
 
     /// Where and how screenshots are saved, from the settings; `None`
@@ -217,6 +227,7 @@ impl App {
                     self.shots
                         .titles
                         .insert(shot.path.clone(), note.title.clone());
+                    self.shots.captured.insert(shot.path.clone());
                     // Once converted, a note names the files made. In the
                     // background, one notification then says it all; in
                     // front, the toast says it's saved right away.
@@ -452,8 +463,12 @@ impl App {
             window::Pasted::Picture => true,
             window::Pasted::Nothing => false,
         };
-        let own = self.screenshot_dir();
-        if let Some(path) = watching::recent_capture(own.as_deref(), RECENT_CAPTURE) {
+        // hdrshot's own: also one whose JPEG XR was deleted once
+        // converted, by its image.
+        let own = self
+            .screenshot_dir()
+            .and_then(|dir| gallery::latest_shot(&dir, &self.shot_options()));
+        if let Some(path) = watching::recent_capture(own, RECENT_CAPTURE) {
             let name = path
                 .file_name()
                 .unwrap_or_default()
@@ -685,10 +700,10 @@ impl App {
             theme::explained(
                 ui,
                 "Windows captures each screenshot as a JPEG XR (.jxr) file, which \
-                 hdrshot converts. Off: it is deleted once converted, to save space; \
-                 the images made stay. On: it is kept in a folder named originals \
-                 next to the images, to convert it again later, to another format, \
-                 without losing quality.",
+                 hdrshot converts. Off: once converted, it goes to the Recycle Bin, \
+                 to save space; the images made stay. On: it is kept in a folder \
+                 named originals next to the images, to convert it again later, to \
+                 another format, without losing quality.",
                 |ui| {
                     theme::checkbox(
                         ui,
@@ -722,9 +737,9 @@ impl App {
             );
             theme::info_icon(
                 ui,
-                "Same as converting files: screenshots are saved like other images, as \r
-                 set under Converting files below. Own output: choose what \r
-                 screenshots become here, such as HDR AVIF for screenshots and HDR \r
+                "Same as converting files: screenshots are saved like other images, as \
+                 set under Converting files below. Own output: choose what \
+                 screenshots become here, such as HDR AVIF for screenshots and HDR \
                  PNG for everything else.",
             );
         });
