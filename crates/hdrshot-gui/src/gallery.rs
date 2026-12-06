@@ -698,7 +698,10 @@ impl App {
                 .size(12.0),
             );
             if ui
-                .add(egui::Label::new(RichText::new("Change").size(12.0).color(theme::accent(ui))).sense(Sense::click()))
+                .add(
+                    egui::Label::new(RichText::new("Change").size(12.0).color(theme::accent(ui)))
+                        .sense(Sense::click()),
+                )
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text("Open the Screenshots settings")
                 .clicked()

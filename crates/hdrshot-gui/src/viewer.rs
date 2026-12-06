@@ -175,19 +175,20 @@ impl App {
     /// file once converted (else its SDR one), or `path` itself.
     fn saved_file(&self, path: &Path, source: Source) -> PathBuf {
         let made = match source {
-            Source::Files => self
-                .files
-                .iter()
-                .find(|e| e.path == path)
-                .and_then(|e| match &e.status {
-                    Status::Done(outputs) => outputs.hdr.clone().or_else(|| outputs.sdr.clone()),
-                    _ => None,
-                }),
+            Source::Files => {
+                self.files
+                    .iter()
+                    .find(|e| e.path == path)
+                    .and_then(|e| match &e.status {
+                        Status::Done(outputs) => {
+                            outputs.hdr.clone().or_else(|| outputs.sdr.clone())
+                        }
+                        _ => None,
+                    })
+            }
             Source::Gallery => {
-                let outputs = hdrshot_core::output_paths(
-                    path,
-                    &self.batch_options(Existing::Skip, true),
-                );
+                let outputs =
+                    hdrshot_core::output_paths(path, &self.batch_options(Existing::Skip, true));
                 [outputs.hdr, outputs.sdr]
                     .into_iter()
                     .flatten()
@@ -401,7 +402,10 @@ fn info_line(
     let name = inspected.file_name().unwrap_or_default().to_string_lossy();
     match info {
         None => (format!("SDR preview · reading {name}…"), None),
-        Some(Err(_)) => ("SDR preview; the HDR image keeps the full brightness.".to_owned(), None),
+        Some(Err(_)) => (
+            "SDR preview; the HDR image keeps the full brightness.".to_owned(),
+            None,
+        ),
         Some(Ok(info)) => {
             let warning = (!info.warnings.is_empty()).then(|| info.warnings.join("\n\n"));
             let mut line = format!("SDR preview · {name}: {}", info.summary());

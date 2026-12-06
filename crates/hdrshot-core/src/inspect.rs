@@ -215,11 +215,19 @@ mod tests {
         assert!(info.hdr);
         assert_eq!(info.format, "PNG");
         assert_eq!((info.width, info.height), (64, 64));
-        assert!(info.encoding.starts_with("PQ (BT.2100)"), "{}", info.encoding);
+        assert!(
+            info.encoding.starts_with("PQ (BT.2100)"),
+            "{}",
+            info.encoding
+        );
         assert!(info.peak_nits.unwrap() > 100.0);
         assert!(info.stated_peak_nits.is_some());
         assert!(info.warnings.is_empty());
-        assert!(info.summary().starts_with("HDR · PNG · PQ"), "{}", info.summary());
+        assert!(
+            info.summary().starts_with("HDR · PNG · PQ"),
+            "{}",
+            info.summary()
+        );
     }
 
     #[test]
@@ -244,7 +252,10 @@ mod tests {
 
     #[test]
     fn sdr_outputs_read_as_sdr() {
-        for sdr_format in [crate::SdrFormat::Png, crate::SdrFormat::Jpeg { quality: 90 }] {
+        for sdr_format in [
+            crate::SdrFormat::Png,
+            crate::SdrFormat::Jpeg { quality: 90 },
+        ] {
             let options = ConvertOptions {
                 mode: OutputMode::Sdr,
                 sdr_format,

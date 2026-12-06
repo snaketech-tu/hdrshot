@@ -14,6 +14,7 @@
 use std::path::PathBuf;
 
 pub mod controller;
+pub mod history;
 pub mod region;
 pub mod sound;
 
@@ -215,6 +216,12 @@ pub const NOT_SUPPORTED: &str = "Screenshots need Windows";
 /// XR. Callers skip it while [`region::showing`], as it would capture the
 /// region overlay, dimmed.
 pub fn take(target: Target, options: &Options) -> Taken {
+    let taken = take_now(target, options);
+    history::add("shortcut", &taken);
+    taken
+}
+
+fn take_now(target: Target, options: &Options) -> Taken {
     check_folder(options)?;
     if !options.delay.is_zero() {
         std::thread::sleep(options.delay);
@@ -231,6 +238,16 @@ pub fn take(target: Target, options: &Options) -> Taken {
         let _ = (target, options);
         Err(NOT_SUPPORTED.to_owned())
     }
+}
+
+/// Each screen as a line for a bug report, e.g. "\\.\DISPLAY1:
+/// 3840×2160, HDR on, 10-bit, up to 1015 nits". Empty where screenshots
+/// aren't supported.
+pub fn screens_report() -> Vec<String> {
+    #[cfg(windows)]
+    return imp::screens_report();
+    #[cfg(not(windows))]
+    Vec::new()
 }
 
 /// Whether every pixel of a screen's picture is black: no color in any
@@ -1066,6 +1083,7 @@ pub mod imp {
             if !is_black(&frame.pixels) {
                 break;
             }
+            super::history::black_retry();
             std::thread::sleep(std::time::Duration::from_millis(wait));
             frame = capture_screen(monitor).map_err(|e| describe(&e))?;
         }
@@ -1111,6 +1129,49 @@ pub mod imp {
     pub fn capture_all() -> Result<Frame, String> {
         let frames = capture_screens()?.into_iter().map(|(f, _)| f).collect();
         super::stitch(frames).ok_or_else(|| "No screen found".to_owned())
+    }
+
+    /// Each screen attached to the desktop: its name, size, whether HDR is
+    /// on, bits per color and peak brightness, as Windows reports them.
+    pub fn screens_report() -> Vec<String> {
+        let mut lines = Vec::new();
+        // SAFETY: plain DXGI enumeration.
+        unsafe {
+            let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else {
+                return lines;
+            };
+            let mut a = 0;
+            while let Ok(adapter) = factory.EnumAdapters1(a) {
+                let mut o = 0;
+                while let Ok(output) = adapter.EnumOutputs(o) {
+                    o += 1;
+                    let Ok(desc) = output.GetDesc() else { continue };
+                    if !desc.AttachedToDesktop.as_bool() {
+                        continue;
+                    }
+                    let name = String::from_utf16_lossy(&desc.DeviceName)
+                        .trim_end_matches('\0')
+                        .to_owned();
+                    let r = desc.DesktopCoordinates;
+                    let mut line = format!("{name}: {}×{}", r.right - r.left, r.bottom - r.top);
+                    match output.cast::<IDXGIOutput6>().and_then(|o| o.GetDesc1()) {
+                        Ok(d) => {
+                            let hdr = d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+                            line.push_str(&format!(
+                                ", HDR {}, {}-bit, up to {} nits",
+                                if hdr { "on" } else { "off" },
+                                d.BitsPerColor,
+                                d.MaxLuminance.round()
+                            ));
+                        }
+                        Err(_) => line.push_str(", HDR unknown"),
+                    }
+                    lines.push(line);
+                }
+                a += 1;
+            }
+        }
+        lines
     }
 
     /// The screens that show part of the desktop.

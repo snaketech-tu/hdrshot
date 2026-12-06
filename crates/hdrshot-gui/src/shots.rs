@@ -208,7 +208,9 @@ impl App {
                 Ok(shot) => {
                     let convert = !self.settings.save_folder_missing();
                     let note = saved_note(&shot, self.settings.after_screenshot(), convert);
-                    self.shots.titles.insert(shot.path.clone(), note.title.clone());
+                    self.shots
+                        .titles
+                        .insert(shot.path.clone(), note.title.clone());
                     // Once converted, a note names the files made. In the
                     // background, one notification then says it all; in
                     // front, the toast says it's saved right away.
@@ -798,7 +800,10 @@ fn files_note(results: &[(PathBuf, hdrshot_core::Outputs)]) -> (String, bool) {
     if results.len() > 3 {
         // Only the count, so the note stays short.
         let files = lines.len();
-        lines = vec![format!("{files} files made from {} screenshots", results.len())];
+        lines = vec![format!(
+            "{files} files made from {} screenshots",
+            results.len()
+        )];
     }
     lines.push(if results.len() == 1 {
         "The original JPEG XR is kept, to convert it again later.".to_owned()
@@ -936,7 +941,10 @@ mod tests {
             ..outputs
         };
         let (text, warning) = files_note(&[(input, black)]);
-        assert!(text.ends_with("Warning: the image is only black."), "{text}");
+        assert!(
+            text.ends_with("Warning: the image is only black."),
+            "{text}"
+        );
         assert!(warning);
         std::fs::remove_dir_all(&dir).unwrap();
     }

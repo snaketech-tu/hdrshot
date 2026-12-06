@@ -210,13 +210,85 @@ impl App {
 
         theme::row_label(ui, "Feedback");
         ui.horizontal(|ui| {
-            ui.hyperlink_to("Report a problem", report_url())
-                .on_hover_text("Opens a bug report on GitHub, with this version filled in");
+            if ui
+                .hyperlink_to("Report a problem", report_url())
+                .on_hover_text(
+                    "Copies the details a report needs (see Copy diagnostics), then opens \
+                     a bug report on GitHub with this version filled in. Paste them there, \
+                     and attach the file you saw the problem with.",
+                )
+                .clicked()
+            {
+                self.copy_diagnostics(ui.ctx());
+            }
+            ui.add_space(12.0);
+            if ui
+                .link("Copy diagnostics")
+                .on_hover_text(
+                    "Copies the version, Windows version, each screen's HDR state, your \
+                     settings and how the last screenshots went, to paste into a bug \
+                     report. No images or folder names are included.",
+                )
+                .clicked()
+            {
+                self.copy_diagnostics(ui.ctx());
+            }
             ui.add_space(12.0);
             ui.hyperlink_to("Ask a question", DISCUSSIONS_URL)
                 .on_hover_text("Opens hdrshot's Discussions on GitHub");
         });
         ui.end_row();
+    }
+
+    /// Puts the details a bug report needs on the clipboard, and says so.
+    pub(crate) fn copy_diagnostics(&mut self, ctx: &egui::Context) {
+        let report = hdrshot_core::diagnostics::report("Desktop app", &self.diagnostic_settings());
+        ctx.copy_text(report);
+        self.show_toast(
+            "Copied the diagnostics. Paste them into the bug report.".to_owned(),
+            ctx,
+        );
+    }
+
+    /// The settings a bug report needs, in plain words.
+    fn diagnostic_settings(&self) -> Vec<(&'static str, String)> {
+        let s = &self.settings;
+        let on = |b: bool| if b { "on" } else { "off" }.to_owned();
+        let mut list = vec![
+            ("Output", s.output_summary()),
+            ("Save to", s.save_summary()),
+            ("After converting", s.after_summary()),
+            ("Resolution", size_value(self.max_height)),
+            (
+                "Fine-tuning",
+                if self.tuning.is_default() {
+                    "automatic"
+                } else {
+                    "changed"
+                }
+                .to_owned(),
+            ),
+            ("Full 16-bit", on(s.hdr_png_16bit)),
+            ("Discord-compatible PNG", on(s.discord_png)),
+            ("Watch folder", on(self.watching.is_some())),
+        ];
+        if screenshot::SUPPORTED {
+            list.extend([
+                ("Screenshot output", s.screenshot_summary()),
+                ("Screenshot area", s.screenshot_area.label().to_owned()),
+                (
+                    "Screenshot shortcut",
+                    s.screenshot_shortcut.label().to_owned(),
+                ),
+                ("Region shortcut", s.region_shortcut().label().to_owned()),
+                ("Wait", format!("{} s", s.screenshot_delay)),
+                ("Afterwards", s.after_screenshot().label().to_owned()),
+            ]);
+        }
+        if tray::SUPPORTED {
+            list.push(("Tray", on(s.tray)));
+        }
+        list
     }
 
     /// What to create, in which formats, with each format's own settings

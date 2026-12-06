@@ -30,6 +30,12 @@
   without cICP). When a viewer shows SDR, this tells whether the viewer or
   the file is the cause. On the command line, `--info` says the same about
   any image, including hdrshot's own outputs, also as `--json`.
+- **Copy diagnostics**, next to Report a problem in Settings, copies what
+  a bug report needs: the version, the Windows version and build, each
+  screen's HDR state and peak, the settings, and how the last 20
+  screenshots went (including black captures taken again). Report a
+  problem copies them too, and the bug form asks for them and for the file
+  with the problem. On the command line, `--diagnostics` prints the same.
 - The Screenshots view says what new screenshots are saved as, with a link
   to change it.
 

@@ -22,7 +22,7 @@ struct Args {
     /// PowerShell. Folders are searched for .jxr, .exr, .hdr, .jxl and .heic
     /// files and for JPEGs and AVIFs with a gain map (phone HDR photos); give
     /// HDR PNGs and other AVIFs by name.
-    #[arg(required_unless_present_any = ["watch", "capture", "shortcuts"])]
+    #[arg(required_unless_present_any = ["watch", "capture", "shortcuts", "diagnostics"])]
     inputs: Vec<PathBuf>,
 
     /// Watch this folder and its subfolders, such as the Game Bar captures
@@ -48,6 +48,13 @@ struct Args {
     /// --hdr --sdr does.
     #[arg(long)]
     both: bool,
+
+    /// Print the details a bug report needs and exit: the version, the
+    /// system, each screen's HDR state and the options given. Paste them
+    /// into the report at
+    /// https://github.com/snaketech-tu/hdrshot/issues/new?template=bug.yml
+    #[arg(long)]
+    diagnostics: bool,
 
     /// Say what each input file is instead of converting it: its format,
     /// whether it is HDR and how (PQ, HLG, gain map), its peak brightness,
@@ -436,6 +443,18 @@ fn main() -> ExitCode {
         Err(e) => e.exit(),
     };
     let options = convert_options(&args);
+    if args.diagnostics {
+        let given: Vec<String> = std::env::args().skip(1).collect();
+        let settings = [
+            ("Output", output_summary(&options)),
+            ("Options given", given.join(" ")),
+        ];
+        println!(
+            "{}",
+            hdrshot_core::diagnostics::report("Command line", &settings)
+        );
+        return ExitCode::SUCCESS;
+    }
     if let Err(e) = options.naming.check(options.mode) {
         eprintln!("--name: {e}");
         return ExitCode::from(2);
@@ -703,7 +722,8 @@ fn print_info(files: &[PathBuf], args: &Args, missing: bool) -> ExitCode {
         match hdrshot_core::inspect::inspect(file) {
             Ok(info) if args.json => {
                 let warnings: Vec<String> = info.warnings.iter().map(|w| json(w)).collect();
-                let number = |n: Option<f32>| n.map_or("null".to_owned(), |n| n.round().to_string());
+                let number =
+                    |n: Option<f32>| n.map_or("null".to_owned(), |n| n.round().to_string());
                 println!(
                     "{{\"input\":{},\"format\":{},\"width\":{},\"height\":{},\"hdr\":{},\"encoding\":{},\"peak_nits\":{},\"stated_peak_nits\":{},\"warnings\":[{}]}}",
                     json(&file.display().to_string()),
@@ -721,7 +741,10 @@ fn print_info(files: &[PathBuf], args: &Args, missing: bool) -> ExitCode {
                 println!("{}: {}", file.display(), info.summary());
                 println!("  {} × {}", info.width, info.height);
                 if let Some(stated) = info.stated_peak_nits {
-                    println!("  says its brightest pixel is {} nits (cLLI)", stated.round());
+                    println!(
+                        "  says its brightest pixel is {} nits (cLLI)",
+                        stated.round()
+                    );
                 }
                 let format = HdrFormat::ALL
                     .into_iter()
@@ -746,6 +769,23 @@ fn print_info(files: &[PathBuf], args: &Args, missing: bool) -> ExitCode {
     }
 }
 
+/// The output `options` make, e.g. "HDR PNG + SDR JPEG".
+fn output_summary(options: &ConvertOptions) -> String {
+    let hdr = options
+        .mode
+        .hdr()
+        .then(|| format!("HDR {}", options.hdr.format.name()));
+    let sdr = options.mode.sdr().then(|| match options.sdr_format {
+        SdrFormat::Png => "SDR PNG".to_owned(),
+        SdrFormat::Jpeg { .. } => "SDR JPEG".to_owned(),
+    });
+    [hdr, sdr]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" + ")
+}
+
 /// What --dry-run says about `input`: each file it would get, with its
 /// type and whether it exists already, and what happens to the original.
 fn dry_run_lines(
@@ -757,7 +797,9 @@ fn dry_run_lines(
 ) -> Vec<String> {
     let name = input.display();
     if conflict {
-        return vec![format!("{name}: not converted, as another input makes the same file")];
+        return vec![format!(
+            "{name}: not converted, as another input makes the same file"
+        )];
     }
     // An SDR original gets only the SDR image, as converting does; that
     // takes reading it.
@@ -778,7 +820,9 @@ fn dry_run_lines(
     let outputs = hdrshot_core::output_paths(input, options);
     let mut lines = Vec::new();
     if sdr_input {
-        lines.push(format!("{name}: an SDR image, so only the SDR image is made"));
+        lines.push(format!(
+            "{name}: an SDR image, so only the SDR image is made"
+        ));
     }
     for (path, hdr) in [(&outputs.hdr, true), (&outputs.sdr, false)] {
         let Some(path) = path else { continue };
@@ -811,9 +855,7 @@ fn dry_run_lines(
 /// --jpeg-quality without an SDR JPEG, so they don't look like they did
 /// something. `outputs` are the options files are converted with.
 fn unused_options(matches: &clap::ArgMatches, outputs: &[&ConvertOptions]) -> Vec<String> {
-    let given = |id: &str| {
-        matches.value_source(id) == Some(clap::parser::ValueSource::CommandLine)
-    };
+    let given = |id: &str| matches.value_source(id) == Some(clap::parser::ValueSource::CommandLine);
     let hdr = |format: HdrFormat| {
         outputs
             .iter()
@@ -828,14 +870,7 @@ fn unused_options(matches: &clap::ArgMatches, outputs: &[&ConvertOptions]) -> Ve
     let made = || {
         outputs
             .iter()
-            .map(|o| {
-                let hdr = o.mode.hdr().then(|| format!("HDR {}", o.hdr.format.name()));
-                let sdr = o.mode.sdr().then(|| match o.sdr_format {
-                    SdrFormat::Png => "SDR PNG".to_owned(),
-                    SdrFormat::Jpeg { .. } => "SDR JPEG".to_owned(),
-                });
-                [hdr, sdr].into_iter().flatten().collect::<Vec<_>>().join(" + ")
-            })
+            .map(|o| output_summary(o))
             .collect::<Vec<_>>()
             .join(", screenshots: ")
     };
@@ -852,8 +887,18 @@ fn unused_options(matches: &clap::ArgMatches, outputs: &[&ConvertOptions]) -> Ve
     check("avif_quality", "--avif-quality", avif, "HDR AVIF");
     check("avif_speed", "--avif-speed", avif, "HDR AVIF");
     check("avif_420", "--avif-420", avif, "HDR AVIF");
-    check("jpeg_quality", "--jpeg-quality", sdr_jpeg, "SDR JPEG (--sdr-format jpeg with --sdr or --both)");
-    check("for_discord", "--for-discord", hdr(HdrFormat::Png), "HDR PNG");
+    check(
+        "jpeg_quality",
+        "--jpeg-quality",
+        sdr_jpeg,
+        "SDR JPEG (--sdr-format jpeg with --sdr or --both)",
+    );
+    check(
+        "for_discord",
+        "--for-discord",
+        hdr(HdrFormat::Png),
+        "HDR PNG",
+    );
     check("png_16bit", "--png-16bit", lossless, "HDR PNG and JPEG XL");
     warnings
 }

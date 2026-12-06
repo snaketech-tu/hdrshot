@@ -206,7 +206,9 @@ impl App {
                             let (saved, bytes) = saved_summary(&outputs);
                             entry.saved = saved;
                             self.batch.bytes += bytes;
-                            self.batch.results.push((entry.path.clone(), outputs.clone()));
+                            self.batch
+                                .results
+                                .push((entry.path.clone(), outputs.clone()));
                             if outputs.hdr.is_none() && outputs.sdr.is_none() {
                                 self.batch.skipped += 1;
                             } else {

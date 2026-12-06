@@ -374,9 +374,19 @@ fn warns_about_format_options_no_output_uses() {
 
     // Used: no warning.
     let out = hdrshot(args![
-        "--both", "--sdr-format", "jpeg", "--jpeg-quality", "80", "--overwrite", &shot
+        "--both",
+        "--sdr-format",
+        "jpeg",
+        "--jpeg-quality",
+        "80",
+        "--overwrite",
+        &shot
     ]);
-    assert!(!text(&out.stderr).contains("warning"), "{}", text(&out.stderr));
+    assert!(
+        !text(&out.stderr).contains("warning"),
+        "{}",
+        text(&out.stderr)
+    );
 }
 
 #[test]
@@ -389,9 +399,17 @@ fn warns_about_black_images() {
     std::fs::write(&black, bytes).unwrap();
     let out = hdrshot(args!["--json", &black]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert!(text(&out.stdout).contains("\"black\":true"), "{}", text(&out.stdout));
+    assert!(
+        text(&out.stdout).contains("\"black\":true"),
+        "{}",
+        text(&out.stdout)
+    );
     let out = hdrshot(args!["--overwrite", &black]);
-    assert!(text(&out.stderr).contains("only black"), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("only black"),
+        "{}",
+        text(&out.stderr)
+    );
 }
 
 #[test]
@@ -417,8 +435,14 @@ fn info_says_whether_a_file_is_hdr() {
     let out = hdrshot(args!["--info", &hdr, &sdr]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     let stdout = text(&out.stdout);
-    assert!(stdout.contains("shot_hdr.png: HDR · PNG · PQ (BT.2100)"), "{stdout}");
-    assert!(stdout.contains("Shown in HDR by Windows Photos"), "{stdout}");
+    assert!(
+        stdout.contains("shot_hdr.png: HDR · PNG · PQ (BT.2100)"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("Shown in HDR by Windows Photos"),
+        "{stdout}"
+    );
     assert!(stdout.contains("shot_sdr.png: SDR · PNG"), "{stdout}");
     // Nothing new was written.
     assert_eq!(files(&dir), ["shot.jxr", "shot_hdr.png", "shot_sdr.png"]);
