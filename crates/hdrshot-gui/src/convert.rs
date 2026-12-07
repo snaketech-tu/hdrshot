@@ -162,7 +162,7 @@ impl Job {
                     last = Some((path.clone(), outputs.clone()));
                 }
                 if result.as_ref().is_ok_and(Outputs::complete) {
-                    complete.push((index, path.clone()));
+                    complete.push((index, path));
                 }
                 send(
                     &tx,

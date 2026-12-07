@@ -659,8 +659,7 @@ pub(crate) const BLACK_IMAGE: &str = "the image is only black";
 pub(crate) fn output_kind(path: &Path, hdr: bool) -> String {
     let ext = path
         .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
+        .map_or_default(|e| e.to_string_lossy().to_lowercase());
     match (hdr, ext.as_str()) {
         (true, "jpg" | "jpeg") => "Ultra HDR JPEG".to_owned(),
         (true, "jxl") => "HDR JPEG XL".to_owned(),

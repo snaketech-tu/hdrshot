@@ -36,7 +36,7 @@ impl Hotkey {
             if crate::region::showing() {
                 return;
             }
-            let options = options.lock().map(|o| o.clone()).unwrap_or_default();
+            let options = options.lock().map_or_default(|o| o.clone());
             let outcome = hdrshot_core::capture::take(Target::Foreground, &options);
             if taken.send(outcome).is_ok() {
                 ctx.request_repaint();
@@ -55,7 +55,7 @@ impl Hotkey {
         ctx: egui::Context,
     ) -> Result<Self, String> {
         CoreHotkey::register(shortcut, HotkeyKind::Region, move || {
-            let options = options.lock().map(|o| o.clone()).unwrap_or_default();
+            let options = options.lock().map_or_default(|o| o.clone());
             // Nothing to send when the user cancelled.
             if let Some(outcome) = crate::region::take(&options)
                 && taken.send(outcome).is_ok()
@@ -86,7 +86,7 @@ impl Controller {
             if crate::region::showing() {
                 return;
             }
-            let options = options.lock().map(|o| o.clone()).unwrap_or_default();
+            let options = options.lock().map_or_default(|o| o.clone());
             let outcome = hdrshot_core::capture::take(Target::Foreground, &options);
             if taken.send(outcome).is_ok() {
                 ctx.request_repaint();

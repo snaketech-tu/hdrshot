@@ -22,3 +22,6 @@ strength_reduce = "0.2.4"
 [features]
 default = ["std"]
 std = []
+
+# Vendored code: kept as upstream wrote it, without the workspace lints.
+[lints]

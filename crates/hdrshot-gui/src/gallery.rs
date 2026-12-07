@@ -1501,8 +1501,7 @@ fn caption_ui(ui: &egui::Ui, caption: egui::Rect, shot: &Shot) {
     let visuals = ui.visuals();
     let time = shot
         .taken
-        .map(|t| format!("{:02}:{:02}", t.hour, t.minute))
-        .unwrap_or_default();
+        .map_or_default(|t| format!("{:02}:{:02}", t.hour, t.minute));
     let painter = ui.painter();
     let time = painter.layout_no_wrap(
         time,
