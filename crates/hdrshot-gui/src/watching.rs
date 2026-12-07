@@ -91,6 +91,12 @@ impl App {
         }
     }
 
+    /// Converts `path` once no batch runs, with others arriving close by.
+    pub(crate) fn queue_convert(&mut self, path: PathBuf, ctx: &egui::Context) {
+        self.waiting.push(path);
+        self.last_arrival = ctx.input(|i| i.time);
+    }
+
     /// Adds new images from the watch folder or from "Convert with hdrshot"
     /// and converts them once no batch is running, as a batch of their
     /// own. Files arriving close together, as Explorer starts one launch

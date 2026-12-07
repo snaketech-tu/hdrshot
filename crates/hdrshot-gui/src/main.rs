@@ -363,10 +363,7 @@ impl App {
                     self.page = Page::Main;
                     self.show_window(ctx);
                 }
-                AppEvent::Convert(path) => {
-                    self.waiting.push(path);
-                    self.last_arrival = ctx.input(|i| i.time);
-                }
+                AppEvent::Convert(path) => self.queue_convert(path, ctx),
                 AppEvent::Copied(copied) => self.copied_ui(copied, ctx),
                 AppEvent::Update(message) => self.on_update(message, ctx),
                 AppEvent::Tray(event) => self.on_tray(event, ctx),
