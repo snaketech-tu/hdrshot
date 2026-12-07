@@ -1422,6 +1422,24 @@ mod tests {
         assert_eq!(saved.setup, None);
     }
 
+    #[test]
+    fn settings_from_2_7_keep_all_but_the_output() {
+        // As 2.7.0 saved them, with a few choices changed.
+        let old = r#"(mode:Both,hdr_format:Png,sdr_format:Png,save_to_folder:false,output_dir:None,copy_to_clipboard:true,keep_date:true,subfolders:false,type_suffix:true,discord_png:false,trash_originals:false,watch:true,watch_dir:Some("C:/watch"),recent_dirs:[],hidden_tips:[],theme:System,update_check:true,last_update_check:0,window:None,tray:true,start_with_windows:false,notify:true,tray_note_shown:false,screenshot_shortcut:CtrlShiftPrintScreen,screenshot_dir:None,screenshot_area:Window,screenshot_game_folders:false,screenshot_month_folders:false,screenshot_delay:3,controller_shortcut:"View+RB",hdr_png_16bit:false,view:Files,screenshot_mode:None,screenshot_hdr_format:Png,screenshot_sdr_format:Png,after_screenshot:None,shutter_sound:true,avif_quality:90,avif_speed:8,avif_420:false,jpeg_quality:90,custom_names:false,name_pattern:"{name}_{type}")"#;
+        let saved: Settings = ron::from_str(old).unwrap();
+        // Kept.
+        assert!(saved.tray && saved.watch && saved.shutter_sound);
+        assert_eq!(saved.watch_dir, Some(PathBuf::from("C:/watch")));
+        assert_eq!(saved.screenshot_delay, 3);
+        assert!(!saved.screenshot_game_folders);
+        // Saved in a new form, so back to the defaults once.
+        assert_eq!(saved.output, Output::default());
+        assert_eq!(saved.screenshot_output, None);
+        assert!(!saved.keep_originals);
+        // Not a new install, so no setup.
+        assert_eq!(saved.setup, None);
+    }
+
     fn entry(size: Option<(u32, u32)>) -> Entry {
         Entry {
             path: PathBuf::new(),

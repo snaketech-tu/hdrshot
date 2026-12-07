@@ -115,7 +115,9 @@ impl App {
             self.show_toast("Making the PNG for Discord…".into(), ctx);
         }
         let clipboard = self.clipboard.clone();
-        let options = self.convert_options(Existing::Skip);
+        // A screenshot's own output, such as its PNG precision, as the
+        // copy right after taking it.
+        let options = self.batch_options(Existing::Skip, self.is_screenshot(&input));
         self.copy_in_background(move || convert::copy(&clipboard, &input, &outputs, &options));
     }
 
@@ -156,23 +158,23 @@ impl App {
     /// moment, so then that is made in the background and the drag is left
     /// for the next try.
     pub(crate) fn drag_out(&mut self, i: usize, ctx: &egui::Context) {
-        let options = self.convert_options(Existing::Skip);
-
         let (slow, quick): (Vec<_>, Vec<_>) = self
             .picked(i)
             .into_iter()
             .filter_map(|row| match &self.files[row].status {
                 Status::Done(outputs) if outputs.hdr.is_some() || outputs.sdr.is_some() => {
-                    Some((self.files[row].path.clone(), outputs.clone()))
+                    let input = self.files[row].path.clone();
+                    let options = self.batch_options(Existing::Skip, self.is_screenshot(&input));
+                    Some((input, outputs.clone(), options))
                 }
                 Status::Waiting | Status::Converting | Status::Done(_) | Status::Failed(_) => None,
             })
-            .partition(|(_, outputs)| convert::copy_makes_png(outputs));
+            .partition(|(_, outputs, _)| convert::copy_makes_png(outputs));
         if !slow.is_empty() {
             self.show_toast("Making the PNG for Discord…".into(), ctx);
             self.copy_in_background(move || {
-                let made = slow.iter().all(|(input, outputs)| {
-                    convert::discord_file(input, outputs, &options).is_ok()
+                let made = slow.iter().all(|(input, outputs, options)| {
+                    convert::discord_file(input, outputs, options).is_ok()
                 });
                 Copied::from(if made {
                     "Ready to drag into Discord".to_owned()
@@ -183,8 +185,8 @@ impl App {
             return;
         }
         let mut files = Vec::new();
-        for (input, outputs) in &quick {
-            match convert::discord_file(input, outputs, &options) {
+        for (input, outputs, options) in &quick {
+            match convert::discord_file(input, outputs, options) {
                 Ok((file, _)) => files.push(file),
                 Err(e) => {
                     self.show_toast(format!("Could not drag {}: {e}", input.display()), ctx);

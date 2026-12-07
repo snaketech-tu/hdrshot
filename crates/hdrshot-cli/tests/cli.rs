@@ -557,3 +557,77 @@ fn info_says_whether_a_file_is_hdr() {
     // Nothing new was written.
     assert_eq!(files(&dir), ["shot.jxr", "shot_hdr.png", "shot_sdr.png"]);
 }
+
+#[test]
+fn screenshot_folder_given_uses_the_screenshot_options() {
+    // A folder of screenshots, not the files in it, is given: its format
+    // options apply, so they aren't reported as having no effect.
+    let dir = temp_dir("shot-folder-options");
+    with_shot(&dir, "Game 2026-11-29 10-00-00.jxr");
+    let out = hdrshot(args![
+        "--screenshot-dir",
+        &dir,
+        "--screenshot-output",
+        "sdr",
+        "--screenshot-sdr-format",
+        "jpeg",
+        "--jpeg-quality",
+        "80",
+        &dir,
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stderr = text(&out.stderr);
+    assert!(!stderr.contains("has no effect"), "{stderr}");
+    assert!(
+        files(&dir).contains(&"Game 2026-11-29 10-00-00_sdr.jpg".to_owned()),
+        "{:?}",
+        files(&dir)
+    );
+}
+
+#[test]
+fn screenshot_outputs_are_checked_for_clashes_with_their_own_options() {
+    // A kept original in "originals" and a copy above it both make the
+    // same file with the screenshot options: only the first is converted.
+    let dir = temp_dir("shot-clash");
+    let game = dir.join("Game");
+    std::fs::create_dir_all(game.join("originals")).unwrap();
+    let kept = with_shot(&game.join("originals"), "X.jxr");
+    let above = with_shot(&game, "X.jxr");
+    for dry_run in [true, false] {
+        let mut given = vec![
+            std::ffi::OsString::from("--screenshot-dir"),
+            dir.clone().into(),
+            kept.clone().into(),
+            above.clone().into(),
+        ];
+        if dry_run {
+            given.push("--dry-run".into());
+        }
+        let given: Vec<&std::ffi::OsStr> =
+            given.iter().map(std::ffi::OsString::as_os_str).collect();
+        let out = hdrshot(&given);
+        let all = format!("{}{}", text(&out.stdout), text(&out.stderr));
+        assert!(all.contains("not converted"), "dry run {dry_run}: {all}");
+    }
+    assert_eq!(files(&game), ["X.jxr", "X_hdr.png", "originals"]);
+
+    // Other way round: a screenshot made as JPEG XL doesn't clash with
+    // another image's PNG of the same name.
+    let elsewhere = temp_dir("shot-clash-other");
+    let out_dir = elsewhere.join("out");
+    let plain = with_shot(&elsewhere, "X.jxr");
+    let out = hdrshot(args![
+        "--screenshot-dir",
+        &dir,
+        "--screenshot-format",
+        "jxl",
+        "--output",
+        &out_dir,
+        "--dry-run",
+        &kept,
+        &plain,
+    ]);
+    let all = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    assert!(!all.contains("not converted"), "{all}");
+}

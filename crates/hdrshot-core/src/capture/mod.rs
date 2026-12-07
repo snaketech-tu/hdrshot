@@ -1293,7 +1293,9 @@ pub mod imp {
         // as long as the screens are there.
         let handles: Vec<isize> = monitors.iter().map(|m| m.0 as isize).collect();
         let frames: Vec<Result<Frame, String>> = std::thread::scope(|scope| {
-            handles
+            // Collected first: iterators are lazy, so joining in the same
+            // chain would capture one screen after another.
+            let threads: Vec<_> = handles
                 .iter()
                 .map(|&m| {
                     scope.spawn(move || {
@@ -1302,6 +1304,9 @@ pub mod imp {
                         capture(HMONITOR(m as *mut _))
                     })
                 })
+                .collect();
+            threads
+                .into_iter()
                 .map(|t| {
                     t.join()
                         .unwrap_or_else(|_| Err("Couldn't capture a screen".to_owned()))
@@ -1330,15 +1335,19 @@ pub mod imp {
             let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else {
                 return lines;
             };
+            // A screen can be listed under both chips of a laptop (#74):
+            // report it once, as `screens` does.
+            let mut seen = Vec::new();
             let mut a = 0;
             while let Ok(adapter) = factory.EnumAdapters1(a) {
                 let mut o = 0;
                 while let Ok(output) = adapter.EnumOutputs(o) {
                     o += 1;
                     let Ok(desc) = output.GetDesc() else { continue };
-                    if !desc.AttachedToDesktop.as_bool() {
+                    if !desc.AttachedToDesktop.as_bool() || seen.contains(&desc.Monitor) {
                         continue;
                     }
+                    seen.push(desc.Monitor);
                     let name = String::from_utf16_lossy(&desc.DeviceName)
                         .trim_end_matches('\0')
                         .to_owned();
@@ -1463,13 +1472,13 @@ pub mod imp {
         }
     }
 
-    /// A device on `adapter` and a duplication of `output` on it, which
-    /// gives the screen's picture in 16-bit float.
     /// The error for a Windows call that succeeded without giving `what`.
     fn missing(what: &str) -> windows::core::Error {
         windows::core::Error::new(E_FAIL, format!("Windows gave no {what}"))
     }
 
+    /// A device on `adapter` and a duplication of `output` on it, which
+    /// gives the screen's picture in 16-bit float.
     unsafe fn duplicate(
         adapter: &IDXGIAdapter1,
         output: &IDXGIOutput,

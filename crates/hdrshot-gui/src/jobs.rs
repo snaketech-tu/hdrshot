@@ -309,10 +309,12 @@ impl App {
             ));
         }
         self.banner = true;
-        if !quiet {
+        // A stopped screenshot batch gets the usual note too, as its
+        // screenshot's own note waited for the conversion.
+        if !quiet || self.batch.stopped {
             self.notify_batch(ctx);
             self.forget_screenshot_notes();
-        } else if !self.batch.stopped {
+        } else {
             self.screenshot_files_note(copied_message, ctx);
         }
         self.start_deferred(ctx);

@@ -365,9 +365,6 @@ pub mod imp {
         }))
     }
 
-    /// The app windows that show on the desktop and where, from the front
-    /// back, leaving out those the pointer clicks through, such as a
-    /// game's overlay.
     /// One screen's overlay: its picture bright and dimmed.
     fn preview_part(frame: &Frame, monitor: HMONITOR, pointer: HMONITOR) -> Part {
         let white = if frame.hdr {
@@ -429,6 +426,9 @@ pub mod imp {
         }
     }
 
+    /// The app windows that show on the desktop and where, from the front
+    /// back, leaving out those the pointer clicks through, such as a
+    /// game's overlay.
     fn shown_windows() -> Vec<(HWND, Rect)> {
         unsafe extern "system" fn add(window: HWND, list: LPARAM) -> BOOL {
             // SAFETY: `list` is the vector below, borrowed for the call.

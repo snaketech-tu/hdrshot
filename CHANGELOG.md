@@ -2,19 +2,15 @@
 
 ## [Unreleased]
 
-### Removed
+## [2.8.0] - 2026-12-07
 
-- Code kept for old versions:
-  - Settings are no longer read from jxr2png's folder, and the jxr2png
-    file association, registry keys and Linux desktop file are no longer
-    cleaned up.
-  - Releases no longer carry `hdrshot-gui.exe`, which the Update button of
-    2.1.0 and older looked for: on those versions, download the new
-    version by hand.
-  - Settings saved by 2.4.x and older no longer get their region shortcut
-    moved off the screenshot shortcut or their "Afterwards" choice taken
-    from the clipboard setting, and the Afterwards choice is saved under a
-    new name, so it starts at **Copy to the clipboard** once.
+### Upgrading
+
+- The output choices start from their defaults once (see Changed below).
+  New: a screenshot's JPEG XR file is deleted once converted unless
+  **Keep the JPEG XR originals** is on.
+- On 2.1.0 and older, the Update button can't find this version: download
+  it from the release page by hand.
 
 ### Added
 
@@ -80,6 +76,72 @@
 - The Screenshots view says what new screenshots are saved as, with a link
   to change it.
 
+### Changed
+
+- The output choices are saved in a new, simpler form, and settings from
+  older versions aren't converted, so these start from their defaults once
+  after updating: what files and screenshots are converted to (now HDR
+  only), each format's options, Discord-compatible PNG and what happens
+  after a screenshot. All other settings are kept.
+- Switching the HDR or SDR format starts that format's own options (such as
+  AVIF quality or PNG precision) from their defaults.
+- An SDR input converted with an HDR-only output always gives an SDR PNG;
+  before, it used the SDR format picked last time (PNG or JPEG).
+- `--diagnostics` lists the options given by their long names.
+- Inside, the code is checked by much stricter lint rules (Clippy pedantic
+  and nursery, no `unwrap`, length and nesting limits), and the app's
+  background work reports to it through one channel. Files made are
+  byte-for-byte the same as before.
+
+- A screenshot's JPEG XR file now goes to the Recycle Bin once all its
+  images are written, so only the formats you chose take space; it stays
+  when converting fails, and with **Keep the JPEG XR originals**. Only
+  screenshots hdrshot just took lose it: those taken before, by another
+  app, in a watched folder or converted again keep theirs. The command line
+  does the same for `--capture` and `--shortcuts`, never for `--watch`
+  alone. The Screenshots view shows a screenshot whose JPEG XR is gone by
+  its image, which Copy, Open and the Recycle Bin then use, and finds a
+  screenshot's images by name, also after changing the format, output or
+  naming that made them, or in an output folder elsewhere. Its row in the
+  file list then stands for that image.
+- **Open HDR images with hdrshot** in Settings (was "Open JPEG XR (.jxr)
+  files with hdrshot") now offers to open OpenEXR (`.exr`) and Radiance
+  HDR (`.hdr`) files too, and lists hdrshot under Open with for every
+  format it reads, now with AVIF, PNG and JPEG, without becoming their
+  default. Its explanation is behind an (i).
+- The screenshots' **Saves as** row is now **Output**: Same as converting
+  files, with what that saves under it, or Own output.
+- Only the HDR image is saved by default: in the app (also after updating,
+  see above), in the browser version for new visitors (an earlier choice
+  is kept there), and on the command line, where running without `--hdr`
+  or `--sdr` now writes only the HDR image. The new `--both` writes both, as
+  before and as `--hdr --sdr` does (#74).
+- Settings show each format's own settings right under it, and only for
+  the formats made: AVIF quality and speed only with AVIF, SDR JPEG quality
+  only when an SDR JPEG is made, Discord-compatible PNG only with PNG. HDR
+  PNG and JPEG XL say they are lossless. A format that isn't made has no
+  row, so no choice shows that does nothing. The Output menu under the
+  list shows the same rows as Settings.
+- Screenshot settings are in three cards: taking them, Saving screenshots
+  and After a screenshot. Their output follows Converting files, which
+  "Saves as" says, unless **Use a different output for screenshots** is
+  on; this replaces the Output menu with "Same as converting".
+- Settings are ordered by job: Screenshots first, then Converting files
+  (output, saving, after converting), Watch folder, App (theme, updates,
+  feedback, background) and Advanced (file names, fine-tuning).
+- Settings that change what you get say so in plain sight: Discord-
+  compatible PNG warns that Windows Photos shows those PNGs in SDR, and
+  Full 16-bit says the files get about twice as large.
+- Unticked checkboxes now have a visible edge; before, they were hard to
+  see against the cards, in the dark theme above all.
+- Rows name the original's format as the format choices do ("JPEG XR"
+  instead of "JXR").
+- The settings row under the file list keeps its parts the same width, so
+  it no longer moves when a setting changes.
+- **JPEG quality** in Settings is now **SDR JPEG quality**, as it only
+  applies to SDR JPEGs; HDR PNG and JPEG XL are lossless and have no
+  quality setting (#74).
+
 ### Fixed
 
 - `--dry-run` called Ultra HDR output "HDR Ultra HDR JPEG".
@@ -113,69 +175,34 @@
   graphics settings (#74).
 - Messages for some screenshot errors, such as a Windows version without
   HDR capture, were replaced by a general driver message; they now show.
+- Screenshots of all screens and region screenshots captured the screens
+  one after another instead of at the same time, which made them slower
+  with several screens.
+- The command line checked screenshots given together with other images
+  for output clashes with the other images' options instead of the
+  screenshot options, so it could convert two inputs to the same file or
+  refuse one that made a different file. `--dry-run` did the same.
+- The command line warned that screenshot format options had no effect
+  when a folder of screenshots was given.
+- Copy for Discord and dragging out a screenshot's row made the PNG with
+  the options for other files instead of the screenshot output's.
+- Stopping a screenshot's conversion while hdrshot was in the tray gave
+  no notification.
+- On laptops with two graphics chips, Copy diagnostics could list a
+  screen twice.
 
-### Changed
+### Removed
 
-- All settings start from their defaults once after this update: they are
-  saved in a new, simpler form, and older settings are not converted.
-- Switching the HDR or SDR format starts that format's own options (such as
-  AVIF quality or PNG precision) from their defaults.
-- An SDR input converted with an HDR-only output always gives an SDR PNG;
-  before, it used the SDR format picked last time (PNG or JPEG).
-- `--diagnostics` lists the options given by their long names.
-- Inside, the code is checked by much stricter lint rules (Clippy pedantic
-  and nursery, no `unwrap`, length and nesting limits), and the app's
-  background work reports to it through one channel. Files made are
-  byte-for-byte the same as before.
-
-- A screenshot's JPEG XR file now goes to the Recycle Bin once all its
-  images are written, so only the formats you chose take space; it stays
-  when converting fails, and with **Keep the JPEG XR originals**. Only
-  screenshots hdrshot just took lose it: those taken before, by another
-  app, in a watched folder or converted again keep theirs. The command line
-  does the same for `--capture` and `--shortcuts`, never for `--watch`
-  alone. The Screenshots view shows a screenshot whose JPEG XR is gone by
-  its image, which Copy, Open and the Recycle Bin then use, and finds a
-  screenshot's images by name, also after changing the format, output or
-  naming that made them, or in an output folder elsewhere. Its row in the
-  file list then stands for that image.
-- **Open HDR images with hdrshot** in Settings (was "Open JPEG XR (.jxr)
-  files with hdrshot") now offers to open OpenEXR (`.exr`) and Radiance
-  HDR (`.hdr`) files too, and lists hdrshot under Open with for every
-  format it reads, now with AVIF, PNG and JPEG, without becoming their
-  default. Its explanation is behind an (i).
-- The screenshots' **Saves as** row is now **Output**: Same as converting
-  files, with what that saves under it, or Own output.
-- Only the HDR image is saved by default: in the app and the browser
-  version for new installs (settings saved by an earlier version keep
-  their choice), and on the command line, where running without `--hdr` or
-  `--sdr` now writes only the HDR image. The new `--both` writes both, as
-  before and as `--hdr --sdr` does (#74).
-- Settings show each format's own settings right under it, and only for
-  the formats made: AVIF quality and speed only with AVIF, SDR JPEG quality
-  only when an SDR JPEG is made, Discord-compatible PNG only with PNG. HDR
-  PNG and JPEG XL say they are lossless. A format that isn't made has no
-  row, so no choice shows that does nothing. The Output menu under the
-  list shows the same rows as Settings.
-- Screenshot settings are in three cards: taking them, Saving screenshots
-  and After a screenshot. Their output follows Converting files, which
-  "Saves as" says, unless **Use a different output for screenshots** is
-  on; this replaces the Output menu with "Same as converting".
-- Settings are ordered by job: Screenshots first, then Converting files
-  (output, saving, after converting), Watch folder, App (theme, updates,
-  feedback, background) and Advanced (file names, fine-tuning).
-- Settings that change what you get say so in plain sight: Discord-
-  compatible PNG warns that Windows Photos shows those PNGs in SDR, and
-  Full 16-bit says the files get about twice as large.
-- Unticked checkboxes now have a visible edge; before, they were hard to
-  see against the cards, in the dark theme above all.
-- Rows name the original's format as the format choices do ("JPEG XR"
-  instead of "JXR").
-- The settings row under the file list keeps its parts the same width, so
-  it no longer moves when a setting changes.
-- **JPEG quality** in Settings is now **SDR JPEG quality**, as it only
-  applies to SDR JPEGs; HDR PNG and JPEG XL are lossless and have no
-  quality setting (#74).
+- Code kept for old versions:
+  - Settings are no longer read from jxr2png's folder, and the jxr2png
+    file association, registry keys and Linux desktop file are no longer
+    cleaned up.
+  - Releases no longer carry `hdrshot-gui.exe`, which the Update button of
+    2.1.0 and older looked for: on those versions, download the new
+    version by hand.
+  - Settings saved by 2.4.x and older no longer get their region shortcut
+    moved off the screenshot shortcut or their "Afterwards" choice taken
+    from the clipboard setting.
 
 ## [2.7.0] - 2026-12-05
 
