@@ -1231,7 +1231,7 @@ mod tests {
         ] {
             let options = ConvertOptions {
                 output: Output::Hdr(format),
-                output_dir: Some(temp_dir(&format!("discord-{format:?}"))),
+                output_dir: Some(temp_dir(&format!("discord-{}", format.extension()))),
                 ..Default::default()
             };
             let (outputs, png) = convert_file_with_discord_png(fixture, &options).unwrap();

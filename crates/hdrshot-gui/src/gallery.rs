@@ -2112,7 +2112,10 @@ mod tests {
                 options.output = Output::Sdr(SdrFormat::JPEG);
                 hdrshot_core::convert_bytes(shot, &options).unwrap().sdr
             };
-            let path = dir.join(format!("Game 2026-11-28 09-05-02 {format:?}.jpg"));
+            let path = dir.join(format!(
+                "Game 2026-11-28 09-05-02 {}.jpg",
+                format.extension()
+            ));
             std::fs::write(&path, jpeg.unwrap()).unwrap();
             assert_eq!(kind_of(&path, None), kind, "{format:?}");
         }
