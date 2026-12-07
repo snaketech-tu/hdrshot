@@ -54,23 +54,23 @@ pub enum Originals {
 }
 
 impl Originals {
-    /// What happens to the originals of a batch of `files`. With
-    /// `screenshots`, those in `captured`, the screenshots hdrshot just
-    /// took, go unless kept, and leave `captured`: each is only in one
-    /// batch, so converted again, even after a stopped batch, it stays.
-    /// They are told by their exact [`hdrshot_core::capture::lexical`]
-    /// path: when unsure, the original stays.
-    /// Other originals all go when `trash`.
-    pub fn of<'a>(
+    /// What happens to the originals of converted files: they go when
+    /// `trash`.
+    pub const fn of_files(trash: bool) -> Self {
+        if trash { Self::Trash } else { Self::Keep }
+    }
+
+    /// What happens to the originals of a batch of screenshots, `files`.
+    /// Those in `captured`, the screenshots hdrshot just took, go unless
+    /// `keep`, and leave `captured`: each is only in one batch, so
+    /// converted again, even after a stopped batch, it stays. They are
+    /// told by their exact [`hdrshot_core::capture::lexical`] path: when
+    /// unsure, the original stays.
+    pub fn of_screenshots<'a>(
         files: impl IntoIterator<Item = &'a PathBuf>,
-        screenshots: bool,
         keep: bool,
-        trash: bool,
         captured: &mut std::collections::HashSet<PathBuf>,
     ) -> Self {
-        if !screenshots {
-            return if trash { Self::Trash } else { Self::Keep };
-        }
         let mut these = std::collections::HashSet::new();
         for file in files {
             if captured.remove(&hdrshot_core::capture::lexical(file)) {

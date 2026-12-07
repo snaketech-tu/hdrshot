@@ -1017,6 +1017,10 @@ pub(crate) fn size_value(max_height: Option<u32>) -> String {
 /// remembered: every session starts out matching the original screenshots.
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent on/off preferences, each its own checkbox"
+)]
 pub(crate) struct Settings {
     /// What converting files makes, each format with its settings.
     pub(crate) output: Output,

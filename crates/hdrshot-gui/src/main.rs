@@ -82,21 +82,13 @@ fn main() {
     // them onto the program's icon.
     let mut files: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     // Started by the old version after an update; it quits right away.
-    let updated = files
-        .first()
-        .is_some_and(|f| f.as_os_str() == update::UPDATED_FLAG);
+    let updated = take_flag(&mut files, update::UPDATED_FLAG);
     if updated {
-        files.remove(0);
         single::wait_for_exit(std::time::Duration::from_secs(10));
     }
     update::clean_up();
     // Shows the first-run setup again, for testing it.
-    let setup = files
-        .first()
-        .is_some_and(|f| f.as_os_str() == setup::SETUP_FLAG);
-    if setup {
-        files.remove(0);
-    }
+    let setup = take_flag(&mut files, setup::SETUP_FLAG);
     // From Explorer's "Convert with hdrshot", to convert the files right
     // away, or the start at sign-in.
     let launch = match files.first().and_then(|f| f.to_str()) {
@@ -123,11 +115,27 @@ fn main() {
         .with_drag_and_drop(true)
         .with_icon(icon());
     if let Err(e) = window::run(viewport, |ctx| {
-        App::new(ctx, files, launch, listener, updated, setup)
+        let mut app = App::new(ctx, files, launch, listener);
+        if updated {
+            app.show_toast(format!("Updated to hdrshot {}", update::CURRENT), ctx);
+        }
+        if setup {
+            app.settings.setup = Some(SetupStep::Copy);
+        }
+        app
     }) {
         eprintln!("hdrshot: {e}");
         std::process::exit(1);
     }
+}
+
+/// Whether the command line starts with `flag`, which is then removed.
+fn take_flag(args: &mut Vec<PathBuf>, flag: &str) -> bool {
+    let found = args.first().is_some_and(|f| f.as_os_str() == flag);
+    if found {
+        args.remove(0);
+    }
+    found
 }
 
 #[expect(clippy::expect_used, reason = "the bundled icon is a fixed, valid PNG")]
@@ -261,13 +269,8 @@ impl App {
         files: Vec<PathBuf>,
         launch: single::Launch,
         listener: Option<single::Listener>,
-        updated: bool,
-        setup: bool,
     ) -> Self {
-        let mut settings: Settings = storage::load(SETTINGS_KEY).unwrap_or_default();
-        if setup {
-            settings.setup = Some(SetupStep::Copy);
-        }
+        let settings: Settings = storage::load(SETTINGS_KEY).unwrap_or_default();
         let hidden = launch == single::Launch::Tray && settings.tray && tray::SUPPORTED;
         let (sender, inbox) = channel();
         let events = Events::new(sender, ctx.clone());
@@ -340,9 +343,6 @@ impl App {
             app.waiting = files;
         } else {
             app.add_paths(files);
-        }
-        if updated {
-            app.show_toast(format!("Updated to hdrshot {}", update::CURRENT), ctx);
         }
         if app.settings.theme != ThemeChoice::System {
             app.settings.theme.apply(ctx);

@@ -182,13 +182,16 @@ impl App {
         // Recycle Bin, unless they are to be kept. Each is only in one
         // batch: converted again, even after a stopped batch, it stays.
         // Other originals go to the Recycle Bin when asked to.
-        let originals = Originals::of(
-            files.iter().map(|(_, path)| path),
-            screenshots,
-            self.settings.keep_originals,
-            self.settings.trash_originals,
-            self.captured_shots(),
-        );
+        let originals = if screenshots {
+            let keep = self.settings.keep_originals;
+            Originals::of_screenshots(
+                files.iter().map(|(_, path)| path),
+                keep,
+                self.captured_shots(),
+            )
+        } else {
+            Originals::of_files(self.settings.trash_originals)
+        };
         self.job = Some(Job::start(
             files,
             self.batch_options(existing, screenshots),
@@ -725,36 +728,36 @@ mod tests {
         let batch = [taken.clone(), there_before.clone()];
         let place = hdrshot_core::capture::lexical;
         let mut captured = [place(&taken)].into();
-        let originals = Originals::of(&batch, true, false, false, &mut captured);
+        let originals = Originals::of_screenshots(&batch, false, &mut captured);
         assert!(originals.goes(&taken));
         // Another screenshot in the folder, or one of another app, stays.
         assert!(!originals.goes(&there_before));
         // Converted again, after a stopped batch too, it stays.
         assert!(captured.is_empty());
-        let again = Originals::of(&batch, true, false, false, &mut captured);
+        let again = Originals::of_screenshots(&batch, false, &mut captured);
         assert!(!again.goes(&taken));
         // Spelled otherwise by the watch folder that added it.
         let watched = PathBuf::from("shots/./Game 2026-11-28 09-05-02.jxr");
         let mut captured = [place(&taken)].into();
-        let originals = Originals::of([&watched], true, false, false, &mut captured);
+        let originals = Originals::of_screenshots([&watched], false, &mut captured);
         assert!(originals.goes(&watched));
         // Spelled so it may be another file, as through a link: not sure,
         // so it stays.
         let linked = PathBuf::from("linked/Game 2026-11-28 09-05-02.jxr");
         let mut captured = [place(&taken)].into();
-        let originals = Originals::of([&linked], true, false, false, &mut captured);
+        let originals = Originals::of_screenshots([&linked], false, &mut captured);
         assert!(!originals.goes(&linked));
         // Keep the JPEG XR originals.
         let mut captured = [place(&taken)].into();
-        let kept = Originals::of(&batch, true, true, false, &mut captured);
+        let kept = Originals::of_screenshots(&batch, true, &mut captured);
         assert!(!kept.goes(&taken));
         assert!(captured.is_empty());
         // Move originals to the Recycle Bin is for other files only.
-        let shots = Originals::of(&batch, true, false, true, &mut Default::default());
+        let shots = Originals::of_screenshots(&batch, false, &mut Default::default());
         assert!(!shots.goes(&there_before));
-        let files = Originals::of(&batch, false, false, true, &mut Default::default());
+        let files = Originals::of_files(true);
         assert!(files.goes(&there_before));
-        let none = Originals::of(&batch, false, false, false, &mut Default::default());
+        let none = Originals::of_files(false);
         assert!(!none.goes(&there_before));
     }
 

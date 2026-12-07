@@ -673,8 +673,6 @@ impl Drop for Loader {
 
 /// The Screenshots view's state.
 pub(crate) struct Gallery {
-    /// Whether the view shows, so its thumbnails are kept.
-    open: bool,
     /// The folder scanned.
     dir: Option<PathBuf>,
     shots: Vec<Shot>,
@@ -690,6 +688,7 @@ pub(crate) struct Gallery {
     /// Each game with its number of screenshots, by name.
     games: Vec<(String, usize)>,
     thumbs: HashMap<PathBuf, Thumbnail>,
+    /// Loads thumbnails while the view shows.
     loader: Option<Loader>,
     /// Counts the frames the view showed in, for dropping old thumbnails.
     frame: u64,
@@ -705,7 +704,6 @@ type Trashed = (PathBuf, Result<(), String>);
 impl Default for Gallery {
     fn default() -> Self {
         Self {
-            open: false,
             dir: None,
             shots: Vec::new(),
             scanned: false,
@@ -727,7 +725,6 @@ impl Gallery {
     /// Frees the thumbnails and stops decoding them; the list stays, to
     /// show right away the next time.
     pub(crate) fn close(&mut self) {
-        self.open = false;
         self.loader = None;
         self.thumbs.clear();
     }
@@ -822,12 +819,11 @@ impl App {
         let settings = self.settings_shown();
         let settings_closed =
             std::mem::replace(&mut self.gallery.under_settings, settings) && !settings;
-        if active && !self.gallery.open {
-            self.gallery.open = true;
+        if active && self.gallery.loader.is_none() {
             self.gallery.loader = Some(Loader::new(ctx));
             self.gallery_folder();
             self.rescan_gallery(ctx);
-        } else if !active && self.gallery.open {
+        } else if !active && self.gallery.loader.is_some() {
             self.gallery.close();
         } else if active && settings_closed {
             // The folder may have been changed there.
@@ -908,7 +904,7 @@ impl App {
     pub(crate) fn rescan_gallery(&mut self, ctx: &egui::Context) {
         let options = self.shot_options();
         let gallery = &mut self.gallery;
-        if !gallery.open {
+        if gallery.loader.is_none() {
             return;
         }
         if gallery.scan.is_some() {

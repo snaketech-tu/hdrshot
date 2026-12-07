@@ -465,9 +465,9 @@ mod tests {
         assert_eq!(managed_by(Path::new(download)), None);
     }
 
-    /// A release as GitHub's API lists it, with every file `release.yml`
-    /// uploads.
-    fn api_release(tag: &str, draft: bool, prerelease: bool) -> serde_json::Value {
+    /// A published release as GitHub's API lists it, with every file
+    /// `release.yml` uploads.
+    fn api_release(tag: &str) -> serde_json::Value {
         let names = [
             "hdrshot.exe",
             "hdrshot-cli.exe",
@@ -481,13 +481,19 @@ mod tests {
             "tag_name": tag,
             "body": format!("Notes for {tag}"),
             "html_url": format!("https://github.com/snaketech-tu/hdrshot/releases/tag/{tag}"),
-            "draft": draft,
-            "prerelease": prerelease,
+            "draft": false,
+            "prerelease": false,
             "assets": names.iter().map(|name| serde_json::json!({
                 "name": name,
                 "browser_download_url": format!("https://github.com/snaketech-tu/hdrshot/releases/download/{tag}/{name}"),
             })).collect::<Vec<_>>(),
         })
+    }
+
+    /// `release` with `flag`, such as "draft", set.
+    fn with(mut release: serde_json::Value, flag: &str) -> serde_json::Value {
+        release[flag] = true.into();
+        release
     }
 
     fn releases(list: &[serde_json::Value]) -> Vec<ApiRelease> {
@@ -503,7 +509,7 @@ mod tests {
 
     #[test]
     fn each_platform_gets_its_own_download() {
-        let list = [api_release("v9.0.0", false, false)];
+        let list = [api_release("v9.0.0")];
         for (asset, name) in [
             (Some("hdrshot.exe"), "hdrshot.exe"),
             (Some("hdrshot-gui-macos.dmg"), "hdrshot-gui-macos.dmg"),
@@ -536,7 +542,7 @@ mod tests {
         if let Some(asset) = ASSET {
             assert!(workflow.contains(asset), "release.yml doesn't make {asset}");
             assert!(
-                newer(&[api_release("v9.0.0", false, false)], "2.3.2", Some(asset))[0]
+                newer(&[api_release("v9.0.0")], "2.3.2", Some(asset))[0]
                     .download
                     .is_some()
             );
@@ -547,13 +553,13 @@ mod tests {
     #[test]
     fn newer_releases_newest_first() {
         let list = [
-            api_release("v2.3.1", false, false),
-            api_release("v2.10.0", false, false),
-            api_release("v2.4.0", false, false),
-            api_release("v3.0.0", true, false),
-            api_release("v3.0.0-rc.1", false, true),
-            api_release("v2.3.2", false, false),
-            api_release("nightly", false, false),
+            api_release("v2.3.1"),
+            api_release("v2.10.0"),
+            api_release("v2.4.0"),
+            with(api_release("v3.0.0"), "draft"),
+            with(api_release("v3.0.0-rc.1"), "prerelease"),
+            api_release("v2.3.2"),
+            api_release("nightly"),
         ];
         let found = newer(&list, "2.3.2", Some("hdrshot.exe"));
         let versions: Vec<_> = found.iter().map(|r| r.version.as_str()).collect();
@@ -568,7 +574,7 @@ mod tests {
 
     #[test]
     fn release_without_the_file_has_no_download() {
-        let mut release = api_release("v9.0.0", false, false);
+        let mut release = api_release("v9.0.0");
         release["assets"] = serde_json::json!([]);
         let found = newer(&[release], "2.3.2", Some("hdrshot.exe"));
         assert!(found[0].download.is_none());
