@@ -42,77 +42,15 @@ impl App {
         egui::Modal::new(egui::Id::unique("setup"))
             .frame(egui::Frame::popup(&ctx.global_style()).inner_margin(20))
             .show(ctx, |ui| {
-                ui.set_width(360.0);
-                ui.spacing_mut().item_spacing.y = 6.0;
-                let (number, title, text) = match step {
-                    SetupStep::Copy => (
-                        1,
-                        "What should Copy give?",
-                        "PNG for Discord shows in HDR on Discord. The saved file is \
-                         the image as saved, for HDR viewers, Windows Photos or a \
-                         folder. Copy buttons, Ctrl+C and copying after converting \
-                         use it.",
-                    ),
-                    SetupStep::Watch => (
-                        2,
-                        "Watch a folder for new screenshots?",
-                        "While hdrshot runs, it converts each new image saved in \
-                         the folder.",
-                    ),
-                };
-                ui.label(
-                    RichText::new(format!("Step {number} of 2"))
-                        .size(12.0)
-                        .weak(),
-                );
-                ui.label(RichText::new(title).font(theme::semibold(16.0)));
-                ui.label(RichText::new(text).size(12.5).weak());
-                ui.add_space(6.0);
-                let choice = |ui: &mut egui::Ui, label: &str| {
-                    ui.add_sized([ui.available_width(), 32.0], egui::Button::new(label))
-                        .clicked()
-                };
-                match step {
-                    SetupStep::Copy => {
-                        for (kind, label) in COPY_CHOICES {
-                            if choice(ui, label) {
-                                action = Some(Action::Copy(kind));
-                            }
-                        }
-                    }
-                    SetupStep::Watch => {
-                        for folder in folders {
-                            if choice(ui, &format!("{} screenshots", folder.app)) {
-                                action = Some(Action::Watch(WatchChoice::Folder(&folder.dir)));
-                            }
-                        }
-                        if choice(ui, "Another folder…") {
-                            action = Some(Action::Watch(WatchChoice::Other));
-                        }
-                        if choice(ui, "Don't watch a folder") {
-                            action = Some(Action::Watch(WatchChoice::None));
-                        }
-                    }
-                }
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new("You can change this later in Settings.")
-                        .size(12.0)
-                        .weak(),
-                );
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    if step == SetupStep::Watch && ui.button("Back").clicked() {
-                        action = Some(Action::Back);
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Skip setup").clicked() {
-                            action = Some(Action::Skip);
-                        }
-                    });
-                });
+                action = step_ui(ui, step, folders);
             });
-        let Some(action) = action else { return };
+        if let Some(action) = action {
+            self.setup_action(action, ctx);
+        }
+    }
+
+    /// Moves the setup on as the user chose.
+    fn setup_action(&mut self, action: Action<'_>, ctx: &egui::Context) {
         let s = &mut self.settings;
         let dir = match action {
             Action::Copy(kind) => {
@@ -148,4 +86,83 @@ impl App {
             self.settings.watch = true;
         }
     }
+}
+
+/// One step of the setup dialog; what the user did, if anything.
+fn step_ui<'a>(
+    ui: &mut egui::Ui,
+    step: SetupStep,
+    folders: &'a [watching::CaptureFolder],
+) -> Option<Action<'a>> {
+    let mut action = None;
+    ui.set_width(360.0);
+    ui.spacing_mut().item_spacing.y = 6.0;
+    let (number, title, text) = match step {
+        SetupStep::Copy => (
+            1,
+            "What should Copy give?",
+            "PNG for Discord shows in HDR on Discord. The saved file is \
+                 the image as saved, for HDR viewers, Windows Photos or a \
+                 folder. Copy buttons, Ctrl+C and copying after converting \
+                 use it.",
+        ),
+        SetupStep::Watch => (
+            2,
+            "Watch a folder for new screenshots?",
+            "While hdrshot runs, it converts each new image saved in \
+                 the folder.",
+        ),
+    };
+    ui.label(
+        RichText::new(format!("Step {number} of 2"))
+            .size(12.0)
+            .weak(),
+    );
+    ui.label(RichText::new(title).font(theme::semibold(16.0)));
+    ui.label(RichText::new(text).size(12.5).weak());
+    ui.add_space(6.0);
+    let choice = |ui: &mut egui::Ui, label: &str| {
+        ui.add_sized([ui.available_width(), 32.0], egui::Button::new(label))
+            .clicked()
+    };
+    match step {
+        SetupStep::Copy => {
+            for (kind, label) in COPY_CHOICES {
+                if choice(ui, label) {
+                    action = Some(Action::Copy(kind));
+                }
+            }
+        }
+        SetupStep::Watch => {
+            for folder in folders {
+                if choice(ui, &format!("{} screenshots", folder.app)) {
+                    action = Some(Action::Watch(WatchChoice::Folder(&folder.dir)));
+                }
+            }
+            if choice(ui, "Another folder…") {
+                action = Some(Action::Watch(WatchChoice::Other));
+            }
+            if choice(ui, "Don't watch a folder") {
+                action = Some(Action::Watch(WatchChoice::None));
+            }
+        }
+    }
+    ui.add_space(6.0);
+    ui.label(
+        RichText::new("You can change this later in Settings.")
+            .size(12.0)
+            .weak(),
+    );
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        if step == SetupStep::Watch && ui.button("Back").clicked() {
+            action = Some(Action::Back);
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("Skip setup").clicked() {
+                action = Some(Action::Skip);
+            }
+        });
+    });
+    action
 }

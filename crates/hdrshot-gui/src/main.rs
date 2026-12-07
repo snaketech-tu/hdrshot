@@ -482,10 +482,9 @@ impl App {
     }
 }
 
-impl window::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        self.poll_job(&ctx);
+impl App {
+    /// Follows the window getting focus, and takes files dropped on it.
+    fn window_input(&mut self, ui: &egui::Ui, ctx: &egui::Context) {
         let focused = ui.input(|i| {
             i.raw
                 .events
@@ -496,11 +495,11 @@ impl window::App for App {
             if assoc::SUPPORTED {
                 self.opens_hdr_files = assoc::is_default();
             }
-            theme::sync_motion(&ctx);
+            theme::sync_motion(ctx);
             // Windows puts the title bar back to the system's theme when
             // any system setting changes.
             if self.settings.theme != ThemeChoice::System {
-                self.settings.theme.apply(&ctx);
+                self.settings.theme.apply(ctx);
             }
         }
         // Not the files being dragged out, dropped back onto the window.
@@ -517,6 +516,14 @@ impl window::App for App {
             self.page = Page::Main;
             self.viewer = None;
         }
+    }
+}
+
+impl window::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        self.poll_job(&ctx);
+        self.window_input(ui, &ctx);
         self.shortcuts(&ctx);
         self.receive_events(&ctx);
         self.sync_watch(&ctx);

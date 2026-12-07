@@ -209,41 +209,7 @@ impl App {
         while let Ok(event) = job.events.try_recv() {
             match event {
                 Event::Started(i) => self.files[i].status = Status::Converting,
-                Event::Finished(i, result) => {
-                    let entry = &mut self.files[i];
-                    let made = result
-                        .as_ref()
-                        .ok()
-                        .and_then(|o| o.hdr.as_ref().or(o.sdr.as_ref()));
-                    let converted = made.map(|made| (entry.path.clone(), made.clone()));
-                    entry.status = match result {
-                        Ok(outputs) => {
-                            let (saved, bytes) = saved_summary(&outputs);
-                            entry.saved = saved;
-                            self.batch.bytes += bytes;
-                            self.batch
-                                .results
-                                .push((entry.path.clone(), outputs.clone()));
-                            if outputs.hdr.is_none() && outputs.sdr.is_none() {
-                                self.batch.skipped += 1;
-                            } else {
-                                self.last_converted = Some(entry.path.clone());
-                                self.batch.last_output =
-                                    outputs.hdr.clone().or_else(|| outputs.sdr.clone());
-                            }
-                            Status::Done(outputs)
-                        }
-                        Err(e) => {
-                            self.batch.failed += 1;
-                            Status::Failed(e)
-                        }
-                    };
-                    self.batch.done += 1;
-                    self.batch.last_finished = now;
-                    if let Some((path, made)) = converted {
-                        self.shot_converted(&path, &made);
-                    }
-                }
+                Event::Finished(i, result) => self.on_finished(i, result, now),
                 Event::Trashed(i, why, result) => {
                     let entry = &mut self.files[i];
                     let gone = self.batch.original_moved(&entry.path, why, result);
@@ -274,41 +240,82 @@ impl App {
         }
         if done {
             self.batch.stopped = job.is_cancelled();
-            // The Screenshots view shows the images made, and a screenshot
-            // whose JPEG XR was deleted by its image.
-            if self.batch.screenshots {
-                self.rescan_gallery(ctx);
-            }
-            // A screenshot's capture was announced already, and its
-            // folder is wanted only once it has gone well.
-            let quiet = self.batch.screenshots && self.batch.outcome() != Outcome::Problem;
-            if self.batch.screenshots
-                && !self.batch.stopped
-                && self.settings.after_shot == AfterShot::Reveal
-                && let Some(output) = &self.batch.last_output
-            {
-                show_in_folder(output);
-            }
-            // Flash the taskbar button (bounce the Dock icon on macOS) if
-            // the user switched to something else meanwhile.
-            if !quiet && !self.in_tray() && !ctx.input(|i| i.focused) {
-                ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
-                    egui::UserAttentionType::Informational,
-                ));
-            }
-            self.banner = true;
-            if !quiet {
-                self.notify_batch(ctx);
-                self.forget_screenshot_notes();
-            } else if !self.batch.stopped {
-                self.screenshot_files_note(copied_message, ctx);
-            }
-            self.start_deferred(ctx);
+            self.on_batch_done(copied_message, ctx);
         } else {
             // For the time left and the progress between files.
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
             self.job = Some(job);
         }
+    }
+
+    /// One file of the batch converted, or failed to.
+    fn on_finished(&mut self, i: usize, result: Result<Outputs, String>, now: f64) {
+        let entry = &mut self.files[i];
+        let made = result
+            .as_ref()
+            .ok()
+            .and_then(|o| o.hdr.as_ref().or(o.sdr.as_ref()));
+        let converted = made.map(|made| (entry.path.clone(), made.clone()));
+        entry.status = match result {
+            Ok(outputs) => {
+                let (saved, bytes) = saved_summary(&outputs);
+                entry.saved = saved;
+                self.batch.bytes += bytes;
+                self.batch
+                    .results
+                    .push((entry.path.clone(), outputs.clone()));
+                if outputs.hdr.is_none() && outputs.sdr.is_none() {
+                    self.batch.skipped += 1;
+                } else {
+                    self.last_converted = Some(entry.path.clone());
+                    self.batch.last_output = outputs.hdr.clone().or_else(|| outputs.sdr.clone());
+                }
+                Status::Done(outputs)
+            }
+            Err(e) => {
+                self.batch.failed += 1;
+                Status::Failed(e)
+            }
+        };
+        self.batch.done += 1;
+        self.batch.last_finished = now;
+        if let Some((path, made)) = converted {
+            self.shot_converted(&path, &made);
+        }
+    }
+
+    /// The batch has ended: rescan, reveal, notify, start what waited.
+    fn on_batch_done(&mut self, copied_message: Option<String>, ctx: &egui::Context) {
+        // The Screenshots view shows the images made, and a screenshot
+        // whose JPEG XR was deleted by its image.
+        if self.batch.screenshots {
+            self.rescan_gallery(ctx);
+        }
+        // A screenshot's capture was announced already, and its
+        // folder is wanted only once it has gone well.
+        let quiet = self.batch.screenshots && self.batch.outcome() != Outcome::Problem;
+        if self.batch.screenshots
+            && !self.batch.stopped
+            && self.settings.after_shot == AfterShot::Reveal
+            && let Some(output) = &self.batch.last_output
+        {
+            show_in_folder(output);
+        }
+        // Flash the taskbar button (bounce the Dock icon on macOS) if
+        // the user switched to something else meanwhile.
+        if !quiet && !self.in_tray() && !ctx.input(|i| i.focused) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                egui::UserAttentionType::Informational,
+            ));
+        }
+        self.banner = true;
+        if !quiet {
+            self.notify_batch(ctx);
+            self.forget_screenshot_notes();
+        } else if !self.batch.stopped {
+            self.screenshot_files_note(copied_message, ctx);
+        }
+        self.start_deferred(ctx);
     }
 
     /// Once a batch has ended, converts the screenshots set aside from it

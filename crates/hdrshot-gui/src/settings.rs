@@ -22,6 +22,46 @@ impl App {
             .map(|salt| ui.scope_id().with(("settings strip", *salt)))
             .collect();
         let is_open = |i: usize| egui::Popup::is_id_open(ui.ctx(), ids[i]);
+        let items = self.chip_items(&is_open);
+        let tuned = items.len() > 4;
+        let hints = [
+            "What to create",
+            "Where to save",
+            "Largest output size",
+            "What happens after converting",
+        ];
+        let responses = theme::strip(ui, &items);
+        for (i, response) in responses.iter().enumerate().take(4) {
+            let response = if items[i].open {
+                response.clone()
+            } else {
+                response.clone().on_hover_text(hints[i])
+            };
+            strip_menu(&response, ids[i], |ui| match i {
+                0 => settings_grid(ui, "output menu", |ui| self.output_rows(ui)),
+                1 => {
+                    if self.save_menu(ui) {
+                        ui.close();
+                    }
+                }
+                2 => self.size_menu(ui),
+                _ => settings_grid(ui, "after menu", |ui| self.after_rows(ui)),
+            });
+        }
+        if tuned
+            && responses[4]
+                .clone()
+                .on_hover_text(
+                    "Fine-tuning is changed for this session. Click to see it in Settings.",
+                )
+                .clicked()
+        {
+            self.page = Page::Settings;
+        }
+    }
+
+    /// The chips, one per menu, and "Tuning" when fine-tuning is changed.
+    fn chip_items(&self, is_open: &dyn Fn(usize) -> bool) -> Vec<theme::StripItem> {
         let save = self.settings.save_summary();
         let save = save.strip_prefix("In ").unwrap_or(&save).to_owned();
         let no_folder = self.settings.save_to_folder && self.settings.output_dir.is_none();
@@ -52,8 +92,7 @@ impl App {
                 open: is_open(3),
             },
         ];
-        let tuned = !self.tuning.is_default();
-        if tuned {
+        if !self.tuning.is_default() {
             items.push(theme::StripItem {
                 label: "Tuning",
                 value: "Custom".to_owned(),
@@ -61,64 +100,31 @@ impl App {
                 open: false,
             });
         }
-        let hints = [
-            "What to create",
-            "Where to save",
-            "Largest output size",
-            "What happens after converting",
-        ];
-        let responses = theme::strip(ui, &items);
-        for (i, response) in responses.iter().enumerate().take(4) {
-            let response = if items[i].open {
-                response.clone()
-            } else {
-                response.clone().on_hover_text(hints[i])
-            };
-            strip_menu(&response, ids[i], |ui| match i {
-                0 => settings_grid(ui, "output menu", |ui| self.output_rows(ui)),
-                1 => {
-                    if self.save_menu(ui) {
-                        ui.close();
-                    }
-                }
-                2 => {
-                    ui.set_max_width(260.0);
-                    let labels: Vec<_> = HEIGHTS
-                        .iter()
-                        .map(|&h| (h, self.resolution_label(h)))
-                        .collect();
-                    for (h, label) in labels {
-                        if ui
-                            .selectable_value(&mut self.max_height, h, label)
-                            .clicked()
-                        {
-                            ui.close();
-                        }
-                    }
-                    ui.label(
-                        RichText::new(
-                            "Keeps the aspect ratio. Smaller images are never scaled up.",
-                        )
-                        .weak()
-                        .size(12.0),
-                    );
-                }
-                _ => settings_grid(ui, "after menu", |ui| self.after_rows(ui)),
-            });
-        }
-        if tuned
-            && responses[4]
-                .clone()
-                .on_hover_text(
-                    "Fine-tuning is changed for this session. Click to see it in Settings.",
-                )
-                .clicked()
-        {
-            self.page = Page::Settings;
-        }
+        items
     }
 
-    /// The Settings page, in place of the file list.
+    /// The Size chip's menu: the height limits.
+    fn size_menu(&mut self, ui: &mut egui::Ui) {
+        ui.set_max_width(260.0);
+        let labels: Vec<_> = HEIGHTS
+            .iter()
+            .map(|&h| (h, self.resolution_label(h)))
+            .collect();
+        for (h, label) in labels {
+            if ui
+                .selectable_value(&mut self.max_height, h, label)
+                .clicked()
+            {
+                ui.close();
+            }
+        }
+        ui.label(
+            RichText::new("Keeps the aspect ratio. Smaller images are never scaled up.")
+                .weak()
+                .size(12.0),
+        );
+    }
+
     /// The Settings page over the window, `shown` of the way in: it slides
     /// in from the right as it fades in. Only in place does it take clicks.
     pub(crate) fn settings_layer(&mut self, ctx: &egui::Context, frame: egui::Frame, shown: f32) {
@@ -155,61 +161,64 @@ impl App {
         ui.add_space(4.0);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
-            .show(ui, |ui| {
-                if self.running() {
-                    ui.weak("Settings can be changed once the images are converted.");
-                }
-                // Ordered by job: taking screenshots first, as most use the
-                // app for that, then converting files, then the app itself,
-                // and settings few need last.
-                ui.add_enabled_ui(!self.running(), |ui| {
-                    if screenshot::SUPPORTED {
-                        theme::section(ui, "Screenshots");
-                        theme::card(ui, |ui| self.screenshot_ui(ui));
-                        theme::subsection(ui, "Saving screenshots");
-                        theme::card(ui, |ui| self.screenshot_saving_ui(ui));
-                        theme::subsection(ui, "After a screenshot");
-                        theme::card(ui, |ui| {
-                            settings_grid(ui, "after screenshot", |ui| {
-                                self.screenshot_after_rows(ui);
-                            });
-                        });
-                    }
-                    theme::section(ui, "Converting files");
-                    theme::card(ui, |ui| {
-                        settings_grid(ui, "output", |ui| {
-                            self.output_rows(ui);
-                            self.resolution_row(ui);
-                        });
-                        self.what_gets_saved_ui(ui, OutputFor::Converting);
-                    });
-                    theme::subsection(ui, "Saving");
-                    theme::card(ui, |ui| self.saving_ui(ui));
-                    theme::subsection(ui, "After converting");
-                    theme::card(ui, |ui| {
-                        settings_grid(ui, "after", |ui| self.after_rows(ui));
-                    });
-                    theme::section(ui, "Watch folder");
-                    theme::card(ui, |ui| self.watch_ui(ui));
-                });
-                theme::section(ui, "App");
+            .show(ui, |ui| self.settings_sections(ui));
+    }
+
+    /// Every section of the Settings page.
+    fn settings_sections(&mut self, ui: &mut egui::Ui) {
+        if self.running() {
+            ui.weak("Settings can be changed once the images are converted.");
+        }
+        // Ordered by job: taking screenshots first, as most use the
+        // app for that, then converting files, then the app itself,
+        // and settings few need last.
+        ui.add_enabled_ui(!self.running(), |ui| {
+            if screenshot::SUPPORTED {
+                theme::section(ui, "Screenshots");
+                theme::card(ui, |ui| self.screenshot_ui(ui));
+                theme::subsection(ui, "Saving screenshots");
+                theme::card(ui, |ui| self.screenshot_saving_ui(ui));
+                theme::subsection(ui, "After a screenshot");
                 theme::card(ui, |ui| {
-                    settings_grid(ui, "general", |ui| self.general_rows(ui));
-                });
-                if tray::SUPPORTED {
-                    theme::subsection(ui, "Background");
-                    theme::card(ui, |ui| {
-                        settings_grid(ui, "background", |ui| self.background_rows(ui));
+                    settings_grid(ui, "after screenshot", |ui| {
+                        self.screenshot_after_rows(ui);
                     });
-                }
-                ui.add_enabled_ui(!self.running(), |ui| {
-                    theme::section(ui, "Advanced");
-                    theme::subsection(ui, "File names");
-                    theme::card(ui, |ui| self.names_ui(ui));
-                    theme::subsection(ui, "Fine-tuning");
-                    theme::card(ui, |ui| self.tuning_ui(ui));
                 });
+            }
+            theme::section(ui, "Converting files");
+            theme::card(ui, |ui| {
+                settings_grid(ui, "output", |ui| {
+                    self.output_rows(ui);
+                    self.resolution_row(ui);
+                });
+                self.what_gets_saved_ui(ui, OutputFor::Converting);
             });
+            theme::subsection(ui, "Saving");
+            theme::card(ui, |ui| self.saving_ui(ui));
+            theme::subsection(ui, "After converting");
+            theme::card(ui, |ui| {
+                settings_grid(ui, "after", |ui| self.after_rows(ui));
+            });
+            theme::section(ui, "Watch folder");
+            theme::card(ui, |ui| self.watch_ui(ui));
+        });
+        theme::section(ui, "App");
+        theme::card(ui, |ui| {
+            settings_grid(ui, "general", |ui| self.general_rows(ui));
+        });
+        if tray::SUPPORTED {
+            theme::subsection(ui, "Background");
+            theme::card(ui, |ui| {
+                settings_grid(ui, "background", |ui| self.background_rows(ui));
+            });
+        }
+        ui.add_enabled_ui(!self.running(), |ui| {
+            theme::section(ui, "Advanced");
+            theme::subsection(ui, "File names");
+            theme::card(ui, |ui| self.names_ui(ui));
+            theme::subsection(ui, "Fine-tuning");
+            theme::card(ui, |ui| self.tuning_ui(ui));
+        });
     }
 
     /// The theme, the weekly update check and the default app: rows of a

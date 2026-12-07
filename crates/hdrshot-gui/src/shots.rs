@@ -676,18 +676,10 @@ impl App {
         settings_grid(ui, "screenshots", |ui| {
             theme::row_label(ui, "Shortcut");
             ui.vertical(|ui| {
-                let current = self.settings.screenshot_shortcut;
-                egui::ComboBox::from_id_salt("screenshot shortcut")
-                    .selected_text(current.label())
-                    .show_ui(ui, |ui| {
-                        for shortcut in Shortcut::ALL {
-                            ui.selectable_value(
-                                &mut self.settings.screenshot_shortcut,
-                                shortcut,
-                                shortcut.label(),
-                            );
-                        }
-                    });
+                let shortcut = &mut self.settings.screenshot_shortcut;
+                theme::dropdown(ui, "screenshot shortcut", shortcut, Shortcut::ALL, |s| {
+                    s.label().to_owned()
+                });
                 if let Some(error) = &self.shots.error {
                     ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
                 }
@@ -696,24 +688,15 @@ impl App {
 
             theme::row_label(ui, "Region shortcut");
             ui.vertical(|ui| {
-                let current = self.settings.region_shortcut;
+                let shortcut = &mut self.settings.region_shortcut;
                 theme::explained(
                     ui,
                     "Freezes the screen with the mouse pointer: drag a box to save that \
                      part, or click a window to save it. Escape cancels.",
                     |ui| {
-                        egui::ComboBox::from_id_salt("region shortcut")
-                            .selected_text(current.label())
-                            .show_ui(ui, |ui| {
-                                for shortcut in Shortcut::ALL {
-                                    ui.selectable_value(
-                                        &mut self.settings.region_shortcut,
-                                        shortcut,
-                                        shortcut.label(),
-                                    );
-                                }
-                            })
-                            .response
+                        theme::dropdown(ui, "region shortcut", shortcut, Shortcut::ALL, |s| {
+                            s.label().to_owned()
+                        })
                     },
                 );
                 if let Some(error) = &self.shots.region_error {
@@ -727,7 +710,7 @@ impl App {
             ui.end_row();
 
             theme::row_label(ui, "Capture");
-            let current = self.settings.screenshot_area;
+            let area = &mut self.settings.screenshot_area;
             theme::explained(
                 ui,
                 "Game window takes only the window in front, without the taskbar or \
@@ -735,24 +718,15 @@ impl App {
                  All screens takes every screen in one picture. The tray menu takes \
                  the whole screen it is on, or all screens.",
                 |ui| {
-                    egui::ComboBox::from_id_salt("screenshot area")
-                        .selected_text(current.label())
-                        .show_ui(ui, |ui| {
-                            for area in Area::ALL {
-                                ui.selectable_value(
-                                    &mut self.settings.screenshot_area,
-                                    area,
-                                    area.label(),
-                                );
-                            }
-                        })
-                        .response
+                    theme::dropdown(ui, "screenshot area", area, Area::ALL, |a| {
+                        a.label().to_owned()
+                    })
                 },
             );
             ui.end_row();
 
             theme::row_label(ui, "Wait");
-            let delay = self.settings.screenshot_delay;
+            let delay = &mut self.settings.screenshot_delay;
             let delay_label = |s: u8| match s {
                 0 => "No wait".to_owned(),
                 s => format!("{s} seconds"),
@@ -762,20 +736,7 @@ impl App {
                 "Wait this long after a shortcut, the controller, the camera button or \
                  the tray menu before taking the screenshot, e.g. to open a menu in the \
                  game first",
-                |ui| {
-                    egui::ComboBox::from_id_salt("screenshot delay")
-                        .selected_text(delay_label(delay))
-                        .show_ui(ui, |ui| {
-                            for s in DELAYS {
-                                ui.selectable_value(
-                                    &mut self.settings.screenshot_delay,
-                                    s,
-                                    delay_label(s),
-                                );
-                            }
-                        })
-                        .response
-                },
+                |ui| theme::dropdown(ui, "screenshot delay", delay, DELAYS, delay_label),
             );
             ui.end_row();
 

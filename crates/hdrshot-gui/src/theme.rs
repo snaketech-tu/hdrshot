@@ -359,6 +359,25 @@ fn segments_width(galleys: &[Arc<egui::Galley>]) -> f32 {
 }
 
 /// How wide [`segmented`] is with these labels.
+/// A drop-down that sets `value` to one of `choices`, each shown as
+/// `label` names it.
+pub fn dropdown<T: PartialEq + Copy>(
+    ui: &mut egui::Ui,
+    id: &str,
+    value: &mut T,
+    choices: impl IntoIterator<Item = T>,
+    label: impl Fn(T) -> String,
+) -> egui::Response {
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(label(*value))
+        .show_ui(ui, |ui| {
+            for choice in choices {
+                ui.selectable_value(value, choice, label(choice));
+            }
+        })
+        .response
+}
+
 pub fn segmented_width<'a>(ui: &egui::Ui, labels: impl IntoIterator<Item = &'a str>) -> f32 {
     segments_width(&segment_galleys(ui, labels.into_iter()))
 }
@@ -691,17 +710,16 @@ pub struct StripItem {
     pub open: bool,
 }
 
+/// Space left and right of a [`strip`] part's text.
+const STRIP_PAD: f32 = 10.0;
+
 /// Height of a [`strip`].
 pub const STRIP_HEIGHT: f32 = 42.0;
 
 /// A row of settings in one rounded box, split by thin lines, each part a
 /// small label over its value; each part is a button. The parts share the
-/// width by how long their values are, and values too long for a narrow
-/// window end in "…".
+/// width equally, and values too long for their part end in "…".
 pub fn strip(ui: &mut egui::Ui, items: &[StripItem]) -> Vec<egui::Response> {
-    let pad = 10.0;
-    let label_font = FontId::proportional(10.5);
-    let value_font = FontId::proportional(12.5);
     let enabled = ui.is_enabled();
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, STRIP_HEIGHT), Sense::hover());
@@ -760,33 +778,7 @@ pub fn strip(ui: &mut egui::Ui, items: &[StripItem]) -> Vec<egui::Response> {
                 Stroke::new(1.0, edge),
             );
         }
-        let mut weak = visuals.weak_text_color();
-        let mut value = if item.accented {
-            visuals.selection.bg_fill
-        } else {
-            visuals.text_color()
-        };
-        if !enabled {
-            weak = weak.gamma_multiply(0.45);
-            value = value.gamma_multiply(0.45);
-        }
-        let max = (w - 2.0 * pad).max(10.0);
-        let elided = |text: &str, font: &FontId, color: Color32| {
-            let mut job =
-                egui::text::LayoutJob::simple_singleline(text.to_owned(), font.clone(), color);
-            job.wrap = egui::text::TextWrapping::truncate_at_width(max);
-            painter.layout_job(job)
-        };
-        let label = elided(item.label, &label_font, weak);
-        let shown = elided(&item.value, &value_font, value);
-        let cut = shown.elided;
-        let top = part.center().y - (label.size().y + 1.0 + shown.size().y) / 2.0;
-        painter.galley(egui::pos2(part.left() + pad, top), label.clone(), weak);
-        painter.galley(
-            egui::pos2(part.left() + pad, top + label.size().y + 1.0),
-            shown,
-            value,
-        );
+        let cut = strip_text(ui, part, item, enabled);
         focus_ring(ui, &response, 6.0);
         // The whole value, when its part is too narrow to show it.
         let response = if cut {
@@ -797,4 +789,40 @@ pub fn strip(ui: &mut egui::Ui, items: &[StripItem]) -> Vec<egui::Response> {
         responses.push(response.on_hover_cursor(egui::CursorIcon::PointingHand));
     }
     responses
+}
+
+/// A [`strip`] part's label over its value, the value cut short with "…"
+/// when too long; whether it was.
+fn strip_text(ui: &egui::Ui, part: egui::Rect, item: &StripItem, enabled: bool) -> bool {
+    let pad = STRIP_PAD;
+    let visuals = ui.visuals();
+    let painter = ui.painter();
+    let mut weak = visuals.weak_text_color();
+    let mut value = if item.accented {
+        visuals.selection.bg_fill
+    } else {
+        visuals.text_color()
+    };
+    if !enabled {
+        weak = weak.gamma_multiply(0.45);
+        value = value.gamma_multiply(0.45);
+    }
+    let max = (part.width() - 2.0 * pad).max(10.0);
+    let elided = |text: &str, font: &FontId, color: Color32| {
+        let mut job =
+            egui::text::LayoutJob::simple_singleline(text.to_owned(), font.clone(), color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(max);
+        painter.layout_job(job)
+    };
+    let label = elided(item.label, &FontId::proportional(10.5), weak);
+    let shown = elided(&item.value, &FontId::proportional(12.5), value);
+    let top = part.center().y - (label.size().y + 1.0 + shown.size().y) / 2.0;
+    painter.galley(egui::pos2(part.left() + pad, top), label.clone(), weak);
+    let cut = shown.elided;
+    painter.galley(
+        egui::pos2(part.left() + pad, top + label.size().y + 1.0),
+        shown,
+        value,
+    );
+    cut
 }
