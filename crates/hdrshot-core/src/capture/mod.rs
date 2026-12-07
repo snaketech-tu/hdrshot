@@ -1295,6 +1295,10 @@ pub mod imp {
         let frames: Vec<Result<Frame, String>> = std::thread::scope(|scope| {
             // Collected first: iterators are lazy, so joining in the same
             // chain would capture one screen after another.
+            #[expect(
+                clippy::needless_collect,
+                reason = "every thread must start before the first join"
+            )]
             let threads: Vec<_> = handles
                 .iter()
                 .map(|&m| {
