@@ -494,43 +494,43 @@ fn scan(dir: &Path, options: &ConvertOptions) -> Vec<Shot> {
     }
     let mut shots: Vec<Shot> = found
         .into_iter()
-        .filter_map(
-            |(
-                (folder, name),
-                Found {
-                    original,
-                    mut images,
-                },
-            )| {
-                images.sort();
-                let image = original
-                    .clone()
-                    .or_else(|| images.first().map(|(_, path)| path.clone()))?;
-                let place = original
-                    .clone()
-                    .unwrap_or_else(|| folder.join(format!("{name}.jxr")));
-                let relative = place
-                    .strip_prefix(dir)
-                    .unwrap_or_else(|_| Path::new(place.file_name().unwrap_or_default()));
-                let (game, taken, number) = describe(relative);
-                let modified = match taken {
-                    Some(_) => None,
-                    None => std::fs::metadata(&image).and_then(|m| m.modified()).ok(),
-                };
-                Some(Shot {
-                    original,
-                    images,
-                    image,
-                    game,
-                    taken,
-                    number,
-                    modified,
-                })
-            },
-        )
+        .filter_map(|(key, found)| shot_of(dir, key, found))
         .collect();
     shots.sort_by(newest_first);
     shots
+}
+
+/// The screenshot that the original and images `found` under `key` make,
+/// described by its place in `dir`; `None` if there is nothing to show.
+fn shot_of(dir: &Path, (folder, name): Key, found: Found) -> Option<Shot> {
+    let Found {
+        original,
+        mut images,
+    } = found;
+    images.sort();
+    let image = original
+        .clone()
+        .or_else(|| images.first().map(|(_, path)| path.clone()))?;
+    let place = original
+        .clone()
+        .unwrap_or_else(|| folder.join(format!("{name}.jxr")));
+    let relative = place
+        .strip_prefix(dir)
+        .unwrap_or_else(|_| Path::new(place.file_name().unwrap_or_default()));
+    let (game, taken, number) = describe(relative);
+    let modified = match taken {
+        Some(_) => None,
+        None => std::fs::metadata(&image).and_then(|m| m.modified()).ok(),
+    };
+    Some(Shot {
+        original,
+        images,
+        image,
+        game,
+        taken,
+        number,
+        modified,
+    })
 }
 
 /// The JPEG XR screenshot `image` was made from, deleted or not, if
@@ -578,6 +578,26 @@ struct Queue {
 
 type Decoded = (PathBuf, Option<egui::ColorImage>);
 
+/// Waits for a thumbnail to be wanted and marks it busy; `None` once the
+/// loader is dropped.
+fn next_wanted(queue: &(Mutex<Queue>, Condvar)) -> Option<PathBuf> {
+    let (lock, wake) = queue;
+    let mut q = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    while q.wanted.is_empty() && !q.closed {
+        q = wake
+            .wait(q)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+    if q.closed {
+        return None;
+    }
+    let path = q.wanted.remove(0);
+    q.busy.insert(path.clone());
+    Some(path)
+}
+
 /// Decodes thumbnails on [`DECODERS`] threads. The list of those wanted is
 /// replaced every frame with the tiles in sight, so scrolling past
 /// thousands doesn't queue them all. The threads end when this is dropped.
@@ -593,24 +613,7 @@ impl Loader {
         for _ in 0..DECODERS {
             let (queue, sender, ctx) = (queue.clone(), sender.clone(), ctx.clone());
             std::thread::spawn(move || {
-                let (lock, wake) = &*queue;
-                loop {
-                    let path = {
-                        let mut q = lock
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        while q.wanted.is_empty() && !q.closed {
-                            q = wake
-                                .wait(q)
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        }
-                        if q.closed {
-                            return;
-                        }
-                        let path = q.wanted.remove(0);
-                        q.busy.insert(path.clone());
-                        path
-                    };
+                while let Some(path) = next_wanted(&queue) {
                     let image =
                         hdrshot_core::preview(&path, &Default::default(), THUMB_BOX, THUMB_BOX)
                             .ok()
@@ -1414,8 +1417,6 @@ fn tile(
     thumb: Option<&Thumbnail>,
     copy_kind: CopyKind,
 ) -> Option<ShotAction> {
-    let thumb_height = rect.height() - CAPTION_HEIGHT;
-    let mut action = None;
     let response = ui
         .interact(
             rect,
@@ -1424,7 +1425,7 @@ fn tile(
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let pointed = ui.rect_contains_pointer(rect);
-    let visuals = ui.visuals().clone();
+    let visuals = ui.visuals();
     let t = theme::fade(ui, response.id, pointed || response.context_menu_opened());
     let fill = theme::mix(
         visuals.faint_bg_color,
@@ -1433,46 +1434,71 @@ fn tile(
     );
     let edge = visuals.widgets.noninteractive.bg_stroke.color;
     let edge = theme::mix(edge, theme::mix(edge, visuals.selection.bg_fill, 0.55), t);
-    let painter = ui.painter();
     theme::surface(
-        painter,
+        ui.painter(),
         rect,
         f32::from(RADIUS),
         fill,
         edge,
         visuals.dark_mode,
     );
+    let thumb_height = rect.height() - CAPTION_HEIGHT;
     let thumb_rect = egui::Rect::from_min_size(rect.min, Vec2::new(rect.width(), thumb_height));
+    thumbnail_ui(ui, thumb_rect, thumb);
+    let caption = egui::Rect::from_min_max(
+        egui::pos2(rect.left() + 8.0, thumb_rect.bottom()),
+        egui::pos2(rect.right() - 8.0, rect.bottom()),
+    );
+    caption_ui(ui, caption, shot);
+
+    let mut action = response.clicked().then_some(ShotAction::View(place));
+    // Also while the Copy menu is open, so it stays while the pointer
+    // moves into it.
+    let copy_id = ui.scope_id().with(("copy pill", &shot.image));
+    if (pointed || copy_menu_open(ui.ctx(), copy_id))
+        && let Some(button) = tile_buttons(ui, thumb_rect, shot, copy_kind, copy_id)
+    {
+        action = Some(button);
+    }
+    response.context_menu(|ui| {
+        if let Some(menu) = shot_menu(ui, shot, place) {
+            action = Some(menu);
+            ui.close();
+        }
+    });
+    action
+}
+
+/// The picture in a tile: blank while `thumb` loads, an image icon if it
+/// couldn't be read.
+fn thumbnail_ui(ui: &egui::Ui, rect: egui::Rect, thumb: Option<&Thumbnail>) {
     let top = egui::CornerRadius {
         nw: RADIUS,
         ne: RADIUS,
         sw: 0,
         se: 0,
     };
-    match thumb.map(|t| t.texture.as_ref()) {
-        Some(Some(texture)) => {
-            let [w, h] = texture.size();
-            let uv = cover_uv(w as f32 / h.max(1) as f32, rect.width() / thumb_height);
-            egui::Image::new((texture.id(), thumb_rect.size()))
-                .uv(uv)
-                .corner_radius(top)
-                .paint_at(ui, thumb_rect);
-        }
-        Some(None) => {
-            painter.rect_filled(thumb_rect, top, visuals.widgets.inactive.bg_fill);
-            let icon = egui::Rect::from_center_size(thumb_rect.center(), Vec2::splat(22.0));
-            icons::image(painter, icon, visuals.weak_text_color());
-        }
-        None => {
-            painter.rect_filled(thumb_rect, top, visuals.widgets.inactive.bg_fill);
-        }
+    let painter = ui.painter();
+    let visuals = ui.visuals();
+    if let Some(texture) = thumb.and_then(|t| t.texture.as_ref()) {
+        let [w, h] = texture.size();
+        let uv = cover_uv(w as f32 / h.max(1) as f32, rect.width() / rect.height());
+        egui::Image::new((texture.id(), rect.size()))
+            .uv(uv)
+            .corner_radius(top)
+            .paint_at(ui, rect);
+        return;
     }
+    painter.rect_filled(rect, top, visuals.widgets.inactive.bg_fill);
+    if thumb.is_some() {
+        let icon = egui::Rect::from_center_size(rect.center(), Vec2::splat(22.0));
+        icons::image(painter, icon, visuals.weak_text_color());
+    }
+}
 
-    // The game on the left, the time on the right.
-    let caption = egui::Rect::from_min_max(
-        egui::pos2(rect.left() + 8.0, thumb_rect.bottom()),
-        egui::pos2(rect.right() - 8.0, rect.bottom()),
-    );
+/// The game on the left of a tile's `caption`, the time on the right.
+fn caption_ui(ui: &egui::Ui, caption: egui::Rect, shot: &Shot) {
+    let visuals = ui.visuals();
     let time = shot
         .taken
         .map(|t| format!("{:02}:{:02}", t.hour, t.minute))
@@ -1505,53 +1531,46 @@ fn tile(
         time,
         visuals.weak_text_color(),
     );
+}
 
-    if response.clicked() {
-        action = Some(ShotAction::View(place));
+/// The buttons over a pointed-at tile's thumbnail: Recycle Bin, Show in
+/// folder and Open along the top, from the right, and Copy at the bottom
+/// left.
+fn tile_buttons(
+    ui: &egui::Ui,
+    thumb_rect: egui::Rect,
+    shot: &Shot,
+    copy_kind: CopyKind,
+    copy_id: egui::Id,
+) -> Option<ShotAction> {
+    let mut action = None;
+    let outputs = shot.outputs();
+    let size = 26.0;
+    let mut right = thumb_rect.right() - 6.0;
+    let mut button = |icon: icons::Icon, hint: String| {
+        let at = egui::Rect::from_min_size(
+            egui::pos2(right - size, thumb_rect.top() + 6.0),
+            Vec2::splat(size),
+        );
+        right -= size + 4.0;
+        tile_button(ui, at, icon, &hint).clicked()
+    };
+    if button(icons::trash, format!("Move to the {RECYCLE_BIN}")) {
+        action = Some(ShotAction::Trash(shot.files()));
     }
-    // Also while the Copy menu is open, so it stays while the pointer
-    // moves into it.
-    let copy_id = ui.scope_id().with(("copy pill", &shot.image));
-    if pointed || copy_menu_open(ui.ctx(), copy_id) {
-        let outputs = shot.outputs();
-        let size = 26.0;
-        let mut right = thumb_rect.right() - 6.0;
-        let mut button = |icon: icons::Icon, hint: String| {
-            let at = egui::Rect::from_min_size(
-                egui::pos2(right - size, thumb_rect.top() + 6.0),
-                Vec2::splat(size),
-            );
-            right -= size + 4.0;
-            tile_button(ui, at, icon, &hint).clicked()
-        };
-        if button(icons::trash, format!("Move to the {RECYCLE_BIN}")) {
-            action = Some(ShotAction::Trash(shot.files()));
-        }
-        if button(icons::folder, "Show in folder".to_owned()) {
-            action = Some(ShotAction::ShowInFolder(shot.image.clone()));
-        }
-        if let Some(made) = outputs.hdr.as_ref().or(outputs.sdr.as_ref())
-            && button(
-                icons::open,
-                format!(
-                    "Open {}",
-                    made.file_name().unwrap_or_default().to_string_lossy()
-                ),
-            )
-        {
+    if button(icons::folder, "Show in folder".to_owned()) {
+        action = Some(ShotAction::ShowInFolder(shot.image.clone()));
+    }
+    if let Some(made) = outputs.hdr.as_ref().or(outputs.sdr.as_ref()) {
+        let name = made.file_name().unwrap_or_default().to_string_lossy();
+        if button(icons::open, format!("Open {name}")) {
             action = Some(ShotAction::Open(made.clone()));
         }
-        let at = egui::pos2(thumb_rect.left() + 6.0, thumb_rect.bottom() - 6.0);
-        if let Some(kind) = copy_pill(ui, at, copy_kind, copy_id) {
-            action = Some(ShotAction::Copy(shot.original.clone(), outputs, kind));
-        }
     }
-    response.context_menu(|ui| {
-        if let Some(menu) = shot_menu(ui, shot, place) {
-            action = Some(menu);
-            ui.close();
-        }
-    });
+    let at = egui::pos2(thumb_rect.left() + 6.0, thumb_rect.bottom() - 6.0);
+    if let Some(kind) = copy_pill(ui, at, copy_kind, copy_id) {
+        action = Some(ShotAction::Copy(shot.original.clone(), outputs, kind));
+    }
     action
 }
 
