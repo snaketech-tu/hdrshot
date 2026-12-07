@@ -637,12 +637,22 @@ pub fn output_conflicts(
     inputs: &[PathBuf],
     options: &ConvertOptions,
 ) -> Vec<Option<(PathBuf, usize)>> {
+    output_conflicts_by(inputs, |_| options)
+}
+
+/// As [`output_conflicts`], for inputs converted with different options,
+/// such as screenshots among other images: `options_for` gives each
+/// input's.
+pub fn output_conflicts_by<'a>(
+    inputs: &[PathBuf],
+    options_for: impl Fn(&Path) -> &'a ConvertOptions,
+) -> Vec<Option<(PathBuf, usize)>> {
     let mut makers: HashMap<PathBuf, usize> = HashMap::new();
     inputs
         .iter()
         .enumerate()
         .map(|(i, input)| {
-            let planned = output_paths(input, options);
+            let planned = output_paths(input, options_for(input));
             let paths: Vec<PathBuf> = [planned.hdr, planned.sdr].into_iter().flatten().collect();
             let keys: Vec<PathBuf> = paths.iter().map(|p| file_key(p)).collect();
             if let Some((path, &earlier)) = paths
@@ -660,9 +670,6 @@ pub fn output_conflicts(
         .collect()
 }
 
-/// `path` spelled the same way whichever way it was given, as far as that
-/// can be told before it exists: absolute, and in lowercase where file
-/// names ignore case (Windows and macOS).
 /// The big-endian `u32` at `at` in `bytes`, if they reach that far.
 pub(crate) fn be_u32(bytes: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(*bytes.get(at..)?.first_chunk()?))
@@ -673,6 +680,9 @@ pub(crate) fn be_u64(bytes: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_be_bytes(*bytes.get(at..)?.first_chunk()?))
 }
 
+/// `path` spelled the same way whichever way it was given, as far as that
+/// can be told before it exists: absolute, and in lowercase where file
+/// names ignore case (Windows and macOS).
 fn file_key(path: &Path) -> PathBuf {
     let dir = match path.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir,

@@ -181,7 +181,7 @@ pub fn info(files: &[PathBuf], args: &Args) -> bool {
 /// `--dry-run`: prints each file every input would get, with its type and
 /// whether it exists already, and what happens to the original.
 pub fn dry_run(files: &[PathBuf], options: &ConvertOptions, args: &Args, shots: &Shots) {
-    let conflicts = hdrshot_core::output_conflicts(files, options);
+    let conflicts = hdrshot_core::output_conflicts_by(files, |f| shots.options_for(f, options));
     for (input, conflict) in files.iter().zip(conflicts) {
         let name = input.display();
         if conflict.is_some() {

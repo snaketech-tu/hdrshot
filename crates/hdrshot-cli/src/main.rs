@@ -581,12 +581,13 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     capture::sound::set_shutter(args.shutter_sound);
+    let (files, missing) = inputs(&args);
     if args.chatty() {
-        for warning in report::unused_options(&matches, &used_outputs(&args, &options, &shots)) {
+        let used = used_outputs(&args, &files, &options, &shots);
+        for warning in report::unused_options(&matches, &used) {
             eprintln!("warning: {warning}");
         }
     }
-    let (files, missing) = inputs(&args);
     if args.info {
         return exit_code(report::info(&files, &args) || missing);
     }
@@ -619,20 +620,22 @@ fn check(args: &Args, options: &ConvertOptions, shots: &Shots) -> Result<(), Str
 }
 
 /// The options files are converted with: screenshots, taken, watched or
-/// given, get their own.
+/// given, get their own. `files` are the inputs found, so that a folder
+/// of screenshots counts too.
 fn used_outputs<'a>(
     args: &Args,
+    files: &[PathBuf],
     options: &'a ConvertOptions,
     shots: &'a Shots,
 ) -> Vec<&'a ConvertOptions> {
-    let screenshots = args.capture
-        || args.shortcuts
-        || args.watch.is_some()
-        || args.inputs.iter().any(|input| shots.contains(input));
-    if screenshots {
-        vec![options, &shots.convert]
-    } else {
-        vec![options]
+    let watch = args.watch.is_some();
+    let screenshots =
+        args.capture || args.shortcuts || watch || files.iter().any(|file| shots.contains(file));
+    let others = watch || files.iter().any(|file| !shots.contains(file));
+    match (others, screenshots) {
+        (true, true) => vec![options, &shots.convert],
+        (false, true) => vec![&shots.convert],
+        (_, false) => vec![options],
     }
 }
 
@@ -665,7 +668,8 @@ fn inputs(args: &Args) -> (Vec<PathBuf>, bool) {
 /// Converts the files given, in parallel, then copies, shows and moves
 /// them to the Recycle Bin as asked. Returns whether anything failed.
 fn convert_given(run: &Run, files: &[PathBuf]) -> bool {
-    let conflicts = hdrshot_core::output_conflicts(files, run.options);
+    let conflicts =
+        hdrshot_core::output_conflicts_by(files, |f| run.shots.options_for(f, run.options));
     let report = Report::new(run.args, files.len());
     let say_stopped = run.args.chatty();
     // Ctrl+C stops at once, without leaving temporary files behind.
