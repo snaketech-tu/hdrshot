@@ -1076,28 +1076,19 @@ impl App {
     /// The tiles, by day, laid out and drawn only where in sight.
     fn grid(&mut self, ui: &mut egui::Ui) {
         let copy_kind = self.settings.copy_kind;
-        let ctx = ui.ctx().clone();
-        let mut action = None;
-        let mut seen = Vec::new();
-        let mut wanted = Vec::new();
-        let mut later = Vec::new();
+        let mut visit = Visit::default();
         let gallery = &self.gallery;
         egui::ScrollArea::vertical()
             .id_salt("gallery")
             .auto_shrink([false, false])
             .show_viewport(ui, |ui, viewport| {
-                let width = ui.available_width();
-                let columns = (((width + GAP) / (MIN_TILE_WIDTH + GAP)).floor() as usize).max(1);
-                let tile_width = ((width - GAP * (columns - 1) as f32) / columns as f32).floor();
-                let thumb_height = (tile_width * 9.0 / 16.0).round();
-                let tile_height = thumb_height + CAPTION_HEIGHT;
-                let lines = lines(gallery, columns);
+                let size = TileSize::for_width(ui.available_width());
+                let lines = lines(gallery, size.columns);
                 let height = |line: &Line| match line {
                     Line::Heading(_) => HEADING_HEIGHT,
-                    Line::Tiles(_) => tile_height + GAP,
+                    Line::Tiles(_) => size.height + GAP,
                 };
-                let total: f32 = lines.iter().map(height).sum();
-                ui.set_height(total);
+                ui.set_height(lines.iter().map(height).sum());
                 let origin = ui.max_rect().min;
                 // Thumbnails just below are decoded too, after those in sight.
                 let ahead = viewport.expand2(Vec2::new(0.0, viewport.height() * 0.75));
@@ -1109,52 +1100,49 @@ impl App {
                         continue;
                     }
                     let in_sight = y >= viewport.top() && top <= viewport.bottom();
+                    let at = origin + Vec2::new(0.0, top);
                     match line {
-                        Line::Heading(day) if in_sight => {
-                            let text = day.map_or_else(|| "Other".to_owned(), day_heading);
-                            ui.painter().text(
-                                origin + Vec2::new(2.0, top + HEADING_HEIGHT - 9.0),
-                                egui::Align2::LEFT_BOTTOM,
-                                text,
-                                theme::semibold(13.5),
-                                ui.visuals().text_color(),
-                            );
-                        }
+                        Line::Heading(day) if in_sight => day_heading_ui(ui, at, *day),
                         Line::Heading(_) => {}
                         Line::Tiles(places) => {
-                            for (column, place) in places.clone().enumerate() {
-                                let Some(shot) = gallery.shot(place) else {
-                                    continue;
-                                };
-                                let thumb = gallery.thumbs.get(&shot.image);
-                                if thumb.is_none() {
-                                    if in_sight { &mut wanted } else { &mut later }
-                                        .push(shot.image.clone());
-                                }
-                                if !in_sight {
-                                    continue;
-                                }
-                                seen.push(shot.image.clone());
-                                let x = column as f32 * (tile_width + GAP);
-                                let rect = egui::Rect::from_min_size(
-                                    origin + Vec2::new(x, top),
-                                    Vec2::new(tile_width, tile_height),
-                                );
-                                if let Some(done) = tile(ui, rect, shot, place, thumb, copy_kind) {
-                                    action = Some(done);
-                                }
-                            }
+                            let row = TileRow {
+                                at,
+                                size,
+                                in_sight,
+                                copy_kind,
+                            };
+                            row.show(ui, gallery, places.clone(), &mut visit);
                         }
                     }
                 }
             });
+        self.keep_thumbs(&visit);
+        let Visit {
+            mut wanted,
+            later,
+            action,
+            ..
+        } = visit;
+        wanted.extend(later);
+        if let Some(loader) = &self.gallery.loader {
+            loader.want(wanted);
+        }
+        if let Some(action) = action {
+            let ctx = ui.ctx().clone();
+            self.shot_action(action, &ctx);
+        }
+    }
+
+    /// Marks the thumbnails `visit` saw as seen this frame and drops the
+    /// oldest beyond what the cache keeps.
+    fn keep_thumbs(&mut self, visit: &Visit) {
         let frame = self.gallery.frame;
-        for path in &seen {
+        for path in &visit.seen {
             if let Some(thumb) = self.gallery.thumbs.get_mut(path) {
                 thumb.seen = frame;
             }
         }
-        let keep = CACHE.max(2 * (seen.len() + later.len()));
+        let keep = CACHE.max(2 * (visit.seen.len() + visit.later.len()));
         if self.gallery.thumbs.len() > keep {
             let mut ages: Vec<(u64, PathBuf)> = self
                 .gallery
@@ -1167,22 +1155,20 @@ impl App {
                 self.gallery.thumbs.remove(&path);
             }
         }
-        wanted.extend(later);
-        if let Some(loader) = &self.gallery.loader {
-            loader.want(wanted);
-        }
+    }
+
+    fn shot_action(&mut self, action: ShotAction, ctx: &egui::Context) {
         match action {
-            None => {}
-            Some(ShotAction::View(place)) => self.open_gallery_viewer(place, &ctx),
-            Some(ShotAction::Copy(original, outputs, kind)) => {
+            ShotAction::View(place) => self.open_gallery_viewer(place, ctx),
+            ShotAction::Copy(original, outputs, kind) => {
                 self.settings.copy_kind = kind;
-                self.copy_shot(original, outputs, kind, &ctx);
+                self.copy_shot(original, outputs, kind, ctx);
             }
-            Some(ShotAction::Open(path)) => self.open_file(&path, &ctx),
-            Some(ShotAction::ShowInFolder(path)) => self.show_file_in_folder(&path, &ctx),
-            Some(ShotAction::CopyFile(path)) => self.copy_saved(path, &ctx),
-            Some(ShotAction::Convert(path)) => self.convert_shot(path, &ctx),
-            Some(ShotAction::Trash(files)) => self.trash_shot(files, &ctx),
+            ShotAction::Open(path) => self.open_file(&path, ctx),
+            ShotAction::ShowInFolder(path) => self.show_file_in_folder(&path, ctx),
+            ShotAction::CopyFile(path) => self.copy_saved(path, ctx),
+            ShotAction::Convert(path) => self.convert_shot(path, ctx),
+            ShotAction::Trash(files) => self.trash_shot(files, ctx),
         }
     }
 
@@ -1324,6 +1310,97 @@ fn empty_message(ui: &mut egui::Ui, title: &str, text: &str) {
         ui.label(RichText::new(text).weak());
         ui.add_space(12.0);
     });
+}
+
+/// What drawing the grid found this frame.
+#[derive(Default)]
+struct Visit {
+    /// The thumbnails in sight.
+    seen: Vec<PathBuf>,
+    /// Thumbnails to load: those in sight, then those just below.
+    wanted: Vec<PathBuf>,
+    later: Vec<PathBuf>,
+    action: Option<ShotAction>,
+}
+
+/// The size of the tiles and how many fit in a row.
+#[derive(Clone, Copy)]
+struct TileSize {
+    columns: usize,
+    width: f32,
+    height: f32,
+}
+
+impl TileSize {
+    fn for_width(width: f32) -> Self {
+        let columns = (((width + GAP) / (MIN_TILE_WIDTH + GAP)).floor() as usize).max(1);
+        let tile_width = ((width - GAP * (columns - 1) as f32) / columns as f32).floor();
+        let thumb_height = (tile_width * 9.0 / 16.0).round();
+        Self {
+            columns,
+            width: tile_width,
+            height: thumb_height + CAPTION_HEIGHT,
+        }
+    }
+}
+
+/// A row of tiles with its top left corner `at`.
+struct TileRow {
+    at: egui::Pos2,
+    size: TileSize,
+    /// Drawn only if so; otherwise its thumbnails are only loaded ahead.
+    in_sight: bool,
+    copy_kind: CopyKind,
+}
+
+impl TileRow {
+    fn show(
+        &self,
+        ui: &egui::Ui,
+        gallery: &Gallery,
+        places: std::ops::Range<usize>,
+        visit: &mut Visit,
+    ) {
+        for (column, place) in places.enumerate() {
+            let Some(shot) = gallery.shot(place) else {
+                continue;
+            };
+            let thumb = gallery.thumbs.get(&shot.image);
+            if thumb.is_none() {
+                let list = if self.in_sight {
+                    &mut visit.wanted
+                } else {
+                    &mut visit.later
+                };
+                list.push(shot.image.clone());
+            }
+            if !self.in_sight {
+                continue;
+            }
+            visit.seen.push(shot.image.clone());
+            let x = column as f32 * (self.size.width + GAP);
+            let rect = egui::Rect::from_min_size(
+                self.at + Vec2::new(x, 0.0),
+                Vec2::new(self.size.width, self.size.height),
+            );
+            if let Some(done) = tile(ui, rect, shot, place, thumb, self.copy_kind) {
+                visit.action = Some(done);
+            }
+        }
+    }
+}
+
+/// A day's heading over its tiles, its baseline near the bottom of the
+/// line at `at`.
+fn day_heading_ui(ui: &egui::Ui, at: egui::Pos2, day: Option<(u16, u8, u8)>) {
+    let text = day.map_or_else(|| "Other".to_owned(), day_heading);
+    ui.painter().text(
+        at + Vec2::new(2.0, HEADING_HEIGHT - 9.0),
+        egui::Align2::LEFT_BOTTOM,
+        text,
+        theme::semibold(13.5),
+        ui.visuals().text_color(),
+    );
 }
 
 /// One screenshot's tile: its thumbnail (`None` while loading), the game
