@@ -281,6 +281,9 @@ pub struct TooBig {
     /// What a smaller copy is made from: the original, or the saved file
     /// once the original is gone.
     pub input: PathBuf,
+    /// The image the copy is of, which says whose options it is made
+    /// with: a screenshot's own, even once its JPEG XR is gone.
+    pub original: PathBuf,
     /// The copied PNG's file name.
     pub name: String,
     pub hdr: bool,
@@ -343,7 +346,7 @@ pub fn copy(
         Ok((copy, hdr)) => {
             let saved = (outputs.hdr.as_deref()).or(outputs.sdr.as_deref());
             let from = saved.map_or(input, |saved| source(input, saved));
-            copy_file(clipboard, from, copy, hdr)
+            copy_file(clipboard, input, from, copy, hdr)
         }
         Err(e) => Copied::from(format!("Could not copy to the clipboard: {e}")),
     }
@@ -396,14 +399,20 @@ pub fn copy_original(
                 .map_err(|e| e.to_string())
         });
     match made {
-        Ok(copy) => copy_file(clipboard, input, copy, true),
+        Ok(copy) => copy_file(clipboard, input, input, copy, true),
         Err(e) => Copied::from(format!("Could not copy to the clipboard: {e}")),
     }
 }
 
-/// Put `copy`, made from `input`, on the clipboard, saying if it is over
-/// Discord's limit.
-fn copy_file(clipboard: &SharedClipboard, input: &Path, copy: PathBuf, hdr: bool) -> Copied {
+/// Put `copy` of `original`, made from `input`, on the clipboard, saying
+/// if it is over Discord's limit.
+fn copy_file(
+    clipboard: &SharedClipboard,
+    original: &Path,
+    input: &Path,
+    copy: PathBuf,
+    hdr: bool,
+) -> Copied {
     if let Err(e) = set_file(clipboard, copy.clone()) {
         return Copied::from(e);
     }
@@ -422,6 +431,7 @@ fn copy_file(clipboard: &SharedClipboard, input: &Path, copy: PathBuf, hdr: bool
             ),
             too_big: Some(TooBig {
                 input: input.to_path_buf(),
+                original: original.to_path_buf(),
                 name,
                 hdr,
                 size,

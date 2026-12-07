@@ -102,7 +102,8 @@ impl App {
         } else if make_smaller {
             let clipboard = self.clipboard.clone();
             let too_big = too_big.clone();
-            let options = self.batch_options(Existing::Replace, self.is_screenshot(&too_big.input));
+            let options =
+                self.batch_options(Existing::Replace, self.is_screenshot(&too_big.original));
             self.too_big = Some((too_big.clone(), true));
             self.copy_in_background(move || {
                 Copied::from(convert::copy_smaller(&clipboard, &too_big, &options))
