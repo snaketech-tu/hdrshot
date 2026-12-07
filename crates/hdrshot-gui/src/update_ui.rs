@@ -100,105 +100,11 @@ impl App {
 
     /// The release notes of a newer version, with Update and Skip.
     pub(crate) fn update_dialog(&mut self, ctx: &egui::Context) {
-        #[derive(Clone, Copy)]
-        enum Choice {
-            Update,
-            Page,
-            Skip,
-            Quit,
-        }
-        let mut choice = None;
-        let running = self.running();
         let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(16);
-        match &self.update {
+        let choice = match &self.update {
             Update::Idle | Update::Checking | Update::Found(_) => return,
             Update::Available { releases, error } => {
-                let newest = &releases[0];
-                let modal = egui::Modal::new(egui::Id::unique("update"))
-                    .frame(frame)
-                    .show(ctx, |ui| {
-                        ui.set_max_width(420.0);
-                        ui.label(
-                            RichText::new(format!("hdrshot {} is available", newest.version))
-                                .strong()
-                                .size(15.0),
-                        );
-                        ui.weak(format!("You have version {}.", update::CURRENT));
-                        egui::ScrollArea::vertical()
-                            .max_height(300.0)
-                            .auto_shrink([false, true])
-                            .show(ui, |ui| {
-                                ui.spacing_mut().item_spacing.y = 4.0;
-                                for release in releases {
-                                    if releases.len() > 1 {
-                                        ui.add_space(4.0);
-                                        ui.label(
-                                            RichText::new(format!("Version {}", release.version))
-                                                .strong()
-                                                .size(14.0),
-                                        );
-                                    }
-                                    notes_ui(ui, &release.notes);
-                                }
-                            });
-                        if let Some(error) = error {
-                            ui.colored_label(ui.visuals().error_fg_color, error);
-                        }
-                        let managed = update::package_manager_command();
-                        if let Some(command) = managed {
-                            ui.label(
-                                "This copy was installed with a package manager. Update it with:",
-                            );
-                            ui.code(command);
-                        }
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            if let Some(command) = managed {
-                                if ui.button("Copy command").clicked() {
-                                    ctx.copy_text(command.to_owned());
-                                    choice = Some(Choice::Skip);
-                                }
-                            } else if newest.download.is_some() && error.is_none() {
-                                let hint = if cfg!(target_os = "macos") {
-                                    "Download the new version and open its disk image"
-                                } else {
-                                    "Download the new version and restart hdrshot"
-                                };
-                                if ui
-                                    .add_enabled(!running, egui::Button::new("Update"))
-                                    .on_hover_text(hint)
-                                    .on_disabled_hover_text("Wait for the conversion to finish")
-                                    .clicked()
-                                {
-                                    choice = Some(Choice::Update);
-                                }
-                            } else if ui
-                                .button("Open download page")
-                                .on_hover_text(&newest.page)
-                                .clicked()
-                            {
-                                choice = Some(Choice::Page);
-                            }
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui
-                                        .button("Skip")
-                                        .on_hover_text("Keep this version for now")
-                                        .clicked()
-                                    {
-                                        choice = Some(Choice::Skip);
-                                    }
-                                },
-                            );
-                        });
-                    });
-                if choice.is_none() && modal.should_close() {
-                    choice = Some(Choice::Skip);
-                }
-                if matches!(choice, Some(Choice::Page)) {
-                    ctx.open_url(egui::OpenUrl::new_tab(&newest.page));
-                }
+                available_modal(ctx, frame, releases, error.as_deref(), self.running())
             }
             Update::Installing(releases) => {
                 egui::Modal::new(egui::Id::unique("update"))
@@ -209,41 +115,10 @@ impl App {
                             ui.label(format!("Downloading hdrshot {}…", releases[0].version));
                         });
                     });
+                None
             }
-            Update::Opened => {
-                let modal = egui::Modal::new(egui::Id::unique("update"))
-                    .frame(frame)
-                    .show(ctx, |ui| {
-                        ui.set_max_width(360.0);
-                        ui.label(
-                            RichText::new("The new version is ready")
-                                .strong()
-                                .size(15.0),
-                        );
-                        ui.label(
-                            "Quit hdrshot, then drag hdrshot from the opened disk image \
-                             to Applications and choose Replace.",
-                        );
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            if ui.button("Quit hdrshot").clicked() {
-                                choice = Some(Choice::Quit);
-                            }
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui.button("Close").clicked() {
-                                        choice = Some(Choice::Skip);
-                                    }
-                                },
-                            );
-                        });
-                    });
-                if choice.is_none() && modal.should_close() {
-                    choice = Some(Choice::Skip);
-                }
-            }
-        }
+            Update::Opened => opened_modal(ctx, frame),
+        };
         match choice {
             Some(Choice::Update) => self.install_update(),
             // The footer link keeps offering the new version.
@@ -340,6 +215,153 @@ impl App {
             .layout_no_wrap(self.update_text(), font, Color32::PLACEHOLDER);
         text.size().x + 24.0
     }
+}
+
+/// What the user chose in the update dialog.
+#[derive(Clone, Copy)]
+enum Choice {
+    Update,
+    Page,
+    Skip,
+    Quit,
+}
+
+/// The newer `releases`' notes, with Update (or the download page, or a
+/// package manager's command) and Skip. Closing it skips.
+fn available_modal(
+    ctx: &egui::Context,
+    frame: egui::Frame,
+    releases: &[update::Release],
+    error: Option<&str>,
+    running: bool,
+) -> Option<Choice> {
+    let newest = &releases[0];
+    let mut choice = None;
+    let modal = egui::Modal::new(egui::Id::unique("update"))
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_max_width(420.0);
+            ui.label(
+                RichText::new(format!("hdrshot {} is available", newest.version))
+                    .strong()
+                    .size(15.0),
+            );
+            ui.weak(format!("You have version {}.", update::CURRENT));
+            egui::ScrollArea::vertical()
+                .max_height(300.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| release_notes(ui, releases));
+            if let Some(error) = error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+            let managed = update::package_manager_command();
+            if let Some(command) = managed {
+                ui.label("This copy was installed with a package manager. Update it with:");
+                ui.code(command);
+            }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                choice = match managed {
+                    Some(command) => ui.button("Copy command").clicked().then(|| {
+                        ctx.copy_text(command.to_owned());
+                        Choice::Skip
+                    }),
+                    None => install_button(ui, newest, error, running),
+                };
+                if right_button(ui, "Skip", "Keep this version for now") {
+                    choice = Some(Choice::Skip);
+                }
+            });
+        });
+    let choice = choice.or_else(|| modal.should_close().then_some(Choice::Skip));
+    if matches!(choice, Some(Choice::Page)) {
+        ctx.open_url(egui::OpenUrl::new_tab(&newest.page));
+    }
+    choice
+}
+
+/// The notes of each release, under its version if there are several.
+fn release_notes(ui: &mut egui::Ui, releases: &[update::Release]) {
+    ui.spacing_mut().item_spacing.y = 4.0;
+    for release in releases {
+        if releases.len() > 1 {
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(format!("Version {}", release.version))
+                    .strong()
+                    .size(14.0),
+            );
+        }
+        notes_ui(ui, &release.notes);
+    }
+}
+
+/// Update, disabled while converting, where `newest` can be installed
+/// from here and installing it gave no `error`; otherwise a button that
+/// opens its download page.
+fn install_button(
+    ui: &mut egui::Ui,
+    newest: &update::Release,
+    error: Option<&str>,
+    running: bool,
+) -> Option<Choice> {
+    if newest.download.is_none() || error.is_some() {
+        let page = ui.button("Open download page").on_hover_text(&newest.page);
+        return page.clicked().then_some(Choice::Page);
+    }
+    let hint = if cfg!(target_os = "macos") {
+        "Download the new version and open its disk image"
+    } else {
+        "Download the new version and restart hdrshot"
+    };
+    ui.add_enabled(!running, egui::Button::new("Update"))
+        .on_hover_text(hint)
+        .on_disabled_hover_text("Wait for the conversion to finish")
+        .clicked()
+        .then_some(Choice::Update)
+}
+
+/// A button at the right end of the row; whether it was clicked.
+fn right_button(ui: &mut egui::Ui, label: &str, hint: &str) -> bool {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let button = ui.button(label);
+        if hint.is_empty() {
+            button
+        } else {
+            button.on_hover_text(hint)
+        }
+        .clicked()
+    })
+    .inner
+}
+
+/// On macOS once the new disk image is open: how to finish, with Quit.
+fn opened_modal(ctx: &egui::Context, frame: egui::Frame) -> Option<Choice> {
+    let mut choice = None;
+    let modal = egui::Modal::new(egui::Id::unique("update"))
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_max_width(360.0);
+            ui.label(
+                RichText::new("The new version is ready")
+                    .strong()
+                    .size(15.0),
+            );
+            ui.label(
+                "Quit hdrshot, then drag hdrshot from the opened disk image to \
+                 Applications and choose Replace.",
+            );
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if ui.button("Quit hdrshot").clicked() {
+                    choice = Some(Choice::Quit);
+                }
+                if right_button(ui, "Close", "") {
+                    choice = Some(Choice::Skip);
+                }
+            });
+        });
+    choice.or_else(|| modal.should_close().then_some(Choice::Skip))
 }
 
 /// Where the check for a newer version stands.
