@@ -2,7 +2,9 @@
 //! settings chips, and the Convert button, which shows the progress while
 //! a batch runs.
 
-use super::{App, Outcome, RichText, Sense, Vec2, credit, icons, images, ok_color, reveal, theme};
+use super::{
+    App, Batch, Outcome, RichText, Sense, Vec2, credit, icons, images, ok_color, reveal, theme,
+};
 
 impl App {
     pub(crate) fn bottom_bar(&mut self, ui: &mut egui::Ui) {
@@ -67,12 +69,7 @@ impl App {
                         self.start_some(failed, &ctx);
                     }
                     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.label(RichText::new(self.batch.title()).font(theme::semibold(14.0)));
-                        let details = self.batch.details();
-                        if !details.is_empty() {
-                            ui.label(RichText::new(details).size(12.5).weak());
-                        }
+                        batch_summary(ui, &self.batch);
                     });
                 });
             });
@@ -152,5 +149,15 @@ impl App {
                 }
             });
         });
+    }
+}
+
+/// The last batch's title, such as "Converted 5 images", and its details.
+fn batch_summary(ui: &mut egui::Ui, batch: &Batch) {
+    ui.spacing_mut().item_spacing.y = 2.0;
+    ui.label(RichText::new(batch.title()).font(theme::semibold(14.0)));
+    let details = batch.details();
+    if !details.is_empty() {
+        ui.label(RichText::new(details).size(12.5).weak());
     }
 }

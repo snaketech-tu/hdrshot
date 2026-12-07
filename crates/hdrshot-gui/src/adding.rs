@@ -368,24 +368,29 @@ impl App {
                     self.choose_files();
                 }
                 ui.add_enabled_ui(!self.running(), |ui| {
-                    ui.menu_button("Clear", |ui| {
-                        let ctx = ui.ctx().clone();
-                        if ui.button("All files").clicked() {
-                            self.clear_all(&ctx);
-                        }
-                        if ui
-                            .add_enabled(converted > 0, egui::Button::new("Converted files"))
-                            .on_hover_text("Keep the files still waiting or failed")
-                            .clicked()
-                        {
-                            self.clear_finished(&ctx);
-                        }
-                    })
-                    .response
-                    .on_hover_text("Remove files from the list");
+                    ui.menu_button("Clear", |ui| self.clear_menu(ui, converted))
+                        .response
+                        .on_hover_text("Remove files from the list");
                 });
             });
         });
+    }
+}
+
+impl App {
+    /// The Clear menu: all files, or those `converted`.
+    fn clear_menu(&mut self, ui: &mut egui::Ui, converted: usize) {
+        let ctx = ui.ctx().clone();
+        if ui.button("All files").clicked() {
+            self.clear_all(&ctx);
+        }
+        if ui
+            .add_enabled(converted > 0, egui::Button::new("Converted files"))
+            .on_hover_text("Keep the files still waiting or failed")
+            .clicked()
+        {
+            self.clear_finished(&ctx);
+        }
     }
 }
 
@@ -537,23 +542,31 @@ fn stacked_tip(
                 ui.label(RichText::new(text).size(12.5).weak());
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
-                    for (i, label) in buttons.iter().enumerate() {
-                        let button = if i == 0 && primary_first {
-                            theme::primary(
-                                ui,
-                                egui::Button::new(RichText::new(*label).color(Color32::WHITE)),
-                            )
-                        } else {
-                            egui::Button::new(*label)
-                        };
-                        if ui.add(button).clicked() {
-                            clicked = Some(i);
-                        }
-                    }
+                    clicked = tip_buttons(ui, buttons, primary_first);
                 });
             });
         });
     });
+    clicked
+}
+
+/// A tip's buttons in a row, the first one primary if `primary_first`;
+/// the index of the one clicked.
+fn tip_buttons(ui: &mut egui::Ui, buttons: &[&str], primary_first: bool) -> Option<usize> {
+    let mut clicked = None;
+    for (i, label) in buttons.iter().enumerate() {
+        let button = if i == 0 && primary_first {
+            theme::primary(
+                ui,
+                egui::Button::new(RichText::new(*label).color(Color32::WHITE)),
+            )
+        } else {
+            egui::Button::new(*label)
+        };
+        if ui.add(button).clicked() {
+            clicked = Some(i);
+        }
+    }
     clicked
 }
 

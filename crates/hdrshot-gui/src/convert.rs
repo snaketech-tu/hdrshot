@@ -33,6 +33,19 @@ pub struct Job {
     thread: thread::JoinHandle<()>,
 }
 
+/// Converts `path` and keeps the Discord PNG made from the same decoded
+/// image next to the HDR output, as Copy for Discord would make it.
+fn convert_with_discord_png(
+    path: &Path,
+    options: &ConvertOptions,
+) -> hdrshot_core::Result<Outputs> {
+    let (outputs, discord) = hdrshot_core::convert_file_with_discord_png(path, options)?;
+    if let (Some(hdr), Some(png)) = (&outputs.hdr, discord) {
+        save_discord_png(hdr, &png);
+    }
+    Ok(outputs)
+}
+
 /// Why an original went to the Recycle Bin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Moved {
@@ -139,14 +152,7 @@ impl Job {
                 // go every file gets one now.
                 let goes = originals.goes(&path);
                 let result = if goes || (for_discord && n + 1 == count) {
-                    hdrshot_core::convert_file_with_discord_png(&path, &options).map(
-                        |(outputs, discord)| {
-                            if let (Some(hdr), Some(png)) = (&outputs.hdr, discord) {
-                                save_discord_png(hdr, &png);
-                            }
-                            outputs
-                        },
-                    )
+                    convert_with_discord_png(&path, &options)
                 } else {
                     hdrshot_core::convert_file(&path, &options)
                 };
