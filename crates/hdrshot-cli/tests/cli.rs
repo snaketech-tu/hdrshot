@@ -583,6 +583,21 @@ fn screenshot_folder_given_uses_the_screenshot_options() {
         "{:?}",
         files(&dir)
     );
+    // Only screenshots: an option of the other images' output does nothing.
+    let out = hdrshot(args![
+        "--screenshot-dir",
+        &dir,
+        "--format",
+        "avif",
+        "--avif-quality",
+        "50",
+        "--screenshot-format",
+        "jxl",
+        "--dry-run",
+        &dir,
+    ]);
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("--avif-quality has no effect"), "{stderr}");
 }
 
 #[test]

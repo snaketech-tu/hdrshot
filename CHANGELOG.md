@@ -7,8 +7,8 @@
 ### Upgrading
 
 - The output choices start from their defaults once (see Changed below).
-  New: a screenshot's JPEG XR file is deleted once converted unless
-  **Keep the JPEG XR originals** is on.
+  New: a screenshot's JPEG XR file goes to the Recycle Bin once converted,
+  unless **Keep the JPEG XR originals** is on.
 - On 2.1.0 and older, the Update button can't find this version: download
   it from the release page by hand.
 
@@ -184,8 +184,12 @@
   refuse one that made a different file. `--dry-run` did the same.
 - The command line warned that screenshot format options had no effect
   when a folder of screenshots was given.
-- Copy for Discord and dragging out a screenshot's row made the PNG with
-  the options for other files instead of the screenshot output's.
+- Copy for Discord, dragging out a screenshot's row and Make smaller made
+  the PNG with the options for other files instead of the screenshot
+  output's.
+- Copy for Discord of an AVIF, Ultra HDR or JPEG XL screenshot, and Make
+  smaller for any screenshot, failed once its JPEG XR had gone to the
+  Recycle Bin; they now use the saved image.
 - Stopping a screenshot's conversion while hdrshot was in the tray gave
   no notification.
 - On laptops with two graphics chips, Copy diagnostics could list a

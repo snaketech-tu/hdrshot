@@ -118,7 +118,9 @@ impl App {
     pub(crate) fn notify_batch(&self, ctx: &egui::Context) {
         let Some(tray) = self.tray.get() else { return };
         let background = self.in_tray() || !ctx.input(|i| i.focused);
-        if !background || !self.settings.notify || self.batch.outcome() == Outcome::Nothing {
+        // A stopped batch says so, even when nothing went wrong.
+        let nothing = self.batch.outcome() == Outcome::Nothing && !self.batch.stopped;
+        if !background || !self.settings.notify || nothing {
             return;
         }
         tray.notify(

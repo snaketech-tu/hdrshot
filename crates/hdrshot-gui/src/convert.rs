@@ -278,7 +278,8 @@ pub fn clean_up() {
 /// A copied PNG over Discord's upload limit.
 #[derive(Clone)]
 pub struct TooBig {
-    /// The JXR it was made from.
+    /// What a smaller copy is made from: the original, or the saved file
+    /// once the original is gone.
     pub input: PathBuf,
     /// The copied PNG's file name.
     pub name: String,
@@ -313,7 +314,7 @@ pub fn discord_file(
     let made = if png {
         std::fs::read(path).map(|bytes| hdrshot_core::for_discord(&bytes))
     } else {
-        share::discord_png(input, options).map_err(std::io::Error::other)
+        share::discord_png(source(input, path), options).map_err(std::io::Error::other)
     };
     let ready = discord_path(path);
     made.and_then(|png| {
@@ -324,6 +325,13 @@ pub fn discord_file(
     .map_err(|e| e.to_string())
 }
 
+/// What copies of `input` are made from: the original, or, once it is
+/// gone, `saved`, the file made from it. A screenshot's JPEG XR goes to
+/// the Recycle Bin once converted.
+fn source<'a>(input: &'a Path, saved: &'a Path) -> &'a Path {
+    if input.exists() { input } else { saved }
+}
+
 /// Put [`discord_file`] of `outputs` on the clipboard as a file.
 pub fn copy(
     clipboard: &SharedClipboard,
@@ -332,7 +340,11 @@ pub fn copy(
     options: &ConvertOptions,
 ) -> Copied {
     match discord_file(input, outputs, options) {
-        Ok((copy, hdr)) => copy_file(clipboard, input, copy, hdr),
+        Ok((copy, hdr)) => {
+            let saved = (outputs.hdr.as_deref()).or(outputs.sdr.as_deref());
+            let from = saved.map_or(input, |saved| source(input, saved));
+            copy_file(clipboard, from, copy, hdr)
+        }
         Err(e) => Copied::from(format!("Could not copy to the clipboard: {e}")),
     }
 }
@@ -472,4 +484,40 @@ fn set_file(clipboard: &SharedClipboard, path: PathBuf) -> Result<(), String> {
         None => clipboard.insert(arboard::Clipboard::new().map_err(fail)?),
     };
     clipboard.set().file_list(&[path]).map_err(fail)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "tests fail loudly")]
+    use super::*;
+    use hdrshot_core::{HdrFormat, Output, Precision};
+
+    #[test]
+    fn copies_come_from_the_saved_file_once_the_original_is_gone() {
+        let dir = std::env::temp_dir().join(format!("hdrshot-copy-source-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("shot.jxr");
+        std::fs::write(
+            &input,
+            include_bytes!("../../hdrshot-core/tests/fixtures/hdr64.jxr"),
+        )
+        .unwrap();
+        let options = ConvertOptions {
+            output: Output::Hdr(HdrFormat::Jxl(Precision::default())),
+            ..ConvertOptions::default()
+        };
+        let outputs = hdrshot_core::convert_file(&input, &options).unwrap();
+        let saved = outputs.hdr.clone().unwrap();
+        assert_eq!(source(&input, &saved), input);
+        // As after a screenshot: the JPEG XR goes, the JPEG XL stays.
+        std::fs::remove_file(&input).unwrap();
+        assert_eq!(source(&input, &saved), saved);
+        let (png, hdr) = discord_file(&input, &outputs, &options).unwrap();
+        assert!(hdr && png.is_file());
+        // A smaller copy can be made from it too.
+        assert!(share::smaller_png(&saved, &options, true, 1).is_ok());
+        let _ = std::fs::remove_file(&png);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

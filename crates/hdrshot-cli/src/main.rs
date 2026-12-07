@@ -628,14 +628,14 @@ fn used_outputs<'a>(
     options: &'a ConvertOptions,
     shots: &'a Shots,
 ) -> Vec<&'a ConvertOptions> {
-    let screenshots = args.capture
-        || args.shortcuts
-        || args.watch.is_some()
-        || files.iter().any(|file| shots.contains(file));
-    if screenshots {
-        vec![options, &shots.convert]
-    } else {
-        vec![options]
+    let watch = args.watch.is_some();
+    let screenshots =
+        args.capture || args.shortcuts || watch || files.iter().any(|file| shots.contains(file));
+    let others = watch || files.iter().any(|file| !shots.contains(file));
+    match (others, screenshots) {
+        (true, true) => vec![options, &shots.convert],
+        (false, true) => vec![&shots.convert],
+        (_, false) => vec![options],
     }
 }
 
