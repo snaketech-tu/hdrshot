@@ -316,200 +316,183 @@ impl App {
     }
 
     pub(crate) fn file_list(&mut self, ui: &mut egui::Ui) {
-        let running = self.running();
+        let colors = RowColors::of(ui.visuals());
         let mut action = None;
         let mut hovered_thumb = None;
-        let visuals = ui.visuals();
-        let card = visuals.faint_bg_color;
-        let selection = visuals.selection.bg_fill.gamma_multiply(0.25);
-        let hover = visuals.widgets.inactive.weak_bg_fill;
-        let edge = visuals.widgets.noninteractive.bg_stroke.color;
-        let accent_edge = theme::mix(edge, visuals.selection.bg_fill, 0.55);
-        let dark = visuals.dark_mode;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
                 for (i, entry) in self.files.iter().enumerate() {
-                    let converted = matches!(entry.status, Status::Done(_));
-                    let sense = if converted && dragout::SUPPORTED {
-                        Sense::click_and_drag()
-                    } else {
-                        Sense::click()
-                    };
-                    let (rect, row) =
-                        ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_HEIGHT), sense);
-                    if !ui.is_rect_visible(rect) {
-                        continue;
+                    let (row_action, thumb_hovered) = self.row_ui(ui, i, entry, &colors);
+                    if row_action.is_some() {
+                        action = row_action;
                     }
-                    // The row's buttons take the hover from the row itself.
-                    let pointed = ui.rect_contains_pointer(rect);
-                    let selected = self.selection.contains(i);
-                    let t = theme::fade(ui, row.id, pointed);
-                    let (fill, row_edge) = if selected {
-                        (selection, accent_edge)
-                    } else {
-                        (theme::mix(card, hover, t), theme::mix(edge, accent_edge, t))
-                    };
-                    theme::surface(ui.painter(), rect, 11.0, fill, row_edge, dark);
-                    let outputs = match &entry.status {
-                        Status::Done(outputs) if outputs.hdr.is_some() || outputs.sdr.is_some() => {
-                            Some(outputs)
-                        }
-                        Status::Waiting
-                        | Status::Converting
-                        | Status::Done(_)
-                        | Status::Failed(_) => None,
-                    };
-                    let primary = outputs.and_then(|o| o.hdr.as_ref().or(o.sdr.as_ref()));
-                    if row.clicked() {
-                        let modifiers = ui.input(|i| i.modifiers);
-                        action = Some(RowAction::Click(i, modifiers));
+                    if thumb_hovered {
+                        hovered_thumb = Some(i);
                     }
-                    if row.secondary_clicked() && !selected {
-                        action = Some(RowAction::Click(i, egui::Modifiers::NONE));
-                    }
-                    if row.double_clicked()
-                        && let Some(path) = primary
-                    {
-                        action = Some(RowAction::Open(path.clone()));
-                    }
-                    if row.drag_started_by(egui::PointerButton::Primary) {
-                        action = Some(RowAction::DragOut(i));
-                    }
-                    row.context_menu(|ui| {
-                        let picked = self.picked(i);
-                        if let Some(menu) = row_menu(ui, i, entry, &picked, running) {
-                            action = Some(menu);
-                        }
-                    });
-
-                    let inner = egui::UiBuilder::new()
-                        .max_rect(rect.shrink2(Vec2::new(8.0, 0.0)))
-                        .layout(egui::Layout::right_to_left(egui::Align::Center));
-                    ui.scope_builder(inner, |ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        ui.add_space(4.0);
-                        status_icon(ui, &entry.status);
-                        ui.add_space(4.0);
-                        // Buttons for the row pointed at, or picked alone, or
-                        // whose Copy menu is open.
-                        let copy_id = row.id.with("copy kind");
-                        let full = pointed
-                            || (selected && self.selection.len() == 1)
-                            || copy_menu_open(ui.ctx(), copy_id);
-                        if full
-                            && !running
-                            && theme::small_icon_button(ui, icons::cross)
-                                .on_hover_text("Remove from the list")
-                                .clicked()
-                        {
-                            action = Some(RowAction::Remove(vec![i]));
-                        }
-                        // The output once there is one, else the original.
-                        let shown = primary.unwrap_or(&entry.path);
-                        if full
-                            && theme::small_icon_button(ui, icons::folder)
-                                .on_hover_text("Show in folder")
-                                .clicked()
-                        {
-                            action = Some(RowAction::ShowInFolder(shown.clone()));
-                        }
-                        if full
-                            && let Some(path) = primary
-                            && theme::small_icon_button(ui, icons::open)
-                                .on_hover_text(format!(
-                                    "Open {}",
-                                    path.file_name().unwrap_or_default().to_string_lossy()
-                                ))
-                                .clicked()
-                        {
-                            action = Some(RowAction::Open(path.clone()));
-                        }
-                        // The newest result keeps its button, ready to share.
-                        let latest = self.last_converted.as_ref() == Some(&entry.path);
-                        let copy = outputs.is_some() && (full || latest);
-                        let retry = matches!(entry.status, Status::Failed(_)) && !running;
-                        // Room for the buttons above while they're hidden, so
-                        // pointing at the row doesn't move Copy for Discord.
-                        if !full && (copy || retry) {
-                            let icons = usize::from(!running) + 1 + usize::from(primary.is_some());
-                            ui.add_space(icons as f32 * (24.0 + ui.spacing().item_spacing.x));
-                        }
-                        if copy {
-                            ui.add_space(4.0);
-                            if let Some(kind) =
-                                copy_split_button(ui, self.settings.copy_kind, copy_id)
-                            {
-                                action = Some(RowAction::Copy(i, kind));
-                            }
-                        }
-                        if retry {
-                            ui.add_space(4.0);
-                            if ui
-                                .small_button("Retry")
-                                .on_hover_text("Convert it again")
-                                .clicked()
-                            {
-                                action = Some(RowAction::Convert(vec![i]));
-                            }
-                        }
-                        ui.add_space(8.0);
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.add_space(2.0);
-                            let thumb = thumb_ui(
-                                ui,
-                                &entry.thumb,
-                                self.shown.as_ref().filter(|s| s.path == entry.path),
-                            );
-                            if thumb.hovered() {
-                                hovered_thumb = Some(i);
-                            }
-                            if thumb.clicked() {
-                                action = Some(RowAction::View(i));
-                            }
-                            ui.add_space(8.0);
-                            // Sized to the two lines, so the row centers them.
-                            let (name_font, detail_font) = (
-                                egui::FontId::proportional(14.0),
-                                egui::FontId::proportional(12.0),
-                            );
-                            let height = ui.ctx().fonts_mut(|f| {
-                                f.row_height(&name_font) + f.row_height(&detail_font)
-                            }) + 3.0;
-                            let size = Vec2::new(ui.available_width(), height);
-                            let layout = egui::Layout::top_down(egui::Align::Min);
-                            ui.allocate_ui_with_layout(size, layout, |ui| {
-                                ui.spacing_mut().item_spacing.y = 3.0;
-                                let name =
-                                    entry.path.file_name().unwrap_or_default().to_string_lossy();
-                                ui.add(
-                                    egui::Label::new(RichText::new(name.as_ref()).font(name_font))
-                                        .truncate()
-                                        .selectable(false),
-                                )
-                                .on_hover_text(entry.path.display().to_string());
-                                let (detail, color) = detail(ui, entry);
-                                let label = ui.add(
-                                    egui::Label::new(
-                                        RichText::new(&detail).font(detail_font).color(color),
-                                    )
-                                    .truncate()
-                                    .selectable(false),
-                                );
-                                if matches!(entry.status, Status::Failed(_)) {
-                                    label.on_hover_text(detail);
-                                }
-                            });
-                        });
-                    });
                 }
             });
         let ctx = ui.ctx().clone();
         self.update_shown(hovered_thumb, &ctx);
+        if let Some(action) = action {
+            self.row_action(action, &ctx);
+        }
+    }
+
+    /// Row `i`, showing `entry`: what the user did with it, and whether
+    /// the pointer is on its thumbnail.
+    fn row_ui(
+        &self,
+        ui: &mut egui::Ui,
+        i: usize,
+        entry: &Entry,
+        colors: &RowColors,
+    ) -> (Option<RowAction>, bool) {
+        let converted = matches!(entry.status, Status::Done(_));
+        let sense = if converted && dragout::SUPPORTED {
+            Sense::click_and_drag()
+        } else {
+            Sense::click()
+        };
+        let (rect, response) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_HEIGHT), sense);
+        if !ui.is_rect_visible(rect) {
+            return (None, false);
+        }
+        let outputs = match &entry.status {
+            Status::Done(outputs) if outputs.hdr.is_some() || outputs.sdr.is_some() => {
+                Some(outputs)
+            }
+            Status::Waiting | Status::Converting | Status::Done(_) | Status::Failed(_) => None,
+        };
+        let row = Row {
+            i,
+            entry,
+            outputs,
+            primary: outputs.and_then(|o| o.hdr.as_ref().or(o.sdr.as_ref())),
+            // The row's buttons take the hover from the row itself.
+            pointed: ui.rect_contains_pointer(rect),
+            selected: self.selection.contains(i),
+            id: response.id,
+        };
+        colors.paint(ui, rect, &row);
+        let mut action = self.row_clicks(ui, &response, &row);
+        let inner = egui::UiBuilder::new()
+            .max_rect(rect.shrink2(Vec2::new(8.0, 0.0)))
+            .layout(egui::Layout::right_to_left(egui::Align::Center));
+        let mut thumb_hovered = false;
+        ui.scope_builder(inner, |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.add_space(4.0);
+            status_icon(ui, &entry.status);
+            ui.add_space(4.0);
+            if let Some(button) = self.row_buttons(ui, &row) {
+                action = Some(button);
+            }
+            ui.add_space(8.0);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add_space(2.0);
+                let shown = self.shown.as_ref().filter(|s| s.path == entry.path);
+                let thumb = thumb_ui(ui, &entry.thumb, shown);
+                thumb_hovered = thumb.hovered();
+                if thumb.clicked() {
+                    action = Some(RowAction::View(i));
+                }
+                ui.add_space(8.0);
+                row_text(ui, entry);
+            });
+        });
+        (action, thumb_hovered)
+    }
+
+    /// What a click, double click, drag or right-click menu on the row
+    /// asks for.
+    fn row_clicks(
+        &self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        row: &Row<'_>,
+    ) -> Option<RowAction> {
+        let mut action = response
+            .clicked()
+            .then(|| RowAction::Click(row.i, ui.input(|i| i.modifiers)));
+        if response.secondary_clicked() && !row.selected {
+            action = Some(RowAction::Click(row.i, egui::Modifiers::NONE));
+        }
+        if response.double_clicked()
+            && let Some(path) = row.primary
+        {
+            action = Some(RowAction::Open(path.clone()));
+        }
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            action = Some(RowAction::DragOut(row.i));
+        }
+        response.context_menu(|ui| {
+            let picked = self.picked(row.i);
+            if let Some(menu) = row_menu(ui, row.i, row.entry, &picked, self.running()) {
+                action = Some(menu);
+            }
+        });
+        action
+    }
+
+    /// The buttons at the right of the row, laid out right to left: Remove,
+    /// Show in folder and Open for the row pointed at, or picked alone, or
+    /// whose Copy menu is open; Copy and Retry when they apply.
+    fn row_buttons(&self, ui: &mut egui::Ui, row: &Row<'_>) -> Option<RowAction> {
+        let running = self.running();
+        let mut action = None;
+        let copy_id = row.id.with("copy kind");
+        let full = row.pointed
+            || (row.selected && self.selection.len() == 1)
+            || copy_menu_open(ui.ctx(), copy_id);
+        if full && !running && row_button(ui, icons::cross, "Remove from the list") {
+            action = Some(RowAction::Remove(vec![row.i]));
+        }
+        // The output once there is one, else the original.
+        let shown = row.primary.unwrap_or(&row.entry.path);
+        if full && row_button(ui, icons::folder, "Show in folder") {
+            action = Some(RowAction::ShowInFolder(shown.clone()));
+        }
+        if full && let Some(path) = row.primary {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            if row_button(ui, icons::open, &format!("Open {name}")) {
+                action = Some(RowAction::Open(path.clone()));
+            }
+        }
+        // The newest result keeps its button, ready to share.
+        let latest = self.last_converted.as_ref() == Some(&row.entry.path);
+        let copy = row.outputs.is_some() && (full || latest);
+        let retry = matches!(row.entry.status, Status::Failed(_)) && !running;
+        // Room for the buttons above while they're hidden, so pointing at
+        // the row doesn't move Copy for Discord.
+        if !full && (copy || retry) {
+            let icons = usize::from(!running) + 1 + usize::from(row.primary.is_some());
+            ui.add_space(icons as f32 * (24.0 + ui.spacing().item_spacing.x));
+        }
+        if copy {
+            ui.add_space(4.0);
+            if let Some(kind) = copy_split_button(ui, self.settings.copy_kind, copy_id) {
+                action = Some(RowAction::Copy(row.i, kind));
+            }
+        }
+        if retry {
+            ui.add_space(4.0);
+            if ui
+                .small_button("Retry")
+                .on_hover_text("Convert it again")
+                .clicked()
+            {
+                action = Some(RowAction::Convert(vec![row.i]));
+            }
+        }
+        action
+    }
+
+    fn row_action(&mut self, action: RowAction, ctx: &egui::Context) {
         match action {
-            None => {}
-            Some(RowAction::Click(i, modifiers)) => {
+            RowAction::Click(i, modifiers) => {
                 if modifiers.shift {
                     self.selection.extend_to(i);
                 } else if modifiers.command {
@@ -518,17 +501,17 @@ impl App {
                     self.selection.set(i);
                 }
             }
-            Some(RowAction::View(i)) => self.open_viewer(i, &ctx),
-            Some(RowAction::Open(path)) => self.open_file(&path, &ctx),
-            Some(RowAction::ShowInFolder(path)) => self.show_file_in_folder(&path, &ctx),
-            Some(RowAction::Copy(i, kind)) => {
+            RowAction::View(i) => self.open_viewer(i, ctx),
+            RowAction::Open(path) => self.open_file(&path, ctx),
+            RowAction::ShowInFolder(path) => self.show_file_in_folder(&path, ctx),
+            RowAction::Copy(i, kind) => {
                 self.settings.copy_kind = kind;
-                self.copy_row(i, kind, &ctx);
+                self.copy_row(i, kind, ctx);
             }
-            Some(RowAction::CopyFile(path)) => self.copy_saved(path, &ctx),
-            Some(RowAction::DragOut(i)) => self.drag_out(i, &ctx),
-            Some(RowAction::Convert(rows)) => self.start_some(rows, &ctx),
-            Some(RowAction::Remove(rows)) => self.remove(rows, &ctx),
+            RowAction::CopyFile(path) => self.copy_saved(path, ctx),
+            RowAction::DragOut(i) => self.drag_out(i, ctx),
+            RowAction::Convert(rows) => self.start_some(rows, ctx),
+            RowAction::Remove(rows) => self.remove(rows, ctx),
         }
     }
 
@@ -697,6 +680,96 @@ pub(crate) struct Shown {
 }
 
 /// Something done to rows of the file list.
+/// A row of the file list, as drawn this frame.
+struct Row<'a> {
+    i: usize,
+    entry: &'a Entry,
+    /// Its outputs, once converted with at least one written.
+    outputs: Option<&'a Outputs>,
+    /// The output that Open and double click open: the HDR one if made.
+    primary: Option<&'a PathBuf>,
+    pointed: bool,
+    selected: bool,
+    id: egui::Id,
+}
+
+/// The colors of the rows, looked up once per frame.
+struct RowColors {
+    card: Color32,
+    selection: Color32,
+    hover: Color32,
+    edge: Color32,
+    accent_edge: Color32,
+    dark: bool,
+}
+
+impl RowColors {
+    fn of(visuals: &egui::Visuals) -> Self {
+        let edge = visuals.widgets.noninteractive.bg_stroke.color;
+        Self {
+            card: visuals.faint_bg_color,
+            selection: visuals.selection.bg_fill.gamma_multiply(0.25),
+            hover: visuals.widgets.inactive.weak_bg_fill,
+            edge,
+            accent_edge: theme::mix(edge, visuals.selection.bg_fill, 0.55),
+            dark: visuals.dark_mode,
+        }
+    }
+
+    /// The row's card, fading to the hover colors while pointed at.
+    fn paint(&self, ui: &egui::Ui, rect: egui::Rect, row: &Row<'_>) {
+        let t = theme::fade(ui, row.id, row.pointed);
+        let (fill, edge) = if row.selected {
+            (self.selection, self.accent_edge)
+        } else {
+            (
+                theme::mix(self.card, self.hover, t),
+                theme::mix(self.edge, self.accent_edge, t),
+            )
+        };
+        theme::surface(ui.painter(), rect, 11.0, fill, edge, self.dark);
+    }
+}
+
+/// A small icon button with `hint`; whether it was clicked.
+fn row_button(ui: &mut egui::Ui, icon: icons::Icon, hint: &str) -> bool {
+    theme::small_icon_button(ui, icon)
+        .on_hover_text(hint)
+        .clicked()
+}
+
+/// The file's name and, under it, its status, sized to the two lines so
+/// that the row centers them.
+fn row_text(ui: &mut egui::Ui, entry: &Entry) {
+    let name_font = egui::FontId::proportional(14.0);
+    let detail_font = egui::FontId::proportional(12.0);
+    let height = ui
+        .ctx()
+        .fonts_mut(|f| f.row_height(&name_font) + f.row_height(&detail_font))
+        + 3.0;
+    let size = Vec2::new(ui.available_width(), height);
+    let layout = egui::Layout::top_down(egui::Align::Min);
+    ui.allocate_ui_with_layout(size, layout, |ui| {
+        ui.spacing_mut().item_spacing.y = 3.0;
+        let name = entry.path.file_name().unwrap_or_default().to_string_lossy();
+        ui.add(
+            egui::Label::new(RichText::new(name.as_ref()).font(name_font))
+                .truncate()
+                .selectable(false),
+        )
+        .on_hover_text(entry.path.display().to_string());
+        let (detail, color) = detail(ui, entry);
+        let label = ui.add(
+            egui::Label::new(RichText::new(&detail).font(detail_font).color(color))
+                .truncate()
+                .selectable(false),
+        );
+        if matches!(entry.status, Status::Failed(_)) {
+            label.on_hover_text(detail);
+        }
+    });
+}
+
 pub(crate) enum RowAction {
     /// A click on a row, with the keys held down.
     Click(usize, egui::Modifiers),
@@ -800,27 +873,41 @@ pub(crate) fn row_menu(
     picked: &[usize],
     running: bool,
 ) -> Option<RowAction> {
-    let mut action = None;
-    if picked.len() > 1 {
-        if !running
-            && ui
-                .button(format!("Convert {}", images(picked.len())))
-                .clicked()
-        {
-            action = Some(RowAction::Convert(picked.to_vec()));
-        }
-        if !running
-            && ui
-                .button(format!("Remove {} from list", images(picked.len())))
-                .clicked()
-        {
-            action = Some(RowAction::Remove(picked.to_vec()));
-        }
-        if action.is_some() {
-            ui.close();
-        }
-        return action;
+    let action = if picked.len() > 1 {
+        selection_menu(ui, picked, running)
+    } else {
+        one_row_menu(ui, i, entry, running)
+    };
+    if action.is_some() {
+        ui.close();
     }
+    action
+}
+
+/// The right-click menu of several selected rows, `picked`.
+fn selection_menu(ui: &mut egui::Ui, picked: &[usize], running: bool) -> Option<RowAction> {
+    if running {
+        return None;
+    }
+    let mut action = None;
+    if ui
+        .button(format!("Convert {}", images(picked.len())))
+        .clicked()
+    {
+        action = Some(RowAction::Convert(picked.to_vec()));
+    }
+    if ui
+        .button(format!("Remove {} from list", images(picked.len())))
+        .clicked()
+    {
+        action = Some(RowAction::Remove(picked.to_vec()));
+    }
+    action
+}
+
+/// The right-click menu of row `i` alone.
+fn one_row_menu(ui: &mut egui::Ui, i: usize, entry: &Entry, running: bool) -> Option<RowAction> {
+    let mut action = None;
     let outputs = match &entry.status {
         Status::Done(outputs) if outputs.hdr.is_some() || outputs.sdr.is_some() => Some(outputs),
         Status::Waiting | Status::Converting | Status::Done(_) | Status::Failed(_) => None,
@@ -882,9 +969,6 @@ pub(crate) fn row_menu(
         if ui.button("Remove from list").clicked() {
             action = Some(RowAction::Remove(vec![i]));
         }
-    }
-    if action.is_some() {
-        ui.close();
     }
     action
 }

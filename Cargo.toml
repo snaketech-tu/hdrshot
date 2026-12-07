@@ -72,6 +72,7 @@ default_trait_access = "allow"
 similar_names = "allow"
 many_single_char_names = "allow"
 significant_drop_tightening = "allow"
+useless_let_if_seq = "allow"
 # Fires on map_err helpers and callbacks that take their argument by value.
 needless_pass_by_value = "allow"
 # A local const or helper reads best next to the code that uses it.
