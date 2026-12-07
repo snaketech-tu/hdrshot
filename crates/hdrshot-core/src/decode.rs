@@ -51,6 +51,10 @@ impl ScRgbImage {
 /// is what Windows HDR screenshots use. 8-bit sources are treated as sRGB and
 /// linearized, and marked as SDR. Alpha is kept only if some pixel isn't
 /// fully opaque: Game Bar captures carry an alpha plane that is always 1.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "jxr sample formats we don't read"
+)]
 pub fn decode(bytes: &[u8]) -> Result<ScRgbImage> {
     let view = JxrView::parse(bytes).map_err(decode_error)?;
     let info = view.info();

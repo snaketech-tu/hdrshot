@@ -4,6 +4,7 @@
 //! then starts it and quits. On macOS the new disk image is opened, since
 //! an app bundle is replaced by dragging it to Applications.
 
+use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -62,10 +63,13 @@ pub enum Checked {
 
 pub enum Installed {
     /// The new version is in place and should be started.
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    #[cfg_attr(target_os = "macos", allow(dead_code, reason = "not used on macOS"))]
     Restart(PathBuf),
     /// The disk image is open for the user to install from (macOS).
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "only used on macOS")
+    )]
     Opened,
 }
 
@@ -112,13 +116,13 @@ fn get(url: &str, accept: &str) -> Result<ureq::http::Response<ureq::Body>, ureq
         if !response.status().is_redirection() {
             return Ok(response);
         }
-        url = response
+        response
             .headers()
             .get("location")
             .and_then(|l| l.to_str().ok())
             .filter(|l| l.starts_with("https://"))
             .ok_or(ureq::Error::RedirectFailed)?
-            .to_owned();
+            .clone_into(&mut url);
     }
     Err(ureq::Error::TooManyRedirects)
 }
@@ -265,7 +269,7 @@ fn install_here(download: &Download) -> io::Result<Installed> {
 }
 
 /// `path` with `suffix` added to its file name.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg_attr(target_os = "macos", allow(dead_code, reason = "not used on macOS"))]
 fn sibling(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_owned();
     name.push(suffix);
@@ -336,8 +340,10 @@ fn sha256(path: &Path) -> io::Result<String> {
         .finish()
         .as_ref()
         .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
+        .fold(String::new(), |mut hex, b| {
+            let _ = write!(hex, "{b:02x}");
+            hex
+        }))
 }
 
 /// Starts the updated app, which waits for this one to quit.
@@ -375,7 +381,7 @@ pub fn clean_up() {
 }
 
 /// A piece of release notes, which are Markdown.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Block {
     Heading(String),
     Item(String),
@@ -459,9 +465,9 @@ mod tests {
         assert_eq!(managed_by(Path::new(download)), None);
     }
 
-    /// A release as GitHub's API lists it, with every file `release.yml`
-    /// uploads.
-    fn api_release(tag: &str, draft: bool, prerelease: bool) -> serde_json::Value {
+    /// A published release as GitHub's API lists it, with every file
+    /// `release.yml` uploads.
+    fn api_release(tag: &str) -> serde_json::Value {
         let names = [
             "hdrshot.exe",
             "hdrshot-cli.exe",
@@ -475,13 +481,19 @@ mod tests {
             "tag_name": tag,
             "body": format!("Notes for {tag}"),
             "html_url": format!("https://github.com/snaketech-tu/hdrshot/releases/tag/{tag}"),
-            "draft": draft,
-            "prerelease": prerelease,
+            "draft": false,
+            "prerelease": false,
             "assets": names.iter().map(|name| serde_json::json!({
                 "name": name,
                 "browser_download_url": format!("https://github.com/snaketech-tu/hdrshot/releases/download/{tag}/{name}"),
             })).collect::<Vec<_>>(),
         })
+    }
+
+    /// `release` with `flag`, such as "draft", set.
+    fn with(mut release: serde_json::Value, flag: &str) -> serde_json::Value {
+        release[flag] = true.into();
+        release
     }
 
     fn releases(list: &[serde_json::Value]) -> Vec<ApiRelease> {
@@ -497,7 +509,7 @@ mod tests {
 
     #[test]
     fn each_platform_gets_its_own_download() {
-        let list = [api_release("v9.0.0", false, false)];
+        let list = [api_release("v9.0.0")];
         for (asset, name) in [
             (Some("hdrshot.exe"), "hdrshot.exe"),
             (Some("hdrshot-gui-macos.dmg"), "hdrshot-gui-macos.dmg"),
@@ -530,7 +542,7 @@ mod tests {
         if let Some(asset) = ASSET {
             assert!(workflow.contains(asset), "release.yml doesn't make {asset}");
             assert!(
-                newer(&[api_release("v9.0.0", false, false)], "2.3.2", Some(asset))[0]
+                newer(&[api_release("v9.0.0")], "2.3.2", Some(asset))[0]
                     .download
                     .is_some()
             );
@@ -541,13 +553,13 @@ mod tests {
     #[test]
     fn newer_releases_newest_first() {
         let list = [
-            api_release("v2.3.1", false, false),
-            api_release("v2.10.0", false, false),
-            api_release("v2.4.0", false, false),
-            api_release("v3.0.0", true, false),
-            api_release("v3.0.0-rc.1", false, true),
-            api_release("v2.3.2", false, false),
-            api_release("nightly", false, false),
+            api_release("v2.3.1"),
+            api_release("v2.10.0"),
+            api_release("v2.4.0"),
+            with(api_release("v3.0.0"), "draft"),
+            with(api_release("v3.0.0-rc.1"), "prerelease"),
+            api_release("v2.3.2"),
+            api_release("nightly"),
         ];
         let found = newer(&list, "2.3.2", Some("hdrshot.exe"));
         let versions: Vec<_> = found.iter().map(|r| r.version.as_str()).collect();
@@ -562,7 +574,7 @@ mod tests {
 
     #[test]
     fn release_without_the_file_has_no_download() {
-        let mut release = api_release("v9.0.0", false, false);
+        let mut release = api_release("v9.0.0");
         release["assets"] = serde_json::json!([]);
         let found = newer(&[release], "2.3.2", Some("hdrshot.exe"));
         assert!(found[0].download.is_none());

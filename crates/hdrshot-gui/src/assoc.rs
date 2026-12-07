@@ -35,10 +35,10 @@ pub const EXPLANATION: &str = if cfg!(windows) {
 
 pub enum Outcome {
     /// hdrshot now opens the default types.
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    #[cfg_attr(target_os = "macos", allow(dead_code, reason = "not used on macOS"))]
     Done,
     /// The system's settings were opened for the user to confirm.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
     Confirm,
 }
 
@@ -322,6 +322,7 @@ mod imp {
 
     fn write_desktop_file(mime_types: &str) -> std::io::Result<()> {
         let path = desktop_file().ok_or(std::io::ErrorKind::NotFound)?;
+        let dir = path.parent().ok_or(std::io::ErrorKind::NotFound)?;
         let exe = std::env::current_exe()?;
         // Quoted as the Desktop Entry spec requires.
         let exe = exe
@@ -337,7 +338,7 @@ mod imp {
             std::fs::create_dir_all(&icons)?;
             std::fs::write(icons.join("hdrshot.png"), crate::ICON_PNG)?;
         }
-        std::fs::create_dir_all(path.parent().expect("has parent"))?;
+        std::fs::create_dir_all(dir)?;
         std::fs::write(
             &path,
             format!(
@@ -352,9 +353,7 @@ mod imp {
                  Terminal=false\n"
             ),
         )?;
-        let _ = Command::new("update-desktop-database")
-            .arg(path.parent().expect("has parent"))
-            .status();
+        let _ = Command::new("update-desktop-database").arg(dir).status();
         Ok(())
     }
 

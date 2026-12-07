@@ -1,6 +1,6 @@
 //! Short messages over the window, and the card for copies too big for Discord.
 
-use super::*;
+use super::{App, AppEvent, Copied, Existing, RichText, Vec2, convert, images};
 
 impl App {
     pub(crate) fn show_toast(&mut self, text: String, ctx: &egui::Context) {
@@ -104,7 +104,7 @@ impl App {
             let options = self.convert_options(Existing::Replace);
             let too_big = too_big.clone();
             self.too_big = Some((too_big.clone(), true));
-            convert::in_background(self.copied.0.clone(), ctx.clone(), move || {
+            self.copy_in_background(move || {
                 Copied::from(convert::copy_smaller(&clipboard, &too_big, &options))
             });
         }
@@ -164,10 +164,13 @@ impl App {
         true
     }
 
+    /// Copies to the clipboard with `copy` on a thread of its own: reading,
+    /// rewriting and maybe shrinking the PNG takes a moment.
+    pub(crate) fn copy_in_background(&self, copy: impl FnOnce() -> Copied + Send + 'static) {
+        self.events.in_background(move || AppEvent::Copied(copy()));
+    }
+
     pub(crate) fn toast_ui(&mut self, ctx: &egui::Context) {
-        while let Ok(copied) = self.copied.1.try_recv() {
-            self.copied_ui(copied, ctx);
-        }
         if self.too_big.is_some() {
             self.too_big_ui(ctx);
             return;

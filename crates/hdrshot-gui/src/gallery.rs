@@ -14,7 +14,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::SystemTime;
 
-use super::*;
+use super::{
+    App, COPY_FILE_HINT, Color32, ConvertOptions, CopyKind, Deserialize, Existing, Outputs, Page,
+    Path, PathBuf, RECYCLE_BIN, Receiver, RichText, SdrOptions, Sender, Sense, Serialize, Stroke,
+    Vec2, channel, convert, copy_menu_open, cover_uv, icons, previews, reveal, screenshot, theme,
+    viewer,
+};
 use viewer::Source;
 
 /// The two views under the header.
@@ -90,7 +95,7 @@ impl Stamp {
     }
 
     /// When it starts, on Windows, which names screenshots so.
-    pub(crate) fn start(self) -> Option<std::time::SystemTime> {
+    pub(crate) fn start(self) -> Option<SystemTime> {
         let [month, day, hour, minute, second] =
             [self.month, self.day, self.hour, self.minute, self.second].map(u16::from);
         hdrshot_core::capture::local_time([self.year, month, day, hour, minute, second])
@@ -299,14 +304,14 @@ const TYPE_ENDINGS: [(&str, ImageKind); 3] = [
 pub(crate) fn newest_made_in(
     dir: &Path,
     options: &ConvertOptions,
-) -> Option<(std::time::SystemTime, PathBuf)> {
+) -> Option<(SystemTime, PathBuf)> {
     let (taken, image) = newest_made(&scan(dir, options))?;
     Some((taken.start()?, image))
 }
 
 /// When the second the name of `image`, made of a screenshot, holds
 /// starts.
-pub(crate) fn taken_from_name(image: &Path) -> Option<std::time::SystemTime> {
+pub(crate) fn taken_from_name(image: &Path) -> Option<SystemTime> {
     let stem = image.file_stem()?.to_str()?;
     parse_stem(split_type(stem).0).taken?.start()
 }
@@ -372,7 +377,7 @@ fn is_ultra_hdr_jpeg(image: &Path) -> bool {
 /// The folder a screenshot's file belongs to: its own, or the one above
 /// for an originals, hdr or sdr folder.
 fn home(path: &Path) -> PathBuf {
-    let parent = path.parent().unwrap_or(Path::new(""));
+    let parent = path.parent().unwrap_or_else(|| Path::new(""));
     let up = parent
         .file_name()
         .and_then(|n| n.to_str())
@@ -471,62 +476,61 @@ fn scan(dir: &Path, options: &ConvertOptions) -> Vec<Shot> {
                 (key_of(&source), kind)
             })
             .filter(|(key, _)| found.contains_key(key));
-        let (key, kind) = match by_options {
-            Some(by_options) => by_options,
-            None => {
-                let key = away
-                    .then(|| by_name.get(name).cloned())
-                    .flatten()
-                    .unwrap_or_else(|| (home(&image), name.to_owned()));
-                // Other images aren't looked into: an output folder such as
-                // Pictures may hold thousands.
-                if !found.contains_key(&key) && parse_stem(&key.1).taken.is_none() {
-                    continue;
-                }
-                (key, kind_of(&image, named))
+        let (key, kind) = if let Some(by_options) = by_options {
+            by_options
+        } else {
+            let key = away
+                .then(|| by_name.get(name).cloned())
+                .flatten()
+                .unwrap_or_else(|| (home(&image), name.to_owned()));
+            // Other images aren't looked into: an output folder such as
+            // Pictures may hold thousands.
+            if !found.contains_key(&key) && parse_stem(&key.1).taken.is_none() {
+                continue;
             }
+            (key, kind_of(&image, named))
         };
         found.entry(key).or_default().images.push((kind, image));
     }
     let mut shots: Vec<Shot> = found
         .into_iter()
-        .filter_map(
-            |(
-                (folder, name),
-                Found {
-                    original,
-                    mut images,
-                },
-            )| {
-                images.sort();
-                let image = original
-                    .clone()
-                    .or_else(|| images.first().map(|(_, path)| path.clone()))?;
-                let place = original
-                    .clone()
-                    .unwrap_or_else(|| folder.join(format!("{name}.jxr")));
-                let relative = place
-                    .strip_prefix(dir)
-                    .unwrap_or(Path::new(place.file_name().unwrap_or_default()));
-                let (game, taken, number) = describe(relative);
-                let modified = match taken {
-                    Some(_) => None,
-                    None => std::fs::metadata(&image).and_then(|m| m.modified()).ok(),
-                };
-                Some(Shot {
-                    original,
-                    images,
-                    image,
-                    game,
-                    taken,
-                    number,
-                    modified,
-                })
-            },
-        )
+        .filter_map(|(key, found)| shot_of(dir, key, found))
         .collect();
     shots.sort_by(newest_first);
     shots
+}
+
+/// The screenshot that the original and images `found` under `key` make,
+/// described by its place in `dir`; `None` if there is nothing to show.
+fn shot_of(dir: &Path, (folder, name): Key, found: Found) -> Option<Shot> {
+    let Found {
+        original,
+        mut images,
+    } = found;
+    images.sort();
+    let image = original
+        .clone()
+        .or_else(|| images.first().map(|(_, path)| path.clone()))?;
+    let place = original
+        .clone()
+        .unwrap_or_else(|| folder.join(format!("{name}.jxr")));
+    let relative = place
+        .strip_prefix(dir)
+        .unwrap_or_else(|_| Path::new(place.file_name().unwrap_or_default()));
+    let (game, taken, number) = describe(relative);
+    let modified = match taken {
+        Some(_) => None,
+        None => std::fs::metadata(&image).and_then(|m| m.modified()).ok(),
+    };
+    Some(Shot {
+        original,
+        images,
+        image,
+        game,
+        taken,
+        number,
+        modified,
+    })
 }
 
 /// The JPEG XR screenshot `image` was made from, deleted or not, if
@@ -574,6 +578,26 @@ struct Queue {
 
 type Decoded = (PathBuf, Option<egui::ColorImage>);
 
+/// Waits for a thumbnail to be wanted and marks it busy; `None` once the
+/// loader is dropped.
+fn next_wanted(queue: &(Mutex<Queue>, Condvar)) -> Option<PathBuf> {
+    let (lock, wake) = queue;
+    let mut q = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    while q.wanted.is_empty() && !q.closed {
+        q = wake
+            .wait(q)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+    if q.closed {
+        return None;
+    }
+    let path = q.wanted.remove(0);
+    q.busy.insert(path.clone());
+    Some(path)
+}
+
 /// Decodes thumbnails on [`DECODERS`] threads. The list of those wanted is
 /// replaced every frame with the tiles in sight, so scrolling past
 /// thousands doesn't queue them all. The threads end when this is dropped.
@@ -589,20 +613,7 @@ impl Loader {
         for _ in 0..DECODERS {
             let (queue, sender, ctx) = (queue.clone(), sender.clone(), ctx.clone());
             std::thread::spawn(move || {
-                let (lock, wake) = &*queue;
-                loop {
-                    let path = {
-                        let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
-                        while q.wanted.is_empty() && !q.closed {
-                            q = wake.wait(q).unwrap_or_else(|e| e.into_inner());
-                        }
-                        if q.closed {
-                            return;
-                        }
-                        let path = q.wanted.remove(0);
-                        q.busy.insert(path.clone());
-                        path
-                    };
+                while let Some(path) = next_wanted(&queue) {
                     let image =
                         hdrshot_core::preview(&path, &Default::default(), THUMB_BOX, THUMB_BOX)
                             .ok()
@@ -624,7 +635,11 @@ impl Loader {
     fn take_done(&self) -> Vec<Decoded> {
         let done: Vec<Decoded> = self.done.try_iter().collect();
         if !done.is_empty() {
-            let mut q = self.queue.0.lock().unwrap_or_else(|e| e.into_inner());
+            let mut q = self
+                .queue
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             for (path, _) in &done {
                 q.busy.remove(path);
             }
@@ -635,7 +650,9 @@ impl Loader {
     /// Decodes `paths` next, in order, in place of those asked for before.
     fn want(&self, paths: Vec<PathBuf>) {
         let (lock, wake) = &*self.queue;
-        let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut q = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let busy = &q.busy;
         let wanted: Vec<PathBuf> = paths.into_iter().filter(|p| !busy.contains(p)).collect();
         if wanted != q.wanted {
@@ -648,7 +665,9 @@ impl Loader {
 impl Drop for Loader {
     fn drop(&mut self) {
         let (lock, wake) = &*self.queue;
-        let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut q = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         q.closed = true;
         q.wanted.clear();
         wake.notify_all();
@@ -657,8 +676,6 @@ impl Drop for Loader {
 
 /// The Screenshots view's state.
 pub(crate) struct Gallery {
-    /// Whether the view shows, so its thumbnails are kept.
-    open: bool,
     /// The folder scanned.
     dir: Option<PathBuf>,
     shots: Vec<Shot>,
@@ -674,6 +691,7 @@ pub(crate) struct Gallery {
     /// Each game with its number of screenshots, by name.
     games: Vec<(String, usize)>,
     thumbs: HashMap<PathBuf, Thumbnail>,
+    /// Loads thumbnails while the view shows.
     loader: Option<Loader>,
     /// Counts the frames the view showed in, for dropping old thumbnails.
     frame: u64,
@@ -689,7 +707,6 @@ type Trashed = (PathBuf, Result<(), String>);
 impl Default for Gallery {
     fn default() -> Self {
         Self {
-            open: false,
             dir: None,
             shots: Vec::new(),
             scanned: false,
@@ -711,7 +728,6 @@ impl Gallery {
     /// Frees the thumbnails and stops decoding them; the list stays, to
     /// show right away the next time.
     pub(crate) fn close(&mut self) {
-        self.open = false;
         self.loader = None;
         self.thumbs.clear();
     }
@@ -802,23 +818,22 @@ impl App {
     pub(crate) fn sync_gallery(&mut self, ctx: &egui::Context) {
         // Settings over the view keeps its thumbnails, so closing it
         // shows them right away; only no more are decoded meanwhile.
-        let active = self.showing_gallery() && !self.hidden;
+        let active = self.showing_gallery() && !self.in_tray();
+        let settings = self.settings_shown();
         let settings_closed =
-            std::mem::replace(&mut self.gallery.under_settings, self.settings_open)
-                && !self.settings_open;
-        if active && !self.gallery.open {
-            self.gallery.open = true;
+            std::mem::replace(&mut self.gallery.under_settings, settings) && !settings;
+        if active && self.gallery.loader.is_none() {
             self.gallery.loader = Some(Loader::new(ctx));
             self.gallery_folder();
             self.rescan_gallery(ctx);
-        } else if !active && self.gallery.open {
+        } else if !active && self.gallery.loader.is_some() {
             self.gallery.close();
         } else if active && settings_closed {
             // The folder may have been changed there.
             self.gallery_folder();
             self.rescan_gallery(ctx);
         }
-        if self.settings_open
+        if self.settings_shown()
             && let Some(loader) = &self.gallery.loader
         {
             loader.want(Vec::new());
@@ -892,7 +907,7 @@ impl App {
     pub(crate) fn rescan_gallery(&mut self, ctx: &egui::Context) {
         let options = self.shot_options();
         let gallery = &mut self.gallery;
-        if !gallery.open {
+        if gallery.loader.is_none() {
             return;
         }
         if gallery.scan.is_some() {
@@ -933,7 +948,7 @@ impl App {
         }
     }
 
-    pub(crate) fn view_toggle_width(&self, ui: &egui::Ui) -> f32 {
+    pub(crate) fn view_toggle_width(ui: &egui::Ui) -> f32 {
         theme::segmented_width(ui, ["Convert", "Screenshots"])
     }
 
@@ -997,7 +1012,7 @@ impl App {
                 .on_hover_text("Open the Screenshots settings")
                 .clicked()
             {
-                self.settings_open = true;
+                self.page = Page::Settings;
             }
         });
     }
@@ -1064,28 +1079,19 @@ impl App {
     /// The tiles, by day, laid out and drawn only where in sight.
     fn grid(&mut self, ui: &mut egui::Ui) {
         let copy_kind = self.settings.copy_kind;
-        let ctx = ui.ctx().clone();
-        let mut action = None;
-        let mut seen = Vec::new();
-        let mut wanted = Vec::new();
-        let mut later = Vec::new();
+        let mut visit = Visit::default();
         let gallery = &self.gallery;
         egui::ScrollArea::vertical()
             .id_salt("gallery")
             .auto_shrink([false, false])
             .show_viewport(ui, |ui, viewport| {
-                let width = ui.available_width();
-                let columns = (((width + GAP) / (MIN_TILE_WIDTH + GAP)).floor() as usize).max(1);
-                let tile_width = ((width - GAP * (columns - 1) as f32) / columns as f32).floor();
-                let thumb_height = (tile_width * 9.0 / 16.0).round();
-                let tile_height = thumb_height + CAPTION_HEIGHT;
-                let lines = lines(gallery, columns);
+                let size = TileSize::for_width(ui.available_width());
+                let lines = lines(gallery, size.columns);
                 let height = |line: &Line| match line {
                     Line::Heading(_) => HEADING_HEIGHT,
-                    Line::Tiles(_) => tile_height + GAP,
+                    Line::Tiles(_) => size.height + GAP,
                 };
-                let total: f32 = lines.iter().map(height).sum();
-                ui.set_height(total);
+                ui.set_height(lines.iter().map(height).sum());
                 let origin = ui.max_rect().min;
                 // Thumbnails just below are decoded too, after those in sight.
                 let ahead = viewport.expand2(Vec2::new(0.0, viewport.height() * 0.75));
@@ -1097,54 +1103,49 @@ impl App {
                         continue;
                     }
                     let in_sight = y >= viewport.top() && top <= viewport.bottom();
+                    let at = origin + Vec2::new(0.0, top);
                     match line {
-                        Line::Heading(day) if in_sight => {
-                            let text = day.map_or_else(|| "Other".to_owned(), day_heading);
-                            ui.painter().text(
-                                origin + Vec2::new(2.0, top + HEADING_HEIGHT - 9.0),
-                                egui::Align2::LEFT_BOTTOM,
-                                text,
-                                theme::semibold(13.5),
-                                ui.visuals().text_color(),
-                            );
-                        }
+                        Line::Heading(day) if in_sight => day_heading_ui(ui, at, *day),
                         Line::Heading(_) => {}
                         Line::Tiles(places) => {
-                            for (column, place) in places.clone().enumerate() {
-                                let Some(shot) = gallery.shot(place) else {
-                                    continue;
-                                };
-                                let thumb = gallery.thumbs.get(&shot.image);
-                                if thumb.is_none() {
-                                    if in_sight { &mut wanted } else { &mut later }
-                                        .push(shot.image.clone());
-                                }
-                                if !in_sight {
-                                    continue;
-                                }
-                                seen.push(shot.image.clone());
-                                let x = column as f32 * (tile_width + GAP);
-                                let rect = egui::Rect::from_min_size(
-                                    origin + Vec2::new(x, top),
-                                    Vec2::new(tile_width, tile_height),
-                                );
-                                let texture = thumb.map(|t| t.texture.as_ref());
-                                if let Some(done) = tile(ui, rect, shot, place, texture, copy_kind)
-                                {
-                                    action = Some(done);
-                                }
-                            }
+                            let row = TileRow {
+                                at,
+                                size,
+                                in_sight,
+                                copy_kind,
+                            };
+                            row.show(ui, gallery, places.clone(), &mut visit);
                         }
                     }
                 }
             });
+        self.keep_thumbs(&visit);
+        let Visit {
+            mut wanted,
+            later,
+            action,
+            ..
+        } = visit;
+        wanted.extend(later);
+        if let Some(loader) = &self.gallery.loader {
+            loader.want(wanted);
+        }
+        if let Some(action) = action {
+            let ctx = ui.ctx().clone();
+            self.shot_action(action, &ctx);
+        }
+    }
+
+    /// Marks the thumbnails `visit` saw as seen this frame and drops the
+    /// oldest beyond what the cache keeps.
+    fn keep_thumbs(&mut self, visit: &Visit) {
         let frame = self.gallery.frame;
-        for path in &seen {
+        for path in &visit.seen {
             if let Some(thumb) = self.gallery.thumbs.get_mut(path) {
                 thumb.seen = frame;
             }
         }
-        let keep = CACHE.max(2 * (seen.len() + later.len()));
+        let keep = CACHE.max(2 * (visit.seen.len() + visit.later.len()));
         if self.gallery.thumbs.len() > keep {
             let mut ages: Vec<(u64, PathBuf)> = self
                 .gallery
@@ -1157,22 +1158,20 @@ impl App {
                 self.gallery.thumbs.remove(&path);
             }
         }
-        wanted.extend(later);
-        if let Some(loader) = &self.gallery.loader {
-            loader.want(wanted);
-        }
+    }
+
+    fn shot_action(&mut self, action: ShotAction, ctx: &egui::Context) {
         match action {
-            None => {}
-            Some(ShotAction::View(place)) => self.open_gallery_viewer(place, &ctx),
-            Some(ShotAction::Copy(original, outputs, kind)) => {
+            ShotAction::View(place) => self.open_gallery_viewer(place, ctx),
+            ShotAction::Copy(original, outputs, kind) => {
                 self.settings.copy_kind = kind;
-                self.copy_shot(original, outputs, kind, &ctx);
+                self.copy_shot(original, outputs, kind, ctx);
             }
-            Some(ShotAction::Open(path)) => self.open_file(&path, &ctx),
-            Some(ShotAction::ShowInFolder(path)) => self.show_file_in_folder(&path, &ctx),
-            Some(ShotAction::CopyFile(path)) => self.copy_saved(path, &ctx),
-            Some(ShotAction::Convert(path)) => self.convert_shot(path, &ctx),
-            Some(ShotAction::Trash(files)) => self.trash_shot(files, &ctx),
+            ShotAction::Open(path) => self.open_file(&path, ctx),
+            ShotAction::ShowInFolder(path) => self.show_file_in_folder(&path, ctx),
+            ShotAction::CopyFile(path) => self.copy_saved(path, ctx),
+            ShotAction::Convert(path) => self.convert_shot(path, ctx),
+            ShotAction::Trash(files) => self.trash_shot(files, ctx),
         }
     }
 
@@ -1201,7 +1200,7 @@ impl App {
         if !made || convert::copy_makes_png(&outputs) {
             self.show_toast("Making the PNG for Discord…".into(), ctx);
         }
-        convert::in_background(self.copied.0.clone(), ctx.clone(), move || {
+        self.copy_in_background(move || {
             if made {
                 convert::copy(&clipboard, &path, &outputs, &options)
             } else {
@@ -1253,7 +1252,7 @@ impl App {
         );
         ui.vertical_centered(|ui| {
             if ui.button("Open Settings").clicked() {
-                self.settings_open = true;
+                self.page = Page::Settings;
             }
         });
     }
@@ -1316,20 +1315,108 @@ fn empty_message(ui: &mut egui::Ui, title: &str, text: &str) {
     });
 }
 
-/// One screenshot's tile: its thumbnail (`None` while loading, `Some(None)`
-/// if it couldn't be read), the game and the time, with buttons over the
-/// thumbnail while pointed at and a right-click menu. `rect` is the
-/// thumbnail with the caption under it.
+/// What drawing the grid found this frame.
+#[derive(Default)]
+struct Visit {
+    /// The thumbnails in sight.
+    seen: Vec<PathBuf>,
+    /// Thumbnails to load: those in sight, then those just below.
+    wanted: Vec<PathBuf>,
+    later: Vec<PathBuf>,
+    action: Option<ShotAction>,
+}
+
+/// The size of the tiles and how many fit in a row.
+#[derive(Clone, Copy)]
+struct TileSize {
+    columns: usize,
+    width: f32,
+    height: f32,
+}
+
+impl TileSize {
+    fn for_width(width: f32) -> Self {
+        let columns = (((width + GAP) / (MIN_TILE_WIDTH + GAP)).floor() as usize).max(1);
+        let tile_width = ((width - GAP * (columns - 1) as f32) / columns as f32).floor();
+        let thumb_height = (tile_width * 9.0 / 16.0).round();
+        Self {
+            columns,
+            width: tile_width,
+            height: thumb_height + CAPTION_HEIGHT,
+        }
+    }
+}
+
+/// A row of tiles with its top left corner `at`.
+struct TileRow {
+    at: egui::Pos2,
+    size: TileSize,
+    /// Drawn only if so; otherwise its thumbnails are only loaded ahead.
+    in_sight: bool,
+    copy_kind: CopyKind,
+}
+
+impl TileRow {
+    fn show(
+        &self,
+        ui: &egui::Ui,
+        gallery: &Gallery,
+        places: std::ops::Range<usize>,
+        visit: &mut Visit,
+    ) {
+        for (column, place) in places.enumerate() {
+            let Some(shot) = gallery.shot(place) else {
+                continue;
+            };
+            let thumb = gallery.thumbs.get(&shot.image);
+            if thumb.is_none() {
+                let list = if self.in_sight {
+                    &mut visit.wanted
+                } else {
+                    &mut visit.later
+                };
+                list.push(shot.image.clone());
+            }
+            if !self.in_sight {
+                continue;
+            }
+            visit.seen.push(shot.image.clone());
+            let x = column as f32 * (self.size.width + GAP);
+            let rect = egui::Rect::from_min_size(
+                self.at + Vec2::new(x, 0.0),
+                Vec2::new(self.size.width, self.size.height),
+            );
+            if let Some(done) = tile(ui, rect, shot, place, thumb, self.copy_kind) {
+                visit.action = Some(done);
+            }
+        }
+    }
+}
+
+/// A day's heading over its tiles, its baseline near the bottom of the
+/// line at `at`.
+fn day_heading_ui(ui: &egui::Ui, at: egui::Pos2, day: Option<(u16, u8, u8)>) {
+    let text = day.map_or_else(|| "Other".to_owned(), day_heading);
+    ui.painter().text(
+        at + Vec2::new(2.0, HEADING_HEIGHT - 9.0),
+        egui::Align2::LEFT_BOTTOM,
+        text,
+        theme::semibold(13.5),
+        ui.visuals().text_color(),
+    );
+}
+
+/// One screenshot's tile: its thumbnail (`None` while loading), the game
+/// and the time, with buttons over the thumbnail while pointed at and a
+/// right-click menu. `rect` is the thumbnail with the caption under it.
 fn tile(
-    ui: &mut egui::Ui,
+    ui: &egui::Ui,
     rect: egui::Rect,
     shot: &Shot,
     place: usize,
-    texture: Option<Option<&egui::TextureHandle>>,
+    thumb: Option<&Thumbnail>,
     copy_kind: CopyKind,
 ) -> Option<ShotAction> {
-    let thumb_height = rect.height() - CAPTION_HEIGHT;
-    let mut action = None;
     let response = ui
         .interact(
             rect,
@@ -1338,7 +1425,7 @@ fn tile(
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let pointed = ui.rect_contains_pointer(rect);
-    let visuals = ui.visuals().clone();
+    let visuals = ui.visuals();
     let t = theme::fade(ui, response.id, pointed || response.context_menu_opened());
     let fill = theme::mix(
         visuals.faint_bg_color,
@@ -1347,50 +1434,74 @@ fn tile(
     );
     let edge = visuals.widgets.noninteractive.bg_stroke.color;
     let edge = theme::mix(edge, theme::mix(edge, visuals.selection.bg_fill, 0.55), t);
-    let painter = ui.painter();
     theme::surface(
-        painter,
+        ui.painter(),
         rect,
         f32::from(RADIUS),
         fill,
         edge,
         visuals.dark_mode,
     );
+    let thumb_height = rect.height() - CAPTION_HEIGHT;
     let thumb_rect = egui::Rect::from_min_size(rect.min, Vec2::new(rect.width(), thumb_height));
+    thumbnail_ui(ui, thumb_rect, thumb);
+    let caption = egui::Rect::from_min_max(
+        egui::pos2(rect.left() + 8.0, thumb_rect.bottom()),
+        egui::pos2(rect.right() - 8.0, rect.bottom()),
+    );
+    caption_ui(ui, caption, shot);
+
+    let mut action = response.clicked().then_some(ShotAction::View(place));
+    // Also while the Copy menu is open, so it stays while the pointer
+    // moves into it.
+    let copy_id = ui.scope_id().with(("copy pill", &shot.image));
+    if (pointed || copy_menu_open(ui.ctx(), copy_id))
+        && let Some(button) = tile_buttons(ui, thumb_rect, shot, copy_kind, copy_id)
+    {
+        action = Some(button);
+    }
+    response.context_menu(|ui| {
+        if let Some(menu) = shot_menu(ui, shot, place) {
+            action = Some(menu);
+            ui.close();
+        }
+    });
+    action
+}
+
+/// The picture in a tile: blank while `thumb` loads, an image icon if it
+/// couldn't be read.
+fn thumbnail_ui(ui: &egui::Ui, rect: egui::Rect, thumb: Option<&Thumbnail>) {
     let top = egui::CornerRadius {
         nw: RADIUS,
         ne: RADIUS,
         sw: 0,
         se: 0,
     };
-    match texture {
-        Some(Some(texture)) => {
-            let [w, h] = texture.size();
-            let uv = cover_uv(w as f32 / h.max(1) as f32, rect.width() / thumb_height);
-            egui::Image::new((texture.id(), thumb_rect.size()))
-                .uv(uv)
-                .corner_radius(top)
-                .paint_at(ui, thumb_rect);
-        }
-        Some(None) => {
-            painter.rect_filled(thumb_rect, top, visuals.widgets.inactive.bg_fill);
-            let icon = egui::Rect::from_center_size(thumb_rect.center(), Vec2::splat(22.0));
-            icons::image(painter, icon, visuals.weak_text_color());
-        }
-        None => {
-            painter.rect_filled(thumb_rect, top, visuals.widgets.inactive.bg_fill);
-        }
+    let painter = ui.painter();
+    let visuals = ui.visuals();
+    if let Some(texture) = thumb.and_then(|t| t.texture.as_ref()) {
+        let [w, h] = texture.size();
+        let uv = cover_uv(w as f32 / h.max(1) as f32, rect.width() / rect.height());
+        egui::Image::new((texture.id(), rect.size()))
+            .uv(uv)
+            .corner_radius(top)
+            .paint_at(ui, rect);
+        return;
     }
+    painter.rect_filled(rect, top, visuals.widgets.inactive.bg_fill);
+    if thumb.is_some() {
+        let icon = egui::Rect::from_center_size(rect.center(), Vec2::splat(22.0));
+        icons::image(painter, icon, visuals.weak_text_color());
+    }
+}
 
-    // The game on the left, the time on the right.
-    let caption = egui::Rect::from_min_max(
-        egui::pos2(rect.left() + 8.0, thumb_rect.bottom()),
-        egui::pos2(rect.right() - 8.0, rect.bottom()),
-    );
+/// The game on the left of a tile's `caption`, the time on the right.
+fn caption_ui(ui: &egui::Ui, caption: egui::Rect, shot: &Shot) {
+    let visuals = ui.visuals();
     let time = shot
         .taken
-        .map(|t| format!("{:02}:{:02}", t.hour, t.minute))
-        .unwrap_or_default();
+        .map_or_default(|t| format!("{:02}:{:02}", t.hour, t.minute));
     let painter = ui.painter();
     let time = painter.layout_no_wrap(
         time,
@@ -1419,53 +1530,46 @@ fn tile(
         time,
         visuals.weak_text_color(),
     );
+}
 
-    if response.clicked() {
-        action = Some(ShotAction::View(place));
+/// The buttons over a pointed-at tile's thumbnail: Recycle Bin, Show in
+/// folder and Open along the top, from the right, and Copy at the bottom
+/// left.
+fn tile_buttons(
+    ui: &egui::Ui,
+    thumb_rect: egui::Rect,
+    shot: &Shot,
+    copy_kind: CopyKind,
+    copy_id: egui::Id,
+) -> Option<ShotAction> {
+    let mut action = None;
+    let outputs = shot.outputs();
+    let size = 26.0;
+    let mut right = thumb_rect.right() - 6.0;
+    let mut button = |icon: icons::Icon, hint: String| {
+        let at = egui::Rect::from_min_size(
+            egui::pos2(right - size, thumb_rect.top() + 6.0),
+            Vec2::splat(size),
+        );
+        right -= size + 4.0;
+        tile_button(ui, at, icon, &hint).clicked()
+    };
+    if button(icons::trash, format!("Move to the {RECYCLE_BIN}")) {
+        action = Some(ShotAction::Trash(shot.files()));
     }
-    // Also while the Copy menu is open, so it stays while the pointer
-    // moves into it.
-    let copy_id = ui.scope_id().with(("copy pill", &shot.image));
-    if pointed || copy_menu_open(ui.ctx(), copy_id) {
-        let outputs = shot.outputs();
-        let size = 26.0;
-        let mut right = thumb_rect.right() - 6.0;
-        let mut button = |icon: icons::Icon, hint: String| {
-            let at = egui::Rect::from_min_size(
-                egui::pos2(right - size, thumb_rect.top() + 6.0),
-                Vec2::splat(size),
-            );
-            right -= size + 4.0;
-            tile_button(ui, at, icon, &hint).clicked()
-        };
-        if button(icons::trash, format!("Move to the {RECYCLE_BIN}")) {
-            action = Some(ShotAction::Trash(shot.files()));
-        }
-        if button(icons::folder, "Show in folder".to_owned()) {
-            action = Some(ShotAction::ShowInFolder(shot.image.clone()));
-        }
-        if let Some(made) = outputs.hdr.as_ref().or(outputs.sdr.as_ref())
-            && button(
-                icons::open,
-                format!(
-                    "Open {}",
-                    made.file_name().unwrap_or_default().to_string_lossy()
-                ),
-            )
-        {
+    if button(icons::folder, "Show in folder".to_owned()) {
+        action = Some(ShotAction::ShowInFolder(shot.image.clone()));
+    }
+    if let Some(made) = outputs.hdr.as_ref().or(outputs.sdr.as_ref()) {
+        let name = made.file_name().unwrap_or_default().to_string_lossy();
+        if button(icons::open, format!("Open {name}")) {
             action = Some(ShotAction::Open(made.clone()));
         }
-        let at = egui::pos2(thumb_rect.left() + 6.0, thumb_rect.bottom() - 6.0);
-        if let Some(kind) = copy_pill(ui, at, copy_kind, copy_id) {
-            action = Some(ShotAction::Copy(shot.original.clone(), outputs, kind));
-        }
     }
-    response.context_menu(|ui| {
-        if let Some(menu) = shot_menu(ui, shot, place) {
-            action = Some(menu);
-            ui.close();
-        }
-    });
+    let at = egui::pos2(thumb_rect.left() + 6.0, thumb_rect.bottom() - 6.0);
+    if let Some(kind) = copy_pill(ui, at, copy_kind, copy_id) {
+        action = Some(ShotAction::Copy(shot.original.clone(), outputs, kind));
+    }
     action
 }
 
@@ -1508,7 +1612,7 @@ fn shot_menu(ui: &mut egui::Ui, shot: &Shot, place: usize) -> Option<ShotAction>
         .add_enabled(outputs.sdr.is_some(), egui::Button::new("Open SDR image"))
         .clicked()
     {
-        action = outputs.sdr.clone().map(ShotAction::Open);
+        action = outputs.sdr.map(ShotAction::Open);
     }
     if ui.button("Preview").clicked() {
         action = Some(ShotAction::View(place));
@@ -1553,12 +1657,7 @@ const COPY_HINT: &str = "Copy the image (the HDR one if made) as a PNG that Disc
      files are unchanged.";
 
 /// A round dark button over a thumbnail, readable on any picture.
-fn tile_button(
-    ui: &mut egui::Ui,
-    rect: egui::Rect,
-    icon: icons::Icon,
-    hint: &str,
-) -> egui::Response {
+fn tile_button(ui: &egui::Ui, rect: egui::Rect, icon: icons::Icon, hint: &str) -> egui::Response {
     let response = ui
         .interact(
             rect,
@@ -1583,7 +1682,7 @@ fn tile_button(
 /// at `at`: a click on its text copies as `kind`, its arrow opens a menu to
 /// copy for Discord or the saved file. Returns the kind to copy as, if
 /// clicked.
-fn copy_pill(ui: &mut egui::Ui, at: egui::Pos2, kind: CopyKind, id: egui::Id) -> Option<CopyKind> {
+fn copy_pill(ui: &egui::Ui, at: egui::Pos2, kind: CopyKind, id: egui::Id) -> Option<CopyKind> {
     let galley = ui.painter().layout_no_wrap(
         "Copy".to_owned(),
         egui::FontId::proportional(12.0),
@@ -1659,6 +1758,7 @@ fn copy_pill(ui: &mut egui::Ui, at: egui::Pos2, kind: CopyKind, id: egui::Id) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hdrshot_core::{HdrFormat, Output, SdrFormat};
 
     fn stamp(time: [u16; 6]) -> Stamp {
         let [year, month, day, hour, minute, second] = time;
@@ -1816,7 +1916,7 @@ mod tests {
     fn shows_the_images_of_screenshots_whose_original_was_deleted() {
         let dir = test_dir("gallery-gone");
         let options = ConvertOptions {
-            mode: hdrshot_core::OutputMode::Both,
+            output: Output::Both(HdrFormat::default(), SdrFormat::Png),
             ..ConvertOptions::default()
         };
         let gone = dir.join("Game 2026-11-28 09-05-02.jxr");
@@ -1833,10 +1933,10 @@ mod tests {
         // JPEG XR.
         assert_eq!(found, [(&Some(kept.clone()), &kept), (&None, &hdr)]);
         assert!(!shots[1].original());
-        assert_eq!(shots[1].files(), [hdr.clone(), sdr.clone()]);
+        assert_eq!(shots[1].files(), [hdr, sdr]);
         // The kept one's image goes to the Recycle Bin with it, so it
         // doesn't come back as a tile of its own.
-        assert_eq!(shots[0].files(), [kept.clone(), kept_sdr.clone()]);
+        assert_eq!(shots[0].files(), [kept, kept_sdr]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1866,16 +1966,16 @@ mod tests {
             [
                 (
                     kept.clone(),
-                    vec![kept.clone(), kept_hdr.clone(), discord.clone()],
+                    vec![kept.clone(), kept_hdr.clone(), discord],
                     "Game"
                 ),
-                (plain.clone(), vec![plain.clone()], "Game"),
+                (plain.clone(), vec![plain], "Game"),
                 (avif.clone(), vec![avif.clone(), jpeg.clone()], "Game"),
             ]
         );
         assert_eq!(shots[2].outputs().hdr, Some(avif.clone()));
-        assert_eq!(shots[2].outputs().sdr, Some(jpeg.clone()));
-        assert_eq!(shots[0].outputs().hdr, Some(kept_hdr.clone()));
+        assert_eq!(shots[2].outputs().sdr, Some(jpeg));
+        assert_eq!(shots[0].outputs().hdr, Some(kept_hdr));
         // A preview open on its image or JPEG XR finds it.
         let mut gallery = Gallery {
             shots,
@@ -1908,8 +2008,8 @@ mod tests {
         assert_eq!(
             found,
             [
-                (gone_hdr.clone(), vec![gone_hdr.clone()], "Other"),
-                (kept.clone(), vec![kept.clone(), kept_hdr.clone()], "Game"),
+                (gone_hdr.clone(), vec![gone_hdr], "Other"),
+                (kept.clone(), vec![kept, kept_hdr], "Game"),
             ]
         );
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1930,10 +2030,7 @@ mod tests {
             ..ConvertOptions::default()
         };
         let files: Vec<_> = scan(&dir, &options).iter().map(Shot::files).collect();
-        assert_eq!(
-            files,
-            [vec![gone_hdr.clone()], vec![kept.clone(), kept_hdr.clone()]]
-        );
+        assert_eq!(files, [vec![gone_hdr], vec![kept, kept_hdr]]);
         std::fs::remove_dir_all(&out).unwrap();
     }
 
@@ -2003,19 +2100,21 @@ mod tests {
         let dir = test_dir("gallery-ultra");
         let shot = include_bytes!("../../hdrshot-core/tests/fixtures/hdr64.jxr");
         for (format, kind) in [
-            (hdrshot_core::HdrFormat::UltraHdr, ImageKind::Hdr),
-            (hdrshot_core::HdrFormat::Png, ImageKind::Sdr),
+            (HdrFormat::UltraHdr, ImageKind::Hdr),
+            (HdrFormat::default(), ImageKind::Sdr),
         ] {
             let mut options = ConvertOptions::default();
-            let jpeg = if format == hdrshot_core::HdrFormat::UltraHdr {
-                options.hdr.format = format;
+            let jpeg = if format == HdrFormat::UltraHdr {
+                options.output = Output::Hdr(format);
                 hdrshot_core::convert_bytes(shot, &options).unwrap().hdr
             } else {
-                options.mode = hdrshot_core::OutputMode::Sdr;
-                options.sdr_format = hdrshot_core::SdrFormat::Jpeg { quality: 90 };
+                options.output = Output::Sdr(SdrFormat::JPEG);
                 hdrshot_core::convert_bytes(shot, &options).unwrap().sdr
             };
-            let path = dir.join(format!("Game 2026-11-28 09-05-02 {format:?}.jpg"));
+            let path = dir.join(format!(
+                "Game 2026-11-28 09-05-02 {}.jpg",
+                format.extension()
+            ));
             std::fs::write(&path, jpeg.unwrap()).unwrap();
             assert_eq!(kind_of(&path, None), kind, "{format:?}");
         }

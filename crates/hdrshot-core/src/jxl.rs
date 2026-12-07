@@ -2,7 +2,7 @@
 //!
 //! The same HDR picture as the HDR PNG: pixels go through [`HdrTransform`]
 //! and are stored as PQ code values with the same precision (10 bits, or
-//! 16 with [`HdrOptions::full_precision`]). Encoding uses `zune-jpegxl`,
+//! 16 with [`Precision::Full`]). Encoding uses `zune-jpegxl`,
 //! a pure-Rust lossless (modular) encoder.
 //!
 //! `zune-jpegxl` writes a fixed image header: 8- or 16-bit samples and no
@@ -28,49 +28,27 @@ use zune_jpegxl::JxlSimpleEncoder;
 
 use crate::color::{PQ_MAX_NITS, SCRGB_WHITE_NITS, pq_encode};
 use crate::decode::ScRgbImage;
-use crate::encode::{BT2020_PRIMARIES_XY, HDR_SIGNIFICANT_BITS, HdrTransform};
-use crate::{Error, HdrOptions, Result};
+use crate::encode::{BT2020_PRIMARIES_XY, HdrTransform};
+use crate::{Error, Precision, Result};
 
 /// Bits per sample of the alpha channel, when there is one.
 const ALPHA_BITS: u32 = 16;
 
 /// Writes `image` as a lossless HDR JPEG XL.
-pub fn write_hdr_jxl<W: Write>(image: &ScRgbImage, hdr: &HdrOptions, mut out: W) -> Result<()> {
+pub fn write_hdr_jxl<W: Write>(
+    image: &ScRgbImage,
+    peak_nits: Option<f32>,
+    precision: Precision,
+    mut out: W,
+) -> Result<()> {
     if image.width < 2 || image.height < 2 {
         return Err(encode_error(
             "JPEG XL output needs an image at least 2 pixels wide and tall".into(),
         ));
     }
-    let transform = HdrTransform::new(image, hdr);
-    let bits = if hdr.full_precision {
-        16
-    } else {
-        HDR_SIGNIFICANT_BITS
-    };
-    let max_code = ((1u32 << bits) - 1) as f32;
-    let channels = if image.alpha.is_some() { 4 } else { 3 };
-    let mut data = vec![0u8; image.pixels.len() * 2 * channels];
-    let brightest: Vec<f32> = data
-        .par_chunks_mut(2 * channels)
-        .zip(image.pixels.par_iter())
-        .map(|(out, &p)| {
-            let rgb = transform.nits(p);
-            for (i, c) in rgb.into_iter().enumerate() {
-                let code = (pq_encode(c) * max_code).round() as u16;
-                out[i * 2..i * 2 + 2].copy_from_slice(&code.to_ne_bytes());
-            }
-            rgb.into_iter().fold(0.0, f32::max)
-        })
-        .collect();
-    if let Some(alpha) = &image.alpha {
-        let max_alpha = ((1u32 << ALPHA_BITS) - 1) as f32;
-        data.par_chunks_mut(8)
-            .zip(alpha.par_iter())
-            .for_each(|(out, &a)| {
-                let a = (a.clamp(0.0, 1.0) * max_alpha).round() as u16;
-                out[6..].copy_from_slice(&a.to_ne_bytes());
-            });
-    }
+    let transform = HdrTransform::new(image, peak_nits);
+    let bits = precision.bits();
+    let (data, brightest) = samples(image, &transform, bits);
     let stats = transform.stats(brightest);
 
     let colorspace = if image.alpha.is_some() {
@@ -122,9 +100,9 @@ pub fn write_hdr_jxl<W: Write>(image: &ScRgbImage, hdr: &HdrOptions, mut out: W)
     let frame = &encoded[theirs.len()..];
 
     out.write_all(CONTAINER_SIGNATURE)?;
-    write_box(&mut out, b"ftyp", &[b"jxl ".as_slice(), &[0; 4], b"jxl "])?;
-    write_box(&mut out, b"xml ", &[XMP.as_bytes()])?;
-    write_box(&mut out, b"jxlc", &[&ours, frame])?;
+    write_box(&mut out, *b"ftyp", &[b"jxl ".as_slice(), &[0; 4], b"jxl "])?;
+    write_box(&mut out, *b"xml ", &[XMP.as_bytes()])?;
+    write_box(&mut out, *b"jxlc", &[&ours, frame])?;
     Ok(())
 }
 
@@ -139,20 +117,47 @@ const XMP: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="hdrshot">
  </rdf:RDF>
 </x:xmpmeta>"#;
 
+/// The image as 16-bit native-endian samples, PQ coded with `bits` of
+/// precision, and each pixel's brightest channel in nits.
+fn samples(image: &ScRgbImage, transform: &HdrTransform, bits: u32) -> (Vec<u8>, Vec<f32>) {
+    let max_code = ((1u32 << bits) - 1) as f32;
+    let channels = if image.alpha.is_some() { 4 } else { 3 };
+    let mut data = vec![0u8; image.pixels.len() * 2 * channels];
+    let brightest: Vec<f32> = data
+        .par_chunks_mut(2 * channels)
+        .zip(image.pixels.par_iter())
+        .map(|(out, &p)| {
+            let rgb = transform.nits(p);
+            for (i, c) in rgb.into_iter().enumerate() {
+                let code = (pq_encode(c) * max_code).round() as u16;
+                out[i * 2..i * 2 + 2].copy_from_slice(&code.to_ne_bytes());
+            }
+            rgb.into_iter().fold(0.0, f32::max)
+        })
+        .collect();
+    if let Some(alpha) = &image.alpha {
+        let max_alpha = ((1u32 << ALPHA_BITS) - 1) as f32;
+        data.par_chunks_mut(8)
+            .zip(alpha.par_iter())
+            .for_each(|(out, &a)| {
+                let a = (a.clamp(0.0, 1.0) * max_alpha).round() as u16;
+                out[6..].copy_from_slice(&a.to_ne_bytes());
+            });
+    }
+    (data, brightest)
+}
+
 /// Writes an ISO BMFF box of type `kind` holding `parts` one after another.
-fn write_box(out: &mut impl Write, kind: &[u8; 4], parts: &[&[u8]]) -> Result<()> {
+fn write_box(out: &mut impl Write, kind: [u8; 4], parts: &[&[u8]]) -> Result<()> {
     let len: u64 = parts.iter().map(|p| p.len() as u64).sum();
-    match u32::try_from(len + 8) {
-        Ok(size) => {
-            out.write_all(&size.to_be_bytes())?;
-            out.write_all(kind)?;
-        }
-        Err(_) => {
-            // Too large for a 32-bit size: size 1 and a 64-bit size.
-            out.write_all(&1u32.to_be_bytes())?;
-            out.write_all(kind)?;
-            out.write_all(&(len + 16).to_be_bytes())?;
-        }
+    if let Ok(size) = u32::try_from(len + 8) {
+        out.write_all(&size.to_be_bytes())?;
+        out.write_all(&kind)?;
+    } else {
+        // Too large for a 32-bit size: size 1 and a 64-bit size.
+        out.write_all(&1u32.to_be_bytes())?;
+        out.write_all(&kind)?;
+        out.write_all(&(len + 16).to_be_bytes())?;
     }
     for part in parts {
         out.write_all(part)?;
@@ -167,7 +172,7 @@ fn encoder_threads() -> u8 {
         1
     } else {
         std::thread::available_parallelism()
-            .map_or(4, |n| n.get())
+            .map_or(4, std::num::NonZero::get)
             .clamp(1, usize::from(u8::MAX)) as u8
     }
 }
@@ -283,11 +288,11 @@ struct BitWriter {
 impl BitWriter {
     fn put(&mut self, count: u32, value: u64) {
         for i in 0..count {
-            if self.filled == 0 {
-                self.bytes.push(0);
-            }
             let bit = ((value >> i) & 1) as u8;
-            *self.bytes.last_mut().unwrap() |= bit << self.filled;
+            match self.bytes.last_mut() {
+                Some(last) if self.filled > 0 => *last |= bit << self.filled,
+                _ => self.bytes.push(bit),
+            }
             self.filled = (self.filled + 1) % 8;
         }
     }
@@ -368,9 +373,9 @@ mod tests {
         image
     }
 
-    fn encode(image: &ScRgbImage, hdr: &HdrOptions) -> Vec<u8> {
+    fn encode(image: &ScRgbImage, precision: Precision) -> Vec<u8> {
         let mut out = Vec::new();
-        write_hdr_jxl(image, hdr, &mut out).unwrap();
+        write_hdr_jxl(image, None, precision, &mut out).unwrap();
         out
     }
 
@@ -383,15 +388,16 @@ mod tests {
             (true, true, (4, 3)),
         ] {
             let image = gradient(size.0, size.1, alpha);
-            let hdr = HdrOptions {
-                full_precision,
-                ..Default::default()
+            let precision = if full_precision {
+                Precision::Full
+            } else {
+                Precision::TenBit
             };
-            let bytes = encode(&image, &hdr);
+            let bytes = encode(&image, precision);
             let decoded = decode(&bytes, &InputOptions::default()).unwrap();
             assert!(decoded.hdr);
             assert_eq!((decoded.width, decoded.height), size);
-            let transform = HdrTransform::new(&image, &hdr);
+            let transform = HdrTransform::new(&image, None);
             let bits = if full_precision { 16 } else { 10 };
             let max_code = ((1u32 << bits) - 1) as f32;
             for (i, (a, b)) in image.pixels.iter().zip(&decoded.pixels).enumerate() {
@@ -427,7 +433,7 @@ mod tests {
     fn header_declares_depth_and_peak() {
         let image = gradient(64, 32, false);
         let jxl = jxl_oxide::JxlImage::builder()
-            .read(std::io::Cursor::new(encode(&image, &HdrOptions::default())))
+            .read(std::io::Cursor::new(encode(&image, Precision::TenBit)))
             .unwrap();
         let metadata = &jxl.image_header().metadata;
         assert_eq!(metadata.bit_depth.bits_per_sample(), 10);
@@ -435,12 +441,8 @@ mod tests {
         assert!((4000.0..4010.0).contains(&target), "{target}");
         assert!(jxl.hdr_type().is_some());
 
-        let full = HdrOptions {
-            full_precision: true,
-            ..Default::default()
-        };
         let jxl = jxl_oxide::JxlImage::builder()
-            .read(std::io::Cursor::new(encode(&image, &full)))
+            .read(std::io::Cursor::new(encode(&image, Precision::Full)))
             .unwrap();
         assert_eq!(jxl.image_header().metadata.bit_depth.bits_per_sample(), 16);
     }
@@ -456,7 +458,7 @@ mod tests {
 
     #[test]
     fn container_names_hdrshot_and_holds_the_codestream() {
-        let bytes = encode(&gradient(16, 8, true), &HdrOptions::default());
+        let bytes = encode(&gradient(16, 8, true), Precision::TenBit);
         assert!(bytes.starts_with(CONTAINER_SIGNATURE));
         let mut rest = &bytes[CONTAINER_SIGNATURE.len()..];
         let mut kinds = Vec::new();
@@ -472,7 +474,7 @@ mod tests {
             }
             rest = &rest[size..];
         }
-        assert!(rest.is_empty());
+        assert_eq!(rest, []);
         assert_eq!(
             kinds,
             [b"ftyp".to_vec(), b"xml ".to_vec(), b"jxlc".to_vec()]
@@ -484,7 +486,7 @@ mod tests {
         let image = gradient(1, 5, false);
         let mut out = Vec::new();
         assert!(matches!(
-            write_hdr_jxl(&image, &HdrOptions::default(), &mut out),
+            write_hdr_jxl(&image, None, Precision::TenBit, &mut out),
             Err(Error::EncodeJxl(_))
         ));
     }

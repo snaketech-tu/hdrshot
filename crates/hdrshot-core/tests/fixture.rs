@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests fail loudly")]
 //! Converts `fixtures/hdr64.jxr`, a small synthetic HDR capture, and checks
 //! the results, so decoder updates or color changes can't slip through CI.
 //! See `fixtures/make_hdr64.py` for how the file was made and what it shows.
@@ -5,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use hdrshot_core::{
-    ConvertOptions, InputOptions, OutputMode, Outputs, ScRgbImage, SdrFormat, SdrOptions,
+    ConvertOptions, HdrFormat, InputOptions, Output, Outputs, ScRgbImage, SdrFormat, SdrOptions,
     convert_file, decode, for_discord, preview, sdr_rgb8,
 };
 
@@ -56,7 +57,10 @@ impl Png {
             png::BitDepth::Sixteen => std::array::from_fn(|c| {
                 u16::from_be_bytes([self.pixels[(i + c) * 2], self.pixels[(i + c) * 2 + 1]])
             }),
-            _ => std::array::from_fn(|c| u16::from(self.pixels[i + c])),
+            png::BitDepth::One
+            | png::BitDepth::Two
+            | png::BitDepth::Four
+            | png::BitDepth::Eight => std::array::from_fn(|c| u16::from(self.pixels[i + c])),
         }
     }
 }
@@ -65,7 +69,7 @@ fn convert(name: &str) -> Outputs {
     convert_file(
         Path::new(FIXTURE),
         &ConvertOptions {
-            mode: OutputMode::Both,
+            output: Output::Both(HdrFormat::default(), SdrFormat::Png),
             output_dir: Some(out_dir(name)),
             ..Default::default()
         },
@@ -222,8 +226,7 @@ fn sdr_jpeg_pixels_and_date() {
     let path = convert_file(
         Path::new(FIXTURE),
         &ConvertOptions {
-            mode: OutputMode::Sdr,
-            sdr_format: SdrFormat::Jpeg { quality: 90 },
+            output: Output::Sdr(SdrFormat::Jpeg { quality: 90 }),
             output_dir: Some(out_dir("sdr-jpeg")),
             ..Default::default()
         },
@@ -279,7 +282,7 @@ fn preview_is_small_and_tone_maps_like_the_png() {
 
     let dir = out_dir("preview");
     let options = ConvertOptions {
-        mode: hdrshot_core::OutputMode::Sdr,
+        output: Output::Sdr(SdrFormat::Png),
         output_dir: Some(dir),
         ..Default::default()
     };

@@ -39,6 +39,17 @@ pub struct Primaries {
 const D65: [f64; 2] = [0.3127, 0.3290];
 
 impl Primaries {
+    /// The primaries for a color primaries code point (ITU-T H.273), if
+    /// they're BT.709, BT.2020 or Display P3.
+    pub const fn from_cicp(code: u8) -> Option<Self> {
+        Some(match code {
+            1 => Self::BT709,
+            9 => Self::BT2020,
+            12 => Self::DISPLAY_P3,
+            _ => return None,
+        })
+    }
+
     /// BT.709 and sRGB, the primaries of scRGB.
     pub const BT709: Self = Self {
         red: [0.640, 0.330],
@@ -73,8 +84,10 @@ impl Primaries {
 /// The matrix that converts linear RGB in `from` to linear RGB in `to`,
 /// adapting the white point with the Bradford transform if they differ.
 pub fn conversion_matrix(from: &Primaries, to: &Primaries) -> [[f32; 3]; 3] {
-    let mut m = mul(&invert(&to.xyz_matrix()), &from.xyz_matrix());
-    if from.white != to.white {
+    // Exact: multiplying by the identity changes no bits.
+    let adapt = if from.white == to.white {
+        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    } else {
         const BRADFORD: [[f64; 3]; 3] = [
             [0.8951, 0.2664, -0.1614],
             [-0.7502, 1.7135, 0.0367],
@@ -90,9 +103,9 @@ pub fn conversion_matrix(from: &Primaries, to: &Primaries) -> [[f32; 3]; 3] {
             [0.0, dst[1] / src[1], 0.0],
             [0.0, 0.0, dst[2] / src[2]],
         ];
-        let adapt = mul(&invert(&BRADFORD), &mul(&scale, &BRADFORD));
-        m = mul(&invert(&to.xyz_matrix()), &mul(&adapt, &from.xyz_matrix()));
-    }
+        mul(&invert(&BRADFORD), &mul(&scale, &BRADFORD))
+    };
+    let m = mul(&invert(&to.xyz_matrix()), &mul(&adapt, &from.xyz_matrix()));
     m.map(|row| row.map(|v| v as f32))
 }
 

@@ -33,6 +33,19 @@ pub struct Job {
     thread: thread::JoinHandle<()>,
 }
 
+/// Converts `path` and keeps the Discord PNG made from the same decoded
+/// image next to the HDR output, as Copy for Discord would make it.
+fn convert_with_discord_png(
+    path: &Path,
+    options: &ConvertOptions,
+) -> hdrshot_core::Result<Outputs> {
+    let (outputs, discord) = hdrshot_core::convert_file_with_discord_png(path, options)?;
+    if let (Some(hdr), Some(png)) = (&outputs.hdr, discord) {
+        save_discord_png(hdr, &png);
+    }
+    Ok(outputs)
+}
+
 /// Why an original went to the Recycle Bin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Moved {
@@ -54,23 +67,23 @@ pub enum Originals {
 }
 
 impl Originals {
-    /// What happens to the originals of a batch of `files`. With
-    /// `screenshots`, those in `captured`, the screenshots hdrshot just
-    /// took, go unless kept, and leave `captured`: each is only in one
-    /// batch, so converted again, even after a stopped batch, it stays.
-    /// They are told by their exact [`hdrshot_core::capture::lexical`]
-    /// path: when unsure, the original stays.
-    /// Other originals all go when `trash`.
-    pub fn of<'a>(
+    /// What happens to the originals of converted files: they go when
+    /// `trash`.
+    pub const fn of_files(trash: bool) -> Self {
+        if trash { Self::Trash } else { Self::Keep }
+    }
+
+    /// What happens to the originals of a batch of screenshots, `files`.
+    /// Those in `captured`, the screenshots hdrshot just took, go unless
+    /// `keep`, and leave `captured`: each is only in one batch, so
+    /// converted again, even after a stopped batch, it stays. They are
+    /// told by their exact [`hdrshot_core::capture::lexical`] path: when
+    /// unsure, the original stays.
+    pub fn of_screenshots<'a>(
         files: impl IntoIterator<Item = &'a PathBuf>,
-        screenshots: bool,
         keep: bool,
-        trash: bool,
         captured: &mut std::collections::HashSet<PathBuf>,
     ) -> Self {
-        if !screenshots {
-            return if trash { Self::Trash } else { Self::Keep };
-        }
         let mut these = std::collections::HashSet::new();
         for file in files {
             if captured.remove(&hdrshot_core::capture::lexical(file)) {
@@ -139,14 +152,7 @@ impl Job {
                 // go every file gets one now.
                 let goes = originals.goes(&path);
                 let result = if goes || (for_discord && n + 1 == count) {
-                    hdrshot_core::convert_file_with_discord_png(&path, &options).map(
-                        |(outputs, discord)| {
-                            if let (Some(hdr), Some(png)) = (&outputs.hdr, discord) {
-                                save_discord_png(hdr, &png);
-                            }
-                            outputs
-                        },
-                    )
+                    convert_with_discord_png(&path, &options)
                 } else {
                     hdrshot_core::convert_file(&path, &options)
                 };
@@ -156,7 +162,7 @@ impl Job {
                     last = Some((path.clone(), outputs.clone()));
                 }
                 if result.as_ref().is_ok_and(Outputs::complete) {
-                    complete.push((index, path.clone()));
+                    complete.push((index, path));
                 }
                 send(
                     &tx,
@@ -311,7 +317,7 @@ pub fn discord_file(
     };
     let ready = discord_path(path);
     made.and_then(|png| {
-        std::fs::create_dir_all(ready.parent().unwrap_or(Path::new(".")))?;
+        std::fs::create_dir_all(ready.parent().unwrap_or_else(|| Path::new(".")))?;
         std::fs::write(&ready, png)
     })
     .map(|()| (ready, true))
@@ -458,23 +464,12 @@ pub fn copy_smaller(
 
 fn set_file(clipboard: &SharedClipboard, path: PathBuf) -> Result<(), String> {
     let fail = |e: arboard::Error| format!("Could not copy to the clipboard: {e}");
-    let mut clipboard = clipboard.lock().unwrap_or_else(|e| e.into_inner());
+    let mut clipboard = clipboard
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let clipboard = match &mut *clipboard {
         Some(c) => c,
         None => clipboard.insert(arboard::Clipboard::new().map_err(fail)?),
     };
     clipboard.set().file_list(&[path]).map_err(fail)
-}
-
-/// Run `copy` on a background thread (reading, rewriting and maybe
-/// shrinking the PNG takes a moment) and send its outcome to `messages`.
-pub fn in_background(
-    messages: Sender<Copied>,
-    ctx: egui::Context,
-    copy: impl FnOnce() -> Copied + Send + 'static,
-) {
-    thread::spawn(move || {
-        let _ = messages.send(copy());
-        ctx.request_repaint();
-    });
 }

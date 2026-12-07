@@ -9,7 +9,7 @@ use crate::{Error, Result};
 
 /// Decodes a Radiance file. Its primaries are taken to be BT.709, which is
 /// what nearly all writers use.
-pub(super) fn decode(bytes: &[u8], options: &InputOptions) -> Result<ScRgbImage> {
+pub(super) fn decode(bytes: &[u8], options: InputOptions) -> Result<ScRgbImage> {
     let image = image::load_from_memory_with_format(bytes, ImageFormat::Hdr)
         .map_err(|e| Error::Decode(e.to_string()))?
         .into_rgb32f();
@@ -62,7 +62,7 @@ mod tests {
         // Mantissa 128 with exponent 129 is 1.0; exponent 130 doubles it.
         let bytes = rgbe(&[[128, 128, 128, 129], [128, 64, 0, 130]], 2);
         assert_eq!(dimensions(&bytes), Some((2, 1)));
-        let image = decode(&bytes, &InputOptions::default()).unwrap();
+        let image = decode(&bytes, InputOptions::default()).unwrap();
         assert_eq!((image.width, image.height), (2, 1));
         for c in image.pixels[0] {
             assert!((c - 1.0).abs() < 0.01, "{:?}", image.pixels);

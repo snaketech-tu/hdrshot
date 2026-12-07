@@ -24,7 +24,7 @@ use rayon::prelude::*;
 use crate::color::{SCRGB_WHITE_NITS, srgb_decode};
 use crate::decode::ScRgbImage;
 use crate::encode::{HdrTransform, LightLevels, sdr_rgb8};
-use crate::{Error, HdrOptions, Result, SdrOptions};
+use crate::{Error, Result, SdrOptions};
 
 /// JPEG quality of the base image. Screenshots have text and UI edges, so
 /// it is high and keeps full color resolution.
@@ -50,7 +50,7 @@ struct GainMapParams {
 pub fn write_ultra_hdr<W: Write>(
     image: &ScRgbImage,
     levels: &LightLevels,
-    hdr: &HdrOptions,
+    peak_nits: Option<f32>,
     sdr: &SdrOptions,
     mut out: W,
 ) -> Result<()> {
@@ -60,7 +60,7 @@ pub fn write_ultra_hdr<W: Write>(
         u16::try_from(image.height).map_err(|_| too_large())?,
     );
     let base = sdr_rgb8(image, levels, sdr);
-    let (gain_map, params) = gain_map(image, &base, hdr, sdr);
+    let (gain_map, params) = gain_map(image, &base, peak_nits, sdr);
 
     let base_jpeg = encode_jpeg(&base, width, height, ColorType::Rgb, BASE_QUALITY)?;
     let map_jpeg = encode_jpeg(&gain_map, width, height, ColorType::Luma, GAIN_MAP_QUALITY)?;
@@ -78,10 +78,10 @@ fn too_large() -> Error {
 fn gain_map(
     image: &ScRgbImage,
     base: &[u8],
-    hdr: &HdrOptions,
+    peak_nits: Option<f32>,
     sdr: &SdrOptions,
 ) -> (Vec<u8>, GainMapParams) {
-    let transform = HdrTransform::new(image, hdr);
+    let transform = HdrTransform::new(image, peak_nits);
     // The gain map works in units of SDR white, which viewers put at the
     // display's SDR white level, as Windows does with scRGB 1.0.
     let to_relative = SCRGB_WHITE_NITS / sdr.white_nits;
@@ -142,6 +142,7 @@ fn encode_jpeg(
 }
 
 /// A JPEG marker segment: `FF`, the marker, the length and `payload`.
+#[expect(clippy::unwrap_used, reason = "our payloads are a few hundred bytes")]
 fn segment(marker: u8, payload: &[u8]) -> Vec<u8> {
     let mut s = vec![0xFF, marker];
     s.extend_from_slice(&u16::try_from(payload.len() + 2).unwrap().to_be_bytes());
@@ -333,14 +334,7 @@ mod tests {
     fn write(image: &ScRgbImage) -> Vec<u8> {
         let mut file = Vec::new();
         let sdr = SdrOptions::default();
-        write_ultra_hdr(
-            image,
-            &light_levels(image),
-            &HdrOptions::default(),
-            &sdr,
-            &mut file,
-        )
-        .unwrap();
+        write_ultra_hdr(image, &light_levels(image), None, &sdr, &mut file).unwrap();
         file
     }
 
@@ -378,7 +372,7 @@ mod tests {
         let image = sample();
         let sdr = SdrOptions::default();
         let base = sdr_rgb8(&image, &light_levels(&image), &sdr);
-        let (map, params) = gain_map(&image, &base, &HdrOptions::default(), &sdr);
+        let (map, params) = gain_map(&image, &base, None, &sdr);
         // 1000 nits over an SDR white of 80 nits is 3.6 stops of headroom.
         assert!(
             (params.max_log2 - (12.5f32 + OFFSET).log2()).abs() < 0.05,

@@ -5,7 +5,10 @@
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use super::*;
+use super::{
+    App, Color32, Existing, InputOptions, Path, PathBuf, SdrOptions, Sense, Status, Thumb, Vec2,
+    icons, previews, theme,
+};
 
 /// Largest preview made, in pixels.
 const MAX_SIZE: (u32, u32) = (3840, 2160);
@@ -15,6 +18,10 @@ const TOP: f32 = 52.0;
 const BOTTOM: f32 = 40.0;
 /// Room on each side for the previous and next buttons.
 const SIDE: f32 = 52.0;
+/// Text over the dark backdrop.
+const LIGHT: Color32 = Color32::from_rgb(232, 234, 238);
+/// Dimmer text over the dark backdrop.
+const DIM: Color32 = Color32::from_rgb(150, 155, 165);
 
 /// The images the large preview steps through.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -183,7 +190,7 @@ impl App {
                         Status::Done(outputs) => {
                             outputs.hdr.clone().or_else(|| outputs.sdr.clone())
                         }
-                        _ => None,
+                        Status::Waiting | Status::Converting | Status::Failed(_) => None,
                     })
             }
             Source::Gallery => {
@@ -247,20 +254,7 @@ impl App {
         let Some(viewer) = &mut self.viewer else {
             return;
         };
-        // Images of rows shown before are dropped.
-        while let Ok(loaded) = viewer.loader.loaded.try_recv() {
-            match loaded {
-                Loaded::Image(path, _) if path != viewer.path => {}
-                Loaded::Image(_, Ok(image)) => {
-                    viewer.image =
-                        Some(ctx.load_texture("viewer", image, egui::TextureOptions::LINEAR));
-                    viewer.placeholder = None;
-                }
-                Loaded::Image(_, Err(e)) => viewer.error = Some(e),
-                Loaded::Info(path, info) if path == viewer.inspected => viewer.info = Some(info),
-                Loaded::Info(..) => {}
-            }
-        }
+        viewer.receive(ctx);
         let screen = ctx.content_rect();
         let mut close = false;
         let mut step = 0;
@@ -271,117 +265,19 @@ impl App {
                 // Dark in both themes, as photo viewers are.
                 let backdrop = ui.allocate_rect(screen, Sense::click());
                 close |= backdrop.clicked();
-                let painter = ui.painter();
-                painter.rect_filled(screen, 0.0, Color32::from_rgb(12, 13, 16));
-                let light = Color32::from_rgb(232, 234, 238);
-                let dim = Color32::from_rgb(150, 155, 165);
+                ui.painter()
+                    .rect_filled(screen, 0.0, Color32::from_rgb(12, 13, 16));
 
-                let name = viewer
-                    .path
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned();
-                let name_pos = egui::pos2(screen.left() + 18.0, screen.top() + TOP / 2.0);
-                let name_rect = painter.text(
-                    name_pos,
-                    egui::Align2::LEFT_CENTER,
-                    &name,
-                    theme::semibold(15.0),
-                    light,
-                );
-                if let Some(row) = row
-                    && count > 1
-                {
-                    painter.text(
-                        name_rect.right_center() + Vec2::new(10.0, 0.0),
-                        egui::Align2::LEFT_CENTER,
-                        format!("{} of {count}", row + 1),
-                        egui::FontId::proportional(13.0),
-                        dim,
-                    );
-                }
-                let close_rect = egui::Rect::from_center_size(
-                    egui::pos2(screen.right() - 30.0, screen.top() + TOP / 2.0),
-                    Vec2::splat(30.0),
-                );
-                if overlay_button(ui, close_rect, icons::cross, "Close (Esc)").clicked() {
-                    close = true;
-                }
+                close |= viewer.header_ui(ui, screen, row, count);
 
                 let area = egui::Rect::from_min_max(
                     screen.min + Vec2::new(SIDE, TOP),
                     screen.max - Vec2::new(SIDE, BOTTOM),
                 );
-                let shown = viewer.image.as_ref().or(viewer.placeholder.as_ref());
-                if let Some(texture) = shown {
-                    let [w, h] = texture.size();
-                    let size = Vec2::new(w as f32, h as f32);
-                    // The large image at most at its own size in pixels,
-                    // the small one enlarged to fill.
-                    let mut scale = (area.width() / size.x).min(area.height() / size.y);
-                    if viewer.image.is_some() {
-                        scale = scale.min(1.0 / ui.ctx().pixels_per_point());
-                    }
-                    let rect = egui::Rect::from_center_size(area.center(), size * scale);
-                    // Clicks on the picture don't close it.
-                    ui.allocate_rect(rect, Sense::click());
-                    egui::Image::new((texture.id(), rect.size()))
-                        .corner_radius(4.0)
-                        .paint_at(ui, rect);
-                }
-                if let Some(error) = &viewer.error {
-                    ui.painter().text(
-                        area.center(),
-                        egui::Align2::CENTER_CENTER,
-                        format!("Can't show this image: {error}"),
-                        egui::FontId::proportional(14.0),
-                        light,
-                    );
-                } else if viewer.image.is_none() {
-                    let spinner = egui::Rect::from_center_size(
-                        egui::pos2(area.center().x, area.bottom() - 18.0),
-                        Vec2::splat(22.0),
-                    );
-                    ui.put(spinner, egui::Spinner::new().size(20.0).color(light));
-                }
+                viewer.picture_ui(ui, area);
 
-                if let Some(row) = row {
-                    let middle = area.center().y;
-                    let previous = egui::Rect::from_center_size(
-                        egui::pos2(screen.left() + SIDE / 2.0, middle),
-                        Vec2::splat(36.0),
-                    );
-                    let next = egui::Rect::from_center_size(
-                        egui::pos2(screen.right() - SIDE / 2.0, middle),
-                        Vec2::splat(36.0),
-                    );
-                    if row > 0
-                        && overlay_button(ui, previous, icons::back, "Previous image (Left)")
-                            .clicked()
-                    {
-                        step = -1;
-                    }
-                    if row + 1 < count
-                        && overlay_button(ui, next, icons::forward, "Next image (Right)").clicked()
-                    {
-                        step = 1;
-                    }
-                }
-                let (line, warning) = info_line(&viewer.inspected, viewer.info.as_ref());
-                let bottom = egui::pos2(screen.center().x, screen.bottom() - BOTTOM / 2.0);
-                let line_rect = ui.painter().text(
-                    bottom,
-                    egui::Align2::CENTER_CENTER,
-                    line,
-                    egui::FontId::proportional(12.5),
-                    dim,
-                );
-                if let Some(warning) = warning {
-                    // Hovering the line shows why some viewers show SDR.
-                    ui.allocate_rect(line_rect, Sense::hover())
-                        .on_hover_text(warning);
-                }
+                step = arrows_ui(ui, screen, area, row, count);
+                viewer.info_ui(ui, screen);
             });
         if close {
             self.viewer = None;
@@ -389,6 +285,152 @@ impl App {
             self.viewer_step(step, ctx);
         }
     }
+}
+
+impl Viewer {
+    /// Takes in what the loader has read: images of rows shown before are
+    /// dropped.
+    fn receive(&mut self, ctx: &egui::Context) {
+        while let Ok(loaded) = self.loader.loaded.try_recv() {
+            match loaded {
+                Loaded::Image(path, _) if path != self.path => {}
+                Loaded::Image(_, Ok(image)) => {
+                    self.image =
+                        Some(ctx.load_texture("viewer", image, egui::TextureOptions::LINEAR));
+                    self.placeholder = None;
+                }
+                Loaded::Image(_, Err(e)) => self.error = Some(e),
+                Loaded::Info(path, info) if path == self.inspected => self.info = Some(info),
+                Loaded::Info(..) => {}
+            }
+        }
+    }
+
+    /// The file name, its place in the list and the close button; whether
+    /// that was clicked.
+    fn header_ui(
+        &self,
+        ui: &mut egui::Ui,
+        screen: egui::Rect,
+        row: Option<usize>,
+        count: usize,
+    ) -> bool {
+        let painter = ui.painter();
+        let name = self
+            .path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let name_pos = egui::pos2(screen.left() + 18.0, screen.top() + TOP / 2.0);
+        let name_rect = painter.text(
+            name_pos,
+            egui::Align2::LEFT_CENTER,
+            &name,
+            theme::semibold(15.0),
+            LIGHT,
+        );
+        if let Some(row) = row
+            && count > 1
+        {
+            painter.text(
+                name_rect.right_center() + Vec2::new(10.0, 0.0),
+                egui::Align2::LEFT_CENTER,
+                format!("{} of {count}", row + 1),
+                egui::FontId::proportional(13.0),
+                DIM,
+            );
+        }
+        let close_rect = egui::Rect::from_center_size(
+            egui::pos2(screen.right() - 30.0, screen.top() + TOP / 2.0),
+            Vec2::splat(30.0),
+        );
+        overlay_button(ui, close_rect, icons::cross, "Close (Esc)").clicked()
+    }
+
+    /// The image, or while it loads its thumbnail and a spinner.
+    fn picture_ui(&self, ui: &mut egui::Ui, area: egui::Rect) {
+        let shown = self.image.as_ref().or(self.placeholder.as_ref());
+        if let Some(texture) = shown {
+            let [w, h] = texture.size();
+            let size = Vec2::new(w as f32, h as f32);
+            // The large image at most at its own size in pixels,
+            // the small one enlarged to fill.
+            let mut scale = (area.width() / size.x).min(area.height() / size.y);
+            if self.image.is_some() {
+                scale = scale.min(1.0 / ui.ctx().pixels_per_point());
+            }
+            let rect = egui::Rect::from_center_size(area.center(), size * scale);
+            // Clicks on the picture don't close it.
+            ui.allocate_rect(rect, Sense::click());
+            egui::Image::new((texture.id(), rect.size()))
+                .corner_radius(4.0)
+                .paint_at(ui, rect);
+        }
+        if let Some(error) = &self.error {
+            ui.painter().text(
+                area.center(),
+                egui::Align2::CENTER_CENTER,
+                format!("Can't show this image: {error}"),
+                egui::FontId::proportional(14.0),
+                LIGHT,
+            );
+        } else if self.image.is_none() {
+            let spinner = egui::Rect::from_center_size(
+                egui::pos2(area.center().x, area.bottom() - 18.0),
+                Vec2::splat(22.0),
+            );
+            ui.put(spinner, egui::Spinner::new().size(20.0).color(LIGHT));
+        }
+    }
+
+    /// The line under the image, its warning on hover.
+    fn info_ui(&self, ui: &mut egui::Ui, screen: egui::Rect) {
+        let (line, warning) = info_line(&self.inspected, self.info.as_ref());
+        let bottom = egui::pos2(screen.center().x, screen.bottom() - BOTTOM / 2.0);
+        let line_rect = ui.painter().text(
+            bottom,
+            egui::Align2::CENTER_CENTER,
+            line,
+            egui::FontId::proportional(12.5),
+            DIM,
+        );
+        if let Some(warning) = warning {
+            // Hovering the line shows why some viewers show SDR.
+            ui.allocate_rect(line_rect, Sense::hover())
+                .on_hover_text(warning);
+        }
+    }
+}
+
+/// The previous and next buttons; the step clicked, or 0.
+fn arrows_ui(
+    ui: &mut egui::Ui,
+    screen: egui::Rect,
+    area: egui::Rect,
+    row: Option<usize>,
+    count: usize,
+) -> isize {
+    if let Some(row) = row {
+        let middle = area.center().y;
+        let previous = egui::Rect::from_center_size(
+            egui::pos2(screen.left() + SIDE / 2.0, middle),
+            Vec2::splat(36.0),
+        );
+        let next = egui::Rect::from_center_size(
+            egui::pos2(screen.right() - SIDE / 2.0, middle),
+            Vec2::splat(36.0),
+        );
+        if row > 0 && overlay_button(ui, previous, icons::back, "Previous image (Left)").clicked() {
+            return -1;
+        }
+        if row + 1 < count
+            && overlay_button(ui, next, icons::forward, "Next image (Right)").clicked()
+        {
+            return 1;
+        }
+    }
+    0
 }
 
 /// The line under the large preview: that it is an SDR preview, and what

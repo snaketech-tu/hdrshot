@@ -30,7 +30,7 @@ pub(super) fn sniff(head: &[u8]) -> bool {
     })
 }
 
-pub(super) fn decode(bytes: &[u8], options: &InputOptions) -> Result<ScRgbImage> {
+pub(super) fn decode(bytes: &[u8], options: InputOptions) -> Result<ScRgbImage> {
     let image = heic_decoder::decode(bytes).map_err(decode_error)?;
     let (width, height) = (image.width as u32, image.height as u32);
     let color = image.color_info;
@@ -39,14 +39,7 @@ pub(super) fn decode(bytes: &[u8], options: &InputOptions) -> Result<ScRgbImage>
         .icc_profile
         .as_deref()
         .and_then(icc_primaries)
-        .or_else(|| {
-            Some(match color?.color_primaries {
-                1 => Primaries::BT709,
-                9 => Primaries::BT2020,
-                12 => Primaries::DISPLAY_P3,
-                _ => return None,
-            })
-        })
+        .or_else(|| Primaries::from_cicp(u8::try_from(color?.color_primaries).ok()?))
         .unwrap_or(Primaries::BT709);
     let rgba = image.to_rgba16().map_err(decode_error)?;
     let samples = rgba.data;
@@ -87,33 +80,7 @@ pub(super) fn decode(bytes: &[u8], options: &InputOptions) -> Result<ScRgbImage>
     }
 
     let mut pixels: Vec<[f32; 3]> = normalized.map(|rgb| rgb.map(srgb_decode)).collect();
-    let meta = Meta::parse(bytes).ok_or_else(|| Error::Decode("unreadable HEIF boxes".into()))?;
-    let (map_id, kind) = if let Some((id, iso)) = meta.iso_gain_map(bytes) {
-        (id, Some(GainMapKind::Iso(iso)))
-    } else if let Some(id) = meta.apple_gain_map(bytes) {
-        (id, None)
-    } else {
-        return Err(Error::NotHdr("the HEIC has no gain map".into()));
-    };
-    let copy = meta
-        .with_primary(bytes, map_id)
-        .ok_or_else(|| Error::Decode("unreadable HEIF boxes".into()))?;
-    let map = heic_decoder::decode(&copy).map_err(decode_error)?;
-    let kind = match kind {
-        Some(kind) => kind,
-        None => {
-            let headroom = map
-                .metadata
-                .xmp
-                .as_deref()
-                .and_then(|x| std::str::from_utf8(x).ok())
-                .and_then(apple_xmp_headroom)
-                .or_else(|| image.metadata.exif.as_deref().and_then(apple_exif_headroom))
-                .ok_or_else(|| Error::Decode("the iPhone gain map's headroom is missing".into()))?;
-            GainMapKind::Apple { headroom }
-        }
-    };
-    let map = gain_map_image(&map)?;
+    let (map, kind) = read_gain_map(bytes, &image)?;
     if !matches!(&kind, GainMapKind::Iso(iso) if !iso.base_is_sdr()) {
         super::gainmap::apply(&mut pixels, width, height, &map, &kind);
     }
@@ -128,6 +95,36 @@ pub(super) fn decode(bytes: &[u8], options: &InputOptions) -> Result<ScRgbImage>
     );
     image.sdr_white = Some(white);
     Ok(image)
+}
+
+/// The gain map of an SDR HEIC and how to apply it: ISO 21496-1 or Apple's.
+fn read_gain_map(bytes: &[u8], image: &DecodedImage) -> Result<(GainMapImage, GainMapKind)> {
+    let meta = Meta::parse(bytes).ok_or_else(|| Error::Decode("unreadable HEIF boxes".into()))?;
+    let (map_id, kind) = if let Some((id, iso)) = meta.iso_gain_map(bytes) {
+        (id, Some(GainMapKind::Iso(iso)))
+    } else if let Some(id) = meta.apple_gain_map(bytes) {
+        (id, None)
+    } else {
+        return Err(Error::NotHdr("the HEIC has no gain map".into()));
+    };
+    let copy = meta
+        .with_primary(bytes, map_id)
+        .ok_or_else(|| Error::Decode("unreadable HEIF boxes".into()))?;
+    let map = heic_decoder::decode(&copy).map_err(decode_error)?;
+    let kind = if let Some(kind) = kind {
+        kind
+    } else {
+        let headroom = map
+            .metadata
+            .xmp
+            .as_deref()
+            .and_then(|x| std::str::from_utf8(x).ok())
+            .and_then(apple_xmp_headroom)
+            .or_else(|| image.metadata.exif.as_deref().and_then(apple_exif_headroom))
+            .ok_or_else(|| Error::Decode("the iPhone gain map's headroom is missing".into()))?;
+        GainMapKind::Apple { headroom }
+    };
+    Ok((gain_map_image(&map)?, kind))
 }
 
 /// A decoded gain map's values from 0 to 1: the luma plane of a

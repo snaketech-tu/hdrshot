@@ -1,9 +1,10 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests fail loudly")]
 //! Inputs other than opaque HDR captures: an HDR image with transparency and
 //! an 8-bit SDR image. See `fixtures/make_inputs.py`.
 
 use std::path::{Path, PathBuf};
 
-use hdrshot_core::{ConvertOptions, OutputMode, convert_file, decode, resize};
+use hdrshot_core::{ConvertOptions, HdrFormat, Output, SdrFormat, convert_file, decode, resize};
 
 const ALPHA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/alpha32.jxr");
 const SDR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/sdr32.jxr");
@@ -42,7 +43,7 @@ fn alpha_is_decoded() {
 #[test]
 fn alpha_reaches_both_pngs() {
     let options = ConvertOptions {
-        mode: OutputMode::Both,
+        output: Output::Both(HdrFormat::default(), SdrFormat::Png),
         output_dir: Some(out_dir("alpha")),
         ..Default::default()
     };
@@ -112,7 +113,7 @@ fn sdr_input_makes_only_the_sdr_png() {
 #[test]
 fn sdr_input_with_hdr_only_still_makes_the_sdr_png() {
     let options = ConvertOptions {
-        mode: OutputMode::Hdr,
+        output: Output::default(),
         output_dir: Some(out_dir("sdr-hdr-only")),
         ..Default::default()
     };

@@ -3,14 +3,14 @@
 //! the window, its menu pauses watching or quits, and notifications come
 //! from it.
 
-use std::sync::mpsc::Sender;
+use crate::events::Events;
 
 /// Whether this platform has a tray icon.
 pub(crate) const SUPPORTED: bool = cfg!(windows);
 
 /// What the user did with the icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
 pub(crate) enum TrayEvent {
     /// Clicked the icon or a notification, or chose Open hdrshot.
     Open,
@@ -38,18 +38,21 @@ pub(crate) struct Tray {
 }
 
 impl Tray {
-    /// Adds the icon, which sends what the user does with it to `events`
-    /// and repaints `ctx`. `None` where there is no tray.
-    #[cfg_attr(not(windows), allow(unused_variables))]
-    pub(crate) fn new(events: Sender<TrayEvent>, ctx: egui::Context) -> Option<Self> {
+    /// Adds the icon, which sends what the user does with it to `events`.
+    /// `None` where there is no tray.
+    #[cfg_attr(not(windows), allow(unused_variables, reason = "only used on Windows"))]
+    pub(crate) fn new(events: Events) -> Option<Self> {
         #[cfg(windows)]
-        return imp::Icon::new(events, ctx).map(|icon| Self { icon });
+        return imp::Icon::new(events).map(|icon| Self { icon });
         #[cfg(not(windows))]
         None
     }
 
     /// Sets the icon's tooltip and the watch folder item of its menu.
-    #[cfg_attr(not(windows), allow(unused_variables, clippy::unused_self))]
+    #[cfg_attr(
+        not(windows),
+        allow(unused_variables, clippy::unused_self, reason = "only used on Windows")
+    )]
     pub(crate) fn update(&self, tip: &str, watch: WatchItem) {
         #[cfg(windows)]
         self.icon.update(tip, watch);
@@ -57,7 +60,10 @@ impl Tray {
 
     /// Shows a notification. Windows shows it as from hdrshot, and
     /// clicking it sends [`TrayEvent::Open`].
-    #[cfg_attr(not(windows), allow(unused_variables, clippy::unused_self))]
+    #[cfg_attr(
+        not(windows),
+        allow(unused_variables, clippy::unused_self, reason = "only used on Windows")
+    )]
     pub(crate) fn notify(&self, title: &str, text: &str) {
         #[cfg(windows)]
         self.icon.notify(title, text);
@@ -67,7 +73,8 @@ impl Tray {
 #[cfg(windows)]
 mod imp {
     use std::cell::{Cell, RefCell};
-    use std::sync::mpsc::Sender;
+
+    use crate::events::{AppEvent, Events};
 
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -113,8 +120,7 @@ mod imp {
     /// What the window procedure needs. Only touched on the UI thread,
     /// briefly, so the cells are never borrowed twice.
     struct State {
-        events: Sender<TrayEvent>,
-        ctx: egui::Context,
+        events: Events,
         watch: Cell<WatchItem>,
         tip: RefCell<String>,
         small: HICON,
@@ -125,7 +131,7 @@ mod imp {
     }
 
     impl Icon {
-        pub fn new(events: Sender<TrayEvent>, ctx: egui::Context) -> Option<Self> {
+        pub fn new(events: Events) -> Option<Self> {
             let class = wide("hdrshot tray");
             // SAFETY: plain Win32 calls; the strings outlive them, and the
             // window is destroyed in `drop` before `state` is freed.
@@ -139,7 +145,7 @@ mod imp {
                 };
                 // Fails harmlessly when a tray was made before and the class
                 // exists already.
-                RegisterClassW(&class_info);
+                RegisterClassW(&raw const class_info);
                 // A hidden top-level window rather than a message-only one,
                 // which wouldn't get `TaskbarCreated`.
                 let hwnd = CreateWindowExW(
@@ -176,7 +182,6 @@ mod imp {
                 };
                 let state = Box::into_raw(Box::new(State {
                     events,
-                    ctx,
                     watch: Cell::new(WatchItem::None),
                     tip: RefCell::new("hdrshot".to_owned()),
                     small: load(SM_CXSMICON, SM_CYSMICON),
@@ -202,7 +207,7 @@ mod imp {
             if *state.tip.borrow() == tip {
                 return;
             }
-            *state.tip.borrow_mut() = tip.to_owned();
+            tip.clone_into(&mut state.tip.borrow_mut());
             let mut data = data(self.hwnd, NIF_TIP | NIF_SHOWTIP);
             copy(&mut data.szTip, tip);
             notify_icon(NIM_MODIFY, &data);
@@ -284,9 +289,7 @@ mod imp {
 
     impl State {
         fn send(&self, event: TrayEvent) {
-            if self.events.send(event).is_ok() {
-                self.ctx.request_repaint();
-            }
+            self.events.send(AppEvent::Tray(event));
         }
     }
 

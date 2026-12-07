@@ -27,3 +27,56 @@ codegen-units = 1
 opt-level = 3
 debug-assertions = false
 overflow-checks = false
+
+# Strict lints for every hdrshot crate (the vendored renderer opts out).
+# Warnings fail CI (`-D warnings`); an `#[expect]` must give a reason.
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "forbid"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+allow_attributes_without_reason = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+todo = "warn"
+dbg_macro = "warn"
+too_many_lines = "warn"
+cognitive_complexity = "warn"
+excessive_nesting = "warn"
+fn_params_excessive_bools = "warn"
+struct_excessive_bools = "warn"
+wildcard_enum_match_arm = "warn"
+undocumented_unsafe_blocks = "warn"
+# Image code converts between pixel types on purpose, and mul_add would
+# change output bytes.
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+cast_lossless = "allow"
+suboptimal_flops = "allow"
+float_cmp = "allow"
+# Doc style, not code shape.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+doc_markdown = "allow"
+too_long_first_doc_paragraph = "allow"
+# Noise for a binary-heavy workspace. missing_const_for_fn misfires on
+# functions whose body differs per platform.
+missing_const_for_fn = "allow"
+# Style preferences that make code longer or harder to read, not safer.
+option_if_let_else = "allow"
+default_trait_access = "allow"
+similar_names = "allow"
+many_single_char_names = "allow"
+significant_drop_tightening = "allow"
+useless_let_if_seq = "allow"
+# Fires on map_err helpers and callbacks that take their argument by value.
+needless_pass_by_value = "allow"
+# A local const or helper reads best next to the code that uses it.
+items_after_statements = "allow"
+must_use_candidate = "allow"
+redundant_pub_crate = "allow"
+module_name_repetitions = "allow"

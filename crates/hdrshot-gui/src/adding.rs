@@ -2,7 +2,11 @@
 //! toolbar above the list, and the overlay shown while files are dragged
 //! over the window.
 
-use super::*;
+use super::{
+    App, Color32, Entry, INPUT_EXTENSIONS, Path, PathBuf, RichText, Sense, Status, Stroke,
+    StrokeKind, Thumb, Vec2, View, dashed_outline, dragout, icons, images, input_info, startup,
+    theme, tray, watching,
+};
 
 /// The input formats, named on the empty window's drop area.
 const FORMATS: [&str; 8] = [
@@ -32,29 +36,21 @@ enum Tip {
     Watch,
 }
 
-/// The tip to show: the screenshot one first, since a new user can't find
-/// the shortcut alone, then the watch folder one. `shortcut_on` is whether
-/// the screenshot shortcut is registered, `always_running` whether hdrshot
-/// already stays in the tray and starts with Windows, `can_run_in_background`
-/// whether this platform has a tray, and `watch_applies` whether the watch
-/// folder tip applies.
-fn choose_tip(
-    hidden: &[String],
-    shortcut_on: bool,
-    always_running: bool,
-    can_run_in_background: bool,
-    watch_applies: bool,
-) -> Option<Tip> {
-    let hidden = |name: &str| hidden.iter().any(|t| t == name);
-    if shortcut_on && !hidden(SCREENSHOT_TIP) {
-        Some(Tip::Screenshot {
-            offer_tray: can_run_in_background && !always_running,
-        })
-    } else if watch_applies && !hidden(WATCH_TIP) {
-        Some(Tip::Watch)
-    } else {
-        None
+impl Tip {
+    /// Its name in the settings once hidden.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Screenshot { .. } => SCREENSHOT_TIP,
+            Self::Watch => WATCH_TIP,
+        }
     }
+}
+
+/// The first of `tips` that isn't `hidden`.
+fn choose_tip(hidden: &[String], tips: impl IntoIterator<Item = Option<Tip>>) -> Option<Tip> {
+    tips.into_iter()
+        .flatten()
+        .find(|tip| !hidden.iter().any(|h| h == tip.name()))
 }
 
 /// Smallest height of the empty window's drop area, which fits its text.
@@ -175,15 +171,21 @@ impl App {
         }
     }
 
-    /// The tip that applies and isn't hidden, if any.
+    /// The tip that applies and isn't hidden, if any: the screenshot one
+    /// first, since a new user can't find the shortcut alone, then the
+    /// watch folder one.
     fn current_tip(&self) -> Option<Tip> {
         let s = &self.settings;
+        let always_running = s.tray && (s.start_with_windows || !startup::SUPPORTED);
+        let screenshot = Tip::Screenshot {
+            offer_tray: tray::SUPPORTED && !always_running,
+        };
         choose_tip(
             &s.hidden_tips,
-            self.shortcut_name().is_some(),
-            s.tray && (s.start_with_windows || !startup::SUPPORTED),
-            tray::SUPPORTED,
-            self.watch_tip_applies(),
+            [
+                self.shortcut_name().is_some().then_some(screenshot),
+                self.watch_tip_applies().then_some(Tip::Watch),
+            ],
         )
     }
 
@@ -366,24 +368,29 @@ impl App {
                     self.choose_files();
                 }
                 ui.add_enabled_ui(!self.running(), |ui| {
-                    ui.menu_button("Clear", |ui| {
-                        let ctx = ui.ctx().clone();
-                        if ui.button("All files").clicked() {
-                            self.clear_all(&ctx);
-                        }
-                        if ui
-                            .add_enabled(converted > 0, egui::Button::new("Converted files"))
-                            .on_hover_text("Keep the files still waiting or failed")
-                            .clicked()
-                        {
-                            self.clear_finished(&ctx);
-                        }
-                    })
-                    .response
-                    .on_hover_text("Remove files from the list");
+                    ui.menu_button("Clear", |ui| self.clear_menu(ui, converted))
+                        .response
+                        .on_hover_text("Remove files from the list");
                 });
             });
         });
+    }
+}
+
+impl App {
+    /// The Clear menu: all files, or those `converted`.
+    fn clear_menu(&mut self, ui: &mut egui::Ui, converted: usize) {
+        let ctx = ui.ctx().clone();
+        if ui.button("All files").clicked() {
+            self.clear_all(&ctx);
+        }
+        if ui
+            .add_enabled(converted > 0, egui::Button::new("Converted files"))
+            .on_hover_text("Keep the files still waiting or failed")
+            .clicked()
+        {
+            self.clear_finished(&ctx);
+        }
     }
 }
 
@@ -535,25 +542,31 @@ fn stacked_tip(
                 ui.label(RichText::new(text).size(12.5).weak());
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
-                    for (i, label) in buttons.iter().enumerate() {
-                        let button = if i == 0 && primary_first {
-                            theme::primary(
-                                ui,
-                                egui::Button::new(
-                                    RichText::new(*label).color(egui::Color32::WHITE),
-                                ),
-                            )
-                        } else {
-                            egui::Button::new(*label)
-                        };
-                        if ui.add(button).clicked() {
-                            clicked = Some(i);
-                        }
-                    }
+                    clicked = tip_buttons(ui, buttons, primary_first);
                 });
             });
         });
     });
+    clicked
+}
+
+/// A tip's buttons in a row, the first one primary if `primary_first`;
+/// the index of the one clicked.
+fn tip_buttons(ui: &mut egui::Ui, buttons: &[&str], primary_first: bool) -> Option<usize> {
+    let mut clicked = None;
+    for (i, label) in buttons.iter().enumerate() {
+        let button = if i == 0 && primary_first {
+            theme::primary(
+                ui,
+                egui::Button::new(RichText::new(*label).color(Color32::WHITE)),
+            )
+        } else {
+            egui::Button::new(*label)
+        };
+        if ui.add(button).clicked() {
+            clicked = Some(i);
+        }
+    }
     clicked
 }
 
@@ -595,47 +608,30 @@ mod tests {
         names.iter().map(|n| (*n).to_owned()).collect()
     }
 
-    #[test]
-    fn screenshot_tip_comes_before_watch_tip() {
-        assert_eq!(
-            choose_tip(&[], true, false, true, true),
-            Some(Tip::Screenshot { offer_tray: true })
-        );
-    }
+    const SHOT: Tip = Tip::Screenshot { offer_tray: true };
 
     #[test]
-    fn screenshot_tip_offers_tray_only_when_useful() {
-        // Already in the tray and starting with Windows.
-        assert_eq!(
-            choose_tip(&[], true, true, true, false),
-            Some(Tip::Screenshot { offer_tray: false })
-        );
-        // No tray on this platform.
-        assert_eq!(
-            choose_tip(&[], true, false, false, false),
-            Some(Tip::Screenshot { offer_tray: false })
-        );
+    fn screenshot_tip_comes_before_watch_tip() {
+        assert_eq!(choose_tip(&[], [Some(SHOT), Some(Tip::Watch)]), Some(SHOT));
     }
 
     #[test]
     fn hidden_or_unusable_screenshot_tip_leaves_watch_tip() {
         let watch = Some(Tip::Watch);
-        assert_eq!(
-            choose_tip(&hidden(&[SCREENSHOT_TIP]), true, false, true, true),
-            watch
-        );
+        let hidden_shot = hidden(&[SCREENSHOT_TIP]);
+        assert_eq!(choose_tip(&hidden_shot, [Some(SHOT), watch]), watch);
         // No shortcut registered, e.g. turned off or taken by another app.
-        assert_eq!(choose_tip(&[], false, false, true, true), watch);
+        assert_eq!(choose_tip(&[], [None, watch]), watch);
     }
 
     #[test]
     fn no_tip_once_all_are_hidden_or_moot() {
         let both = hidden(&[SCREENSHOT_TIP, WATCH_TIP]);
-        assert_eq!(choose_tip(&both, true, false, true, true), None);
+        assert_eq!(choose_tip(&both, [Some(SHOT), Some(Tip::Watch)]), None);
         assert_eq!(
-            choose_tip(&hidden(&[WATCH_TIP]), false, false, true, true),
+            choose_tip(&hidden(&[WATCH_TIP]), [None, Some(Tip::Watch)]),
             None
         );
-        assert_eq!(choose_tip(&[], false, false, true, false), None);
+        assert_eq!(choose_tip(&[], [None, None]), None);
     }
 }

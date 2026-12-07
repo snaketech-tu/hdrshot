@@ -26,6 +26,11 @@ pub fn discord_name(path: &Path) -> String {
     format!("{stem}_discord.png")
 }
 
+/// The settings of the HDR PNGs copied for `options`.
+fn hdr_png(options: &ConvertOptions) -> crate::PngOptions {
+    options.output.hdr().unwrap_or_default().png()
+}
+
 /// Writes `png` to a temporary folder that only ever holds the latest copy,
 /// as `name`, and returns its path. An HDR PNG loses its `cICP` chunk
 /// first (see [`crate::for_discord`]).
@@ -54,7 +59,14 @@ pub fn discord_png(input: &Path, options: &ConvertOptions) -> Result<Vec<u8>> {
     }
     let levels = light_levels(&image);
     let mut png = Vec::new();
-    write_hdr_png(&image, &levels, &options.hdr, &options.sdr, &mut png)?;
+    write_hdr_png(
+        &image,
+        &levels,
+        hdr_png(options),
+        options.hdr_peak_nits,
+        &options.sdr,
+        &mut png,
+    )?;
     Ok(crate::for_discord(&png))
 }
 
@@ -89,7 +101,14 @@ fn smaller_png_at(
         let levels = light_levels(&small);
         let mut png = Vec::new();
         if hdr {
-            write_hdr_png(&small, &levels, &options.hdr, &options.sdr, &mut png)?;
+            write_hdr_png(
+                &small,
+                &levels,
+                hdr_png(options),
+                options.hdr_peak_nits,
+                &options.sdr,
+                &mut png,
+            )?;
             png = crate::for_discord(&png);
         } else {
             write_sdr_png(&small, &levels, &options.sdr, &mut png)?;
@@ -144,9 +163,11 @@ mod tests {
 
     #[test]
     fn discord_png_is_a_png_without_cicp_whatever_the_format() {
-        let mut options = ConvertOptions::default();
-        options.hdr.format = crate::HdrFormat::Avif;
-        options.max_height = Some(32);
+        let options = ConvertOptions {
+            output: crate::Output::Hdr(crate::HdrFormat::Avif(crate::AvifOptions::DEFAULT)),
+            max_height: Some(32),
+            ..Default::default()
+        };
         let png = discord_png(Path::new(FIXTURE), &options).unwrap();
         assert!(png.starts_with(b"\x89PNG"));
         assert!(!png.windows(4).any(|w| w == b"cICP"));
@@ -161,7 +182,8 @@ mod tests {
         write_hdr_png(
             &image,
             &light_levels(&image),
-            &options.hdr,
+            hdr_png(&options),
+            None,
             &options.sdr,
             &mut png,
         )

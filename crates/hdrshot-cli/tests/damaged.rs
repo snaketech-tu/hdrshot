@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests fail loudly")]
 //! A damaged image fails on its own, without taking the rest of the batch
 //! (or the program) down with it.
 

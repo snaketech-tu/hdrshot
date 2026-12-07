@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests fail loudly")]
 //! The command-line tool as users run it: options, outputs, messages and
 //! exit codes, on the small fixtures of hdrshot-core.
 
@@ -336,7 +337,7 @@ fn diagnostics_show_no_folders_and_take_any_name() {
     let name = dir.file_name().unwrap().to_str().unwrap();
     assert!(
         given.ends_with(&format!(
-            "--diagnostics --output {name} s\u{FFFD}.jxr --screenshot-dir={name}"
+            "s\u{FFFD}.jxr --diagnostics --output {name} --screenshot-dir {name}"
         )),
         "{given}"
     );

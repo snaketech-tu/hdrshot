@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests fail loudly")]
 //! AVIF input: PQ AVIFs, AVIFs with a gain map, and hdrshot's own AVIFs.
 //! See `fixtures/SOURCES.md`.
 //!
@@ -8,8 +9,8 @@
 use std::path::{Path, PathBuf};
 
 use hdrshot_core::{
-    AvifOptions, ConvertOptions, HdrFormat, HdrOptions, InputFormat, InputOptions, OutputMode,
-    ScRgbImage, find_inputs, input,
+    AvifOptions, ConvertOptions, HdrFormat, InputFormat, InputOptions, Output, ScRgbImage,
+    find_inputs, input,
 };
 
 fn fixture(name: &str) -> PathBuf {
@@ -93,7 +94,7 @@ fn rotation_turns_the_picture() {
     // a quarter turn anticlockwise.
     let clli = b"\0\0\0\x0cclli";
     let at = bytes.windows(clli.len()).position(|w| w == clli).unwrap();
-    let mut turned = bytes.clone();
+    let mut turned = bytes;
     turned[at..at + 12].copy_from_slice(b"\0\0\0\x0cirot\x01\0\0\0");
     let image = input::decode(&turned, &InputOptions::default()).unwrap();
     let w = upright.width as usize;
@@ -118,15 +119,10 @@ fn source() -> ScRgbImage {
 
 fn avif_of(image: &ScRgbImage) -> Vec<u8> {
     let options = ConvertOptions {
-        mode: OutputMode::Hdr,
-        hdr: HdrOptions {
-            format: HdrFormat::Avif,
-            avif: AvifOptions {
-                quality: 100,
-                ..Default::default()
-            },
+        output: Output::Hdr(HdrFormat::Avif(AvifOptions {
+            quality: 100,
             ..Default::default()
-        },
+        })),
         ..Default::default()
     };
     hdrshot_core::convert_image(image.clone(), &options)

@@ -8,10 +8,14 @@ use std::time::Duration;
 
 use screenshot::{Area, Shortcut, Taken, Target};
 
-use super::*;
+use super::{
+    AfterShot, App, BLACK_IMAGE, Copied, CopyKind, OutputFor, Outputs, Page, Path, PathBuf,
+    Receiver, RichText, Sender, channel, gallery, icons, output_kind, output_rows, region, reveal,
+    screenshot, settings_grid, sound, theme, watching, window,
+};
 
 /// How recent a screenshot Ctrl+V adds when no files were copied.
-const RECENT_CAPTURE: Duration = Duration::from_secs(5 * 60);
+const RECENT_CAPTURE: Duration = Duration::from_mins(5);
 
 /// What to say when a screenshot was taken while Windows had HDR off.
 const HDR_OFF: &str = "HDR is off on this screen, so the screenshot is SDR. Turn on HDR in \
@@ -29,31 +33,31 @@ const PASTE_TOAST_SECONDS: f64 = 7.0;
 
 /// The screenshot state the app keeps.
 pub(crate) struct Shots {
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
     hotkey: Option<screenshot::Hotkey>,
     /// The shortcut last registered or tried, `None` before the first try.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
     registered: Option<Shortcut>,
     /// Why the shortcut couldn't be registered.
     pub(crate) error: Option<String>,
     /// The same for the region shortcut, registered for the region and
     /// screenshot shortcuts last tried.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
     region_hotkey: Option<screenshot::Hotkey>,
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
     region_registered: Option<(Shortcut, Shortcut)>,
     pub(crate) region_error: Option<String>,
     /// The controller shortcut's listener, for the buttons last started.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
     controller: Option<screenshot::Controller>,
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
     controller_started: Option<screenshot::Buttons>,
     /// Learning new buttons for it, on the Settings page.
     recording: Option<screenshot::Recording>,
     /// What recording last said, such as that no buttons were pressed.
     record_note: Option<String>,
     /// Where and how the shortcut saves, shared with its thread.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
     options: std::sync::Arc<std::sync::Mutex<screenshot::Options>>,
     pub(crate) taken: (Sender<Taken>, Receiver<Taken>),
     /// Whether the window was minimized for a screenshot and comes back
@@ -178,7 +182,7 @@ impl App {
             last.converted(path, made);
         }
         if self.is_screenshot(path)
-            && let Some(start) = crate::gallery::taken_from_name(made)
+            && let Some(start) = gallery::taken_from_name(made)
         {
             newer(&mut self.shots.newest_made, (start, made.to_path_buf()));
         }
@@ -206,7 +210,7 @@ impl App {
         let (sender, receiver) = channel();
         self.shots.newest_scan.1 = Some(receiver);
         std::thread::spawn(move || {
-            let _ = sender.send(crate::gallery::newest_made_in(&dir, &options));
+            let _ = sender.send(gallery::newest_made_in(&dir, &options));
         });
     }
 
@@ -236,79 +240,8 @@ impl App {
             return;
         }
         #[cfg(windows)]
-        {
-            if let (Ok(mut options), Some(wanted)) =
-                (self.shots.options.lock(), self.screenshot_options())
-                && *options != wanted
-            {
-                *options = wanted;
-            }
-            let region = (
-                self.settings.region_shortcut,
-                self.settings.screenshot_shortcut,
-            );
-            let region_changed = self.shots.region_registered != Some(region);
-            // First, as it may hold the keys the other shortcut now takes.
-            if region_changed {
-                self.shots.region_hotkey = None;
-            }
-            let wanted = self.settings.screenshot_shortcut;
-            if self.shots.registered != Some(wanted) {
-                self.shots.hotkey = None;
-                self.shots.error = None;
-                self.shots.registered = Some(wanted);
-                if wanted != Shortcut::Off {
-                    match screenshot::Hotkey::register(
-                        wanted,
-                        self.shots.options.clone(),
-                        self.shots.taken.0.clone(),
-                        ctx.clone(),
-                    ) {
-                        Ok(hotkey) => self.shots.hotkey = Some(hotkey),
-                        Err(e) => self.shots.error = Some(e),
-                    }
-                }
-            }
-            if region_changed {
-                self.register_region(region, ctx);
-            }
-            // Not while learning new buttons, which would take one.
-            let buttons = if self.shots.recording.is_some() {
-                screenshot::Buttons::OFF
-            } else {
-                self.settings.controller_shortcut
-            };
-            if self.shots.controller_started != Some(buttons) {
-                self.shots.controller = None;
-                self.shots.controller_started = Some(buttons);
-                if !buttons.is_off() {
-                    self.shots.controller = screenshot::Controller::start(
-                        buttons,
-                        self.shots.options.clone(),
-                        self.shots.taken.0.clone(),
-                        ctx.clone(),
-                    )
-                    .ok();
-                }
-            }
-        }
-        if let Some(done) = self.shots.recording.as_ref().and_then(|r| r.done()) {
-            self.shots.recording = None;
-            match done {
-                Some(buttons) => {
-                    self.settings.controller_shortcut = buttons;
-                    self.shots.record_note = None;
-                }
-                None => {
-                    self.shots.record_note = Some(format!(
-                        "No buttons came in time. Check that the controller is connected, \
-                         then hold {} or {} buttons together and let go.",
-                        screenshot::Buttons::MIN,
-                        screenshot::Buttons::MAX
-                    ));
-                }
-            }
-        }
+        self.sync_shortcuts(ctx);
+        self.receive_recording();
         sound::set_shutter(self.settings.shutter_sound);
         let taken: Vec<_> = self.shots.taken.1.try_iter().collect();
         for outcome in taken {
@@ -320,42 +253,9 @@ impl App {
             if outcome.is_ok() {
                 self.rescan_gallery(ctx);
             }
-            let in_front = restored || (!self.hidden && ctx.input(|i| i.focused));
+            let in_front = restored || (!self.in_tray() && ctx.input(|i| i.focused));
             match outcome {
-                Ok(shot) => {
-                    let convert = !self.settings.save_folder_missing();
-                    let note = saved_note(
-                        &shot,
-                        self.settings.after_shot,
-                        self.settings.copy_kind,
-                        convert,
-                    );
-                    self.shots
-                        .titles
-                        .insert(shot.path.clone(), note.title.clone());
-                    let jxr = lexical(&shot.path);
-                    self.shots.captured.insert(jxr.clone());
-                    let saved = std::fs::metadata(&shot.path).and_then(|m| m.modified());
-                    self.shots.last = Some(LastShot {
-                        saved: saved.unwrap_or_else(|_| std::time::SystemTime::now()),
-                        jxr,
-                        made: None,
-                    });
-                    // Once converted, a note names the files made. In the
-                    // background, one notification then says it all; in
-                    // front, the toast says it's saved right away.
-                    let later = convert && !note.warning && !in_front && self.tray.is_some();
-                    if !later {
-                        self.screenshot_note(note, in_front, ctx);
-                    }
-                    // A watch folder that holds it reports it already: the
-                    // watch includes subfolders, such as a game's.
-                    let watched =
-                        (self.watching.as_ref()).is_some_and(|w| w.folder.holds(&shot.path));
-                    if !watched {
-                        let _ = self.watched.0.send(shot.path);
-                    }
-                }
+                Ok(shot) => self.on_shot(shot, in_front, ctx),
                 Err(e) => {
                     let note = Note {
                         title: "Screenshot not taken".to_owned(),
@@ -366,6 +266,132 @@ impl App {
                     self.screenshot_note(note, in_front, ctx);
                 }
             }
+        }
+    }
+
+    /// Registers the shortcuts and starts the controller listener to
+    /// match the settings.
+    #[cfg(windows)]
+    fn sync_shortcuts(&mut self, ctx: &egui::Context) {
+        if let (Ok(mut options), Some(wanted)) =
+            (self.shots.options.lock(), self.screenshot_options())
+            && *options != wanted
+        {
+            *options = wanted;
+        }
+        let region = (
+            self.settings.region_shortcut,
+            self.settings.screenshot_shortcut,
+        );
+        let region_changed = self.shots.region_registered != Some(region);
+        // First, as it may hold the keys the other shortcut now takes.
+        if region_changed {
+            self.shots.region_hotkey = None;
+        }
+        let wanted = self.settings.screenshot_shortcut;
+        if self.shots.registered != Some(wanted) {
+            self.shots.hotkey = None;
+            self.shots.error = None;
+            self.shots.registered = Some(wanted);
+            if wanted != Shortcut::Off {
+                match screenshot::Hotkey::register(
+                    wanted,
+                    self.shots.options.clone(),
+                    self.shots.taken.0.clone(),
+                    ctx.clone(),
+                ) {
+                    Ok(hotkey) => self.shots.hotkey = Some(hotkey),
+                    Err(e) => self.shots.error = Some(e),
+                }
+            }
+        }
+        if region_changed {
+            self.register_region(region, ctx);
+        }
+        // Not while learning new buttons, which would take one.
+        let buttons = if self.shots.recording.is_some() {
+            screenshot::Buttons::OFF
+        } else {
+            self.settings.controller_shortcut
+        };
+        if self.shots.controller_started != Some(buttons) {
+            self.shots.controller = None;
+            self.shots.controller_started = Some(buttons);
+            if !buttons.is_off() {
+                self.shots.controller = screenshot::Controller::start(
+                    buttons,
+                    self.shots.options.clone(),
+                    self.shots.taken.0.clone(),
+                    ctx.clone(),
+                )
+                .ok();
+            }
+        }
+    }
+
+    /// Takes the controller buttons just recorded, or says none came.
+    fn receive_recording(&mut self) {
+        let Some(done) = self
+            .shots
+            .recording
+            .as_ref()
+            .and_then(screenshot::Recording::done)
+        else {
+            return;
+        };
+        self.shots.recording = None;
+        match done {
+            screenshot::Recorded::Buttons(buttons) => {
+                self.settings.controller_shortcut = buttons;
+                self.shots.record_note = None;
+            }
+            screenshot::Recorded::TimedOut => {
+                self.shots.record_note = Some(format!(
+                    "No buttons came in time. Check that the controller is connected, \
+                     then hold {} or {} buttons together and let go.",
+                    screenshot::Buttons::MIN,
+                    screenshot::Buttons::MAX
+                ));
+            }
+        }
+    }
+
+    /// A screenshot was saved: notes it, says so unless the note waits
+    /// for its conversion, and converts it.
+    fn on_shot(&mut self, shot: screenshot::Shot, in_front: bool, ctx: &egui::Context) {
+        let convert = !self.settings.save_folder_missing();
+        let note = saved_note(
+            &shot,
+            self.settings.after_shot,
+            self.settings.copy_kind,
+            convert,
+        );
+        self.shots
+            .titles
+            .insert(shot.path.clone(), note.title.clone());
+        let jxr = lexical(&shot.path);
+        self.shots.captured.insert(jxr.clone());
+        let saved = std::fs::metadata(&shot.path).and_then(|m| m.modified());
+        self.shots.last = Some(LastShot {
+            saved: saved.unwrap_or_else(|_| std::time::SystemTime::now()),
+            jxr,
+            made: None,
+        });
+        // Once converted, a note names the files made. In the
+        // background, one notification then says it all; in
+        // front, the toast says it's saved right away.
+        let later = convert && !note.warning && !in_front && self.tray.get().is_some();
+        if !later {
+            self.screenshot_note(note, in_front, ctx);
+        }
+        // A watch folder that holds it reports it already: the
+        // watch includes subfolders, such as a game's.
+        let watched = self
+            .watch
+            .watching()
+            .is_some_and(|w| w.folder.holds(&shot.path));
+        if !watched {
+            self.queue_convert(shot.path, ctx);
         }
     }
 
@@ -414,7 +440,7 @@ impl App {
     /// in front, else with a notification from the tray icon. Without
     /// one, the toast waits in the window and its taskbar button flashes.
     fn screenshot_note(&mut self, note: Note, in_front: bool, ctx: &egui::Context) {
-        match &self.tray {
+        match self.tray.get() {
             Some(tray) if !in_front => tray.notify(&note.title, &note.text),
             _ => {
                 let seconds = if note.warning {
@@ -425,7 +451,7 @@ impl App {
                     SAVED_TOAST_SECONDS
                 };
                 self.show_toast_for(note.toast, seconds, note.warning, ctx);
-                if !in_front && !self.hidden {
+                if !in_front && !self.in_tray() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
                         egui::UserAttentionType::Informational,
                     ));
@@ -458,7 +484,7 @@ impl App {
         if let Some(copied) = copied {
             text = format!("{text}\n{copied}");
         }
-        let in_front = !self.hidden && ctx.input(|i| i.focused);
+        let in_front = !self.in_tray() && ctx.input(|i| i.focused);
         let note = Note {
             toast: format!("{title}\n{text}"),
             title,
@@ -480,8 +506,8 @@ impl App {
     /// notification when its copy is too large for Discord, which the
     /// window offers to make smaller.
     pub(crate) fn shot_copied_note(&self, copied: &Copied, ctx: &egui::Context) {
-        let background = self.hidden || !ctx.input(|i| i.focused);
-        if let Some(tray) = &self.tray
+        let background = self.in_tray() || !ctx.input(|i| i.focused);
+        if let Some(tray) = self.tray.get()
             && self.batch.screenshots
             && background
             && copied.too_big.is_some()
@@ -568,7 +594,7 @@ impl App {
         let picture = match pasted {
             window::Pasted::Files(files) => {
                 self.add_paths(files);
-                self.settings_open = false;
+                self.page = Page::Main;
                 return;
             }
             window::Pasted::Picture => true,
@@ -603,7 +629,7 @@ impl App {
             _ => None,
         };
         if let Some(text) = text {
-            self.settings_open = false;
+            self.page = Page::Main;
             self.long_toast(text, ctx);
             return;
         }
@@ -650,18 +676,10 @@ impl App {
         settings_grid(ui, "screenshots", |ui| {
             theme::row_label(ui, "Shortcut");
             ui.vertical(|ui| {
-                let current = self.settings.screenshot_shortcut;
-                egui::ComboBox::from_id_salt("screenshot shortcut")
-                    .selected_text(current.label())
-                    .show_ui(ui, |ui| {
-                        for shortcut in Shortcut::ALL {
-                            ui.selectable_value(
-                                &mut self.settings.screenshot_shortcut,
-                                shortcut,
-                                shortcut.label(),
-                            );
-                        }
-                    });
+                let shortcut = &mut self.settings.screenshot_shortcut;
+                theme::dropdown(ui, "screenshot shortcut", shortcut, Shortcut::ALL, |s| {
+                    s.label().to_owned()
+                });
                 if let Some(error) = &self.shots.error {
                     ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
                 }
@@ -670,24 +688,15 @@ impl App {
 
             theme::row_label(ui, "Region shortcut");
             ui.vertical(|ui| {
-                let current = self.settings.region_shortcut;
+                let shortcut = &mut self.settings.region_shortcut;
                 theme::explained(
                     ui,
                     "Freezes the screen with the mouse pointer: drag a box to save that \
                      part, or click a window to save it. Escape cancels.",
                     |ui| {
-                        egui::ComboBox::from_id_salt("region shortcut")
-                            .selected_text(current.label())
-                            .show_ui(ui, |ui| {
-                                for shortcut in Shortcut::ALL {
-                                    ui.selectable_value(
-                                        &mut self.settings.region_shortcut,
-                                        shortcut,
-                                        shortcut.label(),
-                                    );
-                                }
-                            })
-                            .response
+                        theme::dropdown(ui, "region shortcut", shortcut, Shortcut::ALL, |s| {
+                            s.label().to_owned()
+                        })
                     },
                 );
                 if let Some(error) = &self.shots.region_error {
@@ -701,7 +710,7 @@ impl App {
             ui.end_row();
 
             theme::row_label(ui, "Capture");
-            let current = self.settings.screenshot_area;
+            let area = &mut self.settings.screenshot_area;
             theme::explained(
                 ui,
                 "Game window takes only the window in front, without the taskbar or \
@@ -709,24 +718,15 @@ impl App {
                  All screens takes every screen in one picture. The tray menu takes \
                  the whole screen it is on, or all screens.",
                 |ui| {
-                    egui::ComboBox::from_id_salt("screenshot area")
-                        .selected_text(current.label())
-                        .show_ui(ui, |ui| {
-                            for area in Area::ALL {
-                                ui.selectable_value(
-                                    &mut self.settings.screenshot_area,
-                                    area,
-                                    area.label(),
-                                );
-                            }
-                        })
-                        .response
+                    theme::dropdown(ui, "screenshot area", area, Area::ALL, |a| {
+                        a.label().to_owned()
+                    })
                 },
             );
             ui.end_row();
 
             theme::row_label(ui, "Wait");
-            let delay = self.settings.screenshot_delay;
+            let delay = &mut self.settings.screenshot_delay;
             let delay_label = |s: u8| match s {
                 0 => "No wait".to_owned(),
                 s => format!("{s} seconds"),
@@ -736,20 +736,7 @@ impl App {
                 "Wait this long after a shortcut, the controller, the camera button or \
                  the tray menu before taking the screenshot, e.g. to open a menu in the \
                  game first",
-                |ui| {
-                    egui::ComboBox::from_id_salt("screenshot delay")
-                        .selected_text(delay_label(delay))
-                        .show_ui(ui, |ui| {
-                            for s in DELAYS {
-                                ui.selectable_value(
-                                    &mut self.settings.screenshot_delay,
-                                    s,
-                                    delay_label(s),
-                                );
-                            }
-                        })
-                        .response
-                },
+                |ui| theme::dropdown(ui, "screenshot delay", delay, DELAYS, delay_label),
             );
             ui.end_row();
 
@@ -852,7 +839,7 @@ impl App {
         let summary = self.settings.screenshot_summary();
         let s = &mut self.settings;
         theme::row_label(ui, "Output");
-        let mut own = s.screenshot_mode.is_some();
+        let mut own = s.screenshot_output.is_some();
         let mut changed = false;
         ui.horizontal(|ui| {
             changed = theme::segmented(
@@ -872,28 +859,19 @@ impl App {
             );
         });
         if changed {
-            s.screenshot_mode = own.then(|| {
-                // Start from the output chosen for converting.
-                s.screenshot_hdr_format = s.hdr_format;
-                s.screenshot_sdr_format = s.sdr_format;
-                s.mode
-            });
+            // Starts from the output chosen for converting.
+            s.screenshot_output = own.then_some(s.output);
         }
         ui.end_row();
         // With its own output, the rows under this one show it.
-        if s.screenshot_mode.is_none() {
+        if s.screenshot_output.is_none() {
             ui.label("");
             ui.label(RichText::new(format!("Saves {summary}")).weak().size(12.0));
             ui.end_row();
         }
 
-        if let Some(mut mode) = s.screenshot_mode {
-            theme::row_label(ui, "Create");
-            if theme::segmented(ui, &mut mode, &MODE_CHOICES) {
-                s.screenshot_mode = Some(mode);
-            }
-            ui.end_row();
-            format_rows(ui, s, mode, OutputFor::Screenshots);
+        if let Some(output) = &mut s.screenshot_output {
+            output_rows(ui, output);
         }
     }
 
@@ -993,7 +971,7 @@ struct Note {
 /// 2026-12-06 00-45-28_hdr.jxl (HDR JPEG XL, 4.2 MB)", and that the JPEG
 /// XR originals are kept. Also whether something needs attention: an image
 /// that is only black.
-fn files_note(results: &[(PathBuf, hdrshot_core::Outputs)]) -> (String, bool) {
+fn files_note(results: &[(PathBuf, Outputs)]) -> (String, bool) {
     let mut lines = Vec::new();
     let mut black = false;
     for (_, outputs) in results {
@@ -1001,7 +979,7 @@ fn files_note(results: &[(PathBuf, hdrshot_core::Outputs)]) -> (String, bool) {
         for (path, hdr) in [(&outputs.hdr, true), (&outputs.sdr, false)] {
             let Some(path) = path else { continue };
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let kind = files::output_kind(path, hdr);
+            let kind = output_kind(path, hdr);
             match std::fs::metadata(path) {
                 Ok(meta) => lines.push(format!(
                     "{name} ({kind}, {})",
@@ -1040,7 +1018,7 @@ fn files_note(results: &[(PathBuf, hdrshot_core::Outputs)]) -> (String, bool) {
         });
     }
     if black {
-        lines.push(format!("Warning: {}.", files::BLACK_IMAGE));
+        lines.push(format!("Warning: {BLACK_IMAGE}."));
     }
     (lines.join("\n"), black)
 }
@@ -1055,7 +1033,7 @@ fn saved_note(shot: &screenshot::Shot, after: AfterShot, copy: CopyKind, convert
         Area::Screen if desktop => "Saved a screenshot of the whole screen".to_owned(),
         Area::All => "Saved a screenshot of all screens".to_owned(),
         _ if desktop => "Saved a screenshot of the desktop".to_owned(),
-        _ => format!("Saved a screenshot of {}", shot.game),
+        Area::Window | Area::Screen => format!("Saved a screenshot of {}", shot.game),
     };
     let next = match after {
         // It waits in the list, as converting needs that folder.
@@ -1167,8 +1145,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let hdr = dir.join("Game 2026-12-06 00-45-28_hdr.jxl");
         std::fs::write(&hdr, vec![0; 4_200_000]).unwrap();
-        let outputs = hdrshot_core::Outputs {
-            hdr: Some(hdr.clone()),
+        let outputs = Outputs {
+            hdr: Some(hdr),
             ..Default::default()
         };
         let input = dir.join("Game 2026-12-06 00-45-28.jxr");
@@ -1187,7 +1165,7 @@ mod tests {
              The original JPEG XR is kept, to convert it again later."
         );
         assert!(!warning);
-        let black = hdrshot_core::Outputs {
+        let black = Outputs {
             black: true,
             ..outputs
         };
@@ -1220,10 +1198,7 @@ mod tests {
     #[test]
     fn the_newest_image_made_stays_the_newest() {
         let now = std::time::SystemTime::now();
-        let old = (
-            now - std::time::Duration::from_secs(60),
-            PathBuf::from("old_hdr.png"),
-        );
+        let old = (now - Duration::from_secs(60), PathBuf::from("old_hdr.png"));
         let new = (now, PathBuf::from("new_hdr.png"));
         let mut newest = None;
         newer(&mut newest, old.clone());

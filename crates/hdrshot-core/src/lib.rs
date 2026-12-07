@@ -43,52 +43,193 @@ pub use input::{InputFormat, InputOptions, is_scan_input, is_supported};
 pub use jxl::write_hdr_jxl;
 pub use ultrahdr::write_ultra_hdr;
 
-/// Which PNG files to produce for each input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum OutputMode {
-    #[default]
+/// What is made for each input: the HDR image, the tone-mapped SDR image,
+/// or both, each in its format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum Output {
+    Hdr(HdrFormat),
+    Sdr(SdrFormat),
+    Both(HdrFormat, SdrFormat),
+}
+
+impl Default for Output {
+    fn default() -> Self {
+        Self::Hdr(HdrFormat::default())
+    }
+}
+
+impl Output {
+    /// The output of `hdr` and `sdr`; `None` if neither is made.
+    pub const fn new(hdr: Option<HdrFormat>, sdr: Option<SdrFormat>) -> Option<Self> {
+        match (hdr, sdr) {
+            (Some(hdr), Some(sdr)) => Some(Self::Both(hdr, sdr)),
+            (Some(hdr), None) => Some(Self::Hdr(hdr)),
+            (None, Some(sdr)) => Some(Self::Sdr(sdr)),
+            (None, None) => None,
+        }
+    }
+
+    pub const fn hdr(self) -> Option<HdrFormat> {
+        match self {
+            Self::Hdr(hdr) | Self::Both(hdr, _) => Some(hdr),
+            Self::Sdr(_) => None,
+        }
+    }
+
+    pub const fn sdr(self) -> Option<SdrFormat> {
+        match self {
+            Self::Sdr(sdr) | Self::Both(_, sdr) => Some(sdr),
+            Self::Hdr(_) => None,
+        }
+    }
+
+    pub const fn kind(self) -> OutputKind {
+        match self {
+            Self::Hdr(_) => OutputKind::Hdr,
+            Self::Sdr(_) => OutputKind::Sdr,
+            Self::Both(..) => OutputKind::Both,
+        }
+    }
+
+    /// `self` making `kind`, keeping its formats and taking the default
+    /// for a format it doesn't have.
+    #[must_use]
+    pub fn with_kind(self, kind: OutputKind) -> Self {
+        let (hdr, sdr) = (
+            self.hdr().unwrap_or_default(),
+            self.sdr().unwrap_or_default(),
+        );
+        match kind {
+            OutputKind::Hdr => Self::Hdr(hdr),
+            OutputKind::Sdr => Self::Sdr(sdr),
+            OutputKind::Both => Self::Both(hdr, sdr),
+        }
+    }
+
+    /// The HDR format, for changing it in place; `None` without one.
+    pub const fn hdr_mut(&mut self) -> Option<&mut HdrFormat> {
+        match self {
+            Self::Hdr(hdr) | Self::Both(hdr, _) => Some(hdr),
+            Self::Sdr(_) => None,
+        }
+    }
+
+    /// The SDR format, for changing it in place; `None` without one.
+    pub const fn sdr_mut(&mut self) -> Option<&mut SdrFormat> {
+        match self {
+            Self::Sdr(sdr) | Self::Both(_, sdr) => Some(sdr),
+            Self::Hdr(_) => None,
+        }
+    }
+
+    /// What it makes, e.g. "HDR PNG + SDR JPEG".
+    pub fn label(self) -> String {
+        let hdr = self.hdr().map(HdrFormat::label);
+        let sdr = self.sdr().map(|sdr| sdr.label().to_owned());
+        [hdr, sdr]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" + ")
+    }
+}
+
+/// Which images an [`Output`] makes, without their formats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputKind {
     Hdr,
     Sdr,
     Both,
 }
 
-impl OutputMode {
-    pub fn hdr(self) -> bool {
-        matches!(self, Self::Hdr | Self::Both)
-    }
+/// How many bits of PQ precision HDR PNG and JPEG XL files keep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum Precision {
+    /// 10 bits, what HDR10 displays show.
+    #[default]
+    TenBit,
+    /// All 16 bits: about twice the size for a difference nobody sees.
+    Full,
+}
 
-    pub fn sdr(self) -> bool {
-        matches!(self, Self::Sdr | Self::Both)
+impl Precision {
+    pub(crate) const fn bits(self) -> u32 {
+        match self {
+            Self::TenBit => encode::HDR_SIGNIFICANT_BITS,
+            Self::Full => 16,
+        }
     }
 }
 
-/// File format of the HDR output.
+/// Settings of HDR PNG files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct PngOptions {
+    pub precision: Precision,
+    /// Leave out the `cICP` and `mDCV` chunks, as the Discord copy does
+    /// (see [`for_discord`]), so Discord shows the file correctly. Windows
+    /// Photos and most HDR viewers then show it in SDR.
+    pub for_discord: bool,
+}
+
+/// File format of the HDR output, with the settings only it has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum HdrFormat {
     /// 16-bit PNG, lossless; shown in HDR by Windows Photos and browsers.
-    #[default]
-    Png,
+    Png(PngOptions),
     /// 10-bit AVIF, about a twentieth of the PNG's size.
-    Avif,
-    /// SDR JPEG with a gain map (Ultra HDR): SDR in every viewer, HDR in
-    /// those that read gain maps.
+    Avif(AvifOptions),
+    /// SDR JPEG with a gain map: SDR in every viewer, HDR in those that
+    /// read gain maps.
     UltraHdr,
-    /// Lossless JPEG XL: smaller than the PNG for games and photos, larger
-    /// for some desktop screenshots; shown in HDR by Chrome and viewers
-    /// with JPEG XL support.
-    Jxl,
+    /// Lossless JPEG XL.
+    Jxl(Precision),
+}
+
+impl Default for HdrFormat {
+    fn default() -> Self {
+        Self::Png(PngOptions::default())
+    }
 }
 
 impl HdrFormat {
-    pub const ALL: [Self; 4] = [Self::Png, Self::Avif, Self::UltraHdr, Self::Jxl];
+    /// Every format, with default settings.
+    pub const ALL: [Self; 4] = [
+        Self::Png(PngOptions {
+            precision: Precision::TenBit,
+            for_discord: false,
+        }),
+        Self::Avif(AvifOptions::DEFAULT),
+        Self::UltraHdr,
+        Self::Jxl(Precision::TenBit),
+    ];
+
+    /// Whether `self` and `other` are the same format, whatever their
+    /// settings.
+    pub const fn same_format(self, other: Self) -> bool {
+        self.index() == other.index()
+    }
+
+    /// Its place in [`Self::ALL`].
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Png(_) => 0,
+            Self::Avif(_) => 1,
+            Self::UltraHdr => 2,
+            Self::Jxl(_) => 3,
+        }
+    }
 
     /// Its name as the app and the docs show it, e.g. "JPEG XL".
-    pub fn name(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
-            Self::Png => "PNG",
-            Self::Avif => "AVIF",
+            Self::Png(_) => "PNG",
+            Self::Avif(_) => "AVIF",
             Self::UltraHdr => "Ultra HDR JPEG",
-            Self::Jxl => "JPEG XL",
+            Self::Jxl(_) => "JPEG XL",
         }
     }
 
@@ -96,22 +237,24 @@ impl HdrFormat {
     /// already.
     pub fn label(self) -> String {
         match self {
+            Self::Png(png) if png.for_discord => "HDR PNG for Discord".to_owned(),
             Self::UltraHdr => self.name().to_owned(),
-            other => format!("HDR {}", other.name()),
+            other @ (Self::Png(_) | Self::Avif(_) | Self::Jxl(_)) => {
+                format!("HDR {}", other.name())
+            }
         }
     }
 
-    /// Where a file in this format is shown in HDR, in one sentence, so
-    /// users can tell a viewer without support from a broken file. The
-    /// app's format choice, the command line's `--help` and the docs'
-    /// table use these same words (a test checks the docs).
-    pub fn shows_hdr_in(self) -> &'static str {
+    /// Where a file in this format is shown in HDR, in one sentence. The
+    /// app, `--help` and the docs' table use these words (a test checks
+    /// the docs).
+    pub const fn shows_hdr_in(self) -> &'static str {
         match self {
-            Self::Png => {
+            Self::Png(_) => {
                 "Shown in HDR by Windows Photos, Chrome, Edge and most HDR viewers. \
                  For Discord, use Copy for Discord."
             }
-            Self::Avif => {
+            Self::Avif(_) => {
                 "Shown in HDR by Chrome, Edge and Firefox. Discord shows it too \
                  bright, so Copy for Discord gives a PNG."
             }
@@ -119,59 +262,54 @@ impl HdrFormat {
                 "Shown in HDR by Chrome, Edge and Android, and in SDR by every \
                  other app."
             }
-            Self::Jxl => {
+            Self::Jxl(_) => {
                 "Shown in HDR by Chrome and viewers with JPEG XL HDR support. \
                  Discord can't show it."
             }
         }
     }
 
-    /// Whether files in this format are lossless, so there is no quality
-    /// to set.
-    pub fn lossless(self) -> bool {
-        matches!(self, Self::Png | Self::Jxl)
+    /// File extension, without the dot.
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Png(_) => "png",
+            Self::Avif(_) => "avif",
+            Self::UltraHdr => "jpg",
+            Self::Jxl(_) => "jxl",
+        }
     }
 
-    /// File extension, without the dot.
-    pub fn extension(self) -> &'static str {
+    /// The precision of a lossless format.
+    pub const fn precision(self) -> Option<Precision> {
         match self {
-            Self::Png => "png",
-            Self::Avif => "avif",
-            Self::UltraHdr => "jpg",
-            Self::Jxl => "jxl",
+            Self::Png(PngOptions { precision, .. }) | Self::Jxl(precision) => Some(precision),
+            Self::Avif(_) | Self::UltraHdr => None,
+        }
+    }
+
+    /// The settings of an HDR PNG made in place of this format, as for the
+    /// Discord copy.
+    pub const fn png(self) -> PngOptions {
+        match self {
+            Self::Png(png) => png,
+            Self::Jxl(precision) => PngOptions {
+                precision,
+                for_discord: false,
+            },
+            Self::Avif(_) | Self::UltraHdr => PngOptions {
+                precision: Precision::TenBit,
+                for_discord: false,
+            },
         }
     }
 }
 
-/// Settings for the HDR output.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct HdrOptions {
-    pub format: HdrFormat,
-    /// Encoder settings when [`Self::format`] is AVIF.
-    pub avif: AvifOptions,
-    /// Optional brightest luminance, in nits, to write. Brighter highlights
-    /// roll off smoothly up to this value. `None` (the default) keeps the
-    /// screenshot's brightness exactly and leaves fitting it to the display
-    /// to the viewer, as with the original JXR.
-    pub peak_nits: Option<f32>,
-    /// Write HDR PNGs without their `cICP` and `mDCV` chunks, as the
-    /// Discord copy is (see [`for_discord`]), so that Discord shows the
-    /// saved file itself correctly. Windows Photos and most HDR viewers
-    /// need `cICP` and show such a PNG in SDR. Other formats ignore it.
-    pub for_discord: bool,
-    /// Keep all 16 bits of PQ precision in HDR PNGs instead of 10, the
-    /// precision HDR10 displays show. The files are about twice as large
-    /// for a difference nobody sees. Other formats ignore it.
-    pub full_precision: bool,
-}
-
-/// Settings for the tone-mapped SDR output.
+/// Tone mapping of the SDR output.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SdrOptions {
     /// HDR luminance, in nits, that becomes SDR white. Defaults to 80,
-    /// scRGB 1.0, which is how Windows shows these screenshots as SDR. For
-    /// gain map photos, the default means the photo's own SDR white
-    /// ([`SdrOptions::for_image`]).
+    /// scRGB 1.0, which is how Windows shows these screenshots as SDR; for
+    /// gain map photos, the photo's own SDR white ([`Self::for_image`]).
     pub white_nits: f32,
     /// Luminance, in nits, that maps to the SDR maximum. `None` uses the
     /// image's 99.9th percentile, so a few tiny specular pixels don't
@@ -181,8 +319,8 @@ pub struct SdrOptions {
 
 impl SdrOptions {
     /// These options for `image`: the default white becomes the image's
-    /// own SDR white if it has one, so a phone photo's SDR output looks
-    /// like the photo's SDR version. Other whites are kept.
+    /// own SDR white if it has one.
+    #[must_use]
     pub fn for_image(&self, image: &ScRgbImage) -> Self {
         match image.sdr_white {
             Some(white) if self.white_nits == Self::default().white_nits => Self {
@@ -205,30 +343,41 @@ impl Default for SdrOptions {
 
 /// File format of the SDR output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum SdrFormat {
     /// 8-bit PNG, lossless.
     #[default]
     Png,
-    /// Baseline JPEG of the given quality (1 to 100), a fraction of the
-    /// PNG's size. Transparency is lost.
+    /// Baseline JPEG of the given quality (1 to 100). Transparency is lost.
     Jpeg { quality: u8 },
 }
 
 impl SdrFormat {
-    /// The JPEG quality used unless another is chosen.
     pub const DEFAULT_JPEG_QUALITY: u8 = 90;
+    pub const JPEG: Self = Self::Jpeg {
+        quality: Self::DEFAULT_JPEG_QUALITY,
+    };
 
     /// File extension, without the dot.
-    pub fn extension(self) -> &'static str {
+    pub const fn extension(self) -> &'static str {
         match self {
             Self::Png => "png",
             Self::Jpeg { .. } => "jpg",
+        }
+    }
+
+    /// What its files are called, e.g. "SDR JPEG".
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Png => "SDR PNG",
+            Self::Jpeg { .. } => "SDR JPEG",
         }
     }
 }
 
 /// What to do when an output file already exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Existing {
     /// Leave the existing file alone and don't write that output.
     #[default]
@@ -241,29 +390,41 @@ pub enum Existing {
 
 /// How output files are named.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Naming {
     /// File name without extension. `{name}` is replaced by the input's name
     /// without extension, `{type}` by `hdr` or `sdr`.
     pub pattern: String,
-    /// Put HDR and SDR PNGs into `hdr` and `sdr` subfolders.
+    /// Put HDR and SDR images into `hdr` and `sdr` subfolders.
     pub subfolders: bool,
+}
+
+/// Why a [`Naming`] can't name the outputs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum NamingError {
+    #[error("the name pattern needs {{name}}, or every file gets the same name")]
+    NoName,
+    #[error("the name pattern can't contain folders; use the output folder")]
+    Folder,
+    #[error("with both HDR and SDR images in one folder, the name pattern needs {{type}}")]
+    NoType,
 }
 
 impl Naming {
     pub const DEFAULT_PATTERN: &str = "{name}_{type}";
 
-    /// Why `self` can't name the outputs of `mode`, if it can't.
-    pub fn check(&self, mode: OutputMode) -> std::result::Result<(), String> {
+    pub fn check(&self, output: Output) -> std::result::Result<(), NamingError> {
         if !self.pattern.contains("{name}") {
-            return Err("the name pattern needs {name}, or every file gets the same name".into());
+            return Err(NamingError::NoName);
         }
         if self.pattern.contains(['/', '\\']) {
-            return Err("the name pattern can't contain folders; use the output folder".into());
+            return Err(NamingError::Folder);
         }
-        if mode == OutputMode::Both && !self.subfolders && !self.pattern.contains("{type}") {
-            return Err(
-                "with both HDR and SDR PNGs in one folder, the name pattern needs {type}".into(),
-            );
+        if matches!(output, Output::Both(..))
+            && !self.subfolders
+            && !self.pattern.contains("{type}")
+        {
+            return Err(NamingError::NoType);
         }
         Ok(())
     }
@@ -280,43 +441,42 @@ impl Default for Naming {
 
 #[derive(Debug, Clone)]
 pub struct ConvertOptions {
-    pub mode: OutputMode,
+    pub output: Output,
     pub input: InputOptions,
     /// Directory to write into; `None` writes next to the input file.
     pub output_dir: Option<PathBuf>,
     pub naming: Naming,
-    pub hdr: HdrOptions,
+    /// Brightest luminance, in nits, of the HDR output; brighter
+    /// highlights roll off smoothly up to it. `None` keeps the image's
+    /// brightness, as the original.
+    pub hdr_peak_nits: Option<f32>,
     pub sdr: SdrOptions,
-    pub sdr_format: SdrFormat,
-    /// Scale images taller than this down to this height, keeping the
-    /// aspect ratio. `None` (the default) keeps the source resolution.
+    /// Scale images taller than this down to this height. `None` keeps the
+    /// source resolution.
     pub max_height: Option<u32>,
     pub existing: Existing,
-    /// Give the PNGs the modified time of the JXR, so folders sorted by
-    /// date stay in capture order. On by default.
+    /// Give the outputs the modified time of the input, so folders sorted
+    /// by date stay in capture order.
     pub keep_date: bool,
     /// Inputs in a folder named [`ORIGINALS_FOLDER`] write their files to
-    /// the folder above it, when there is no `output_dir`: hdrshot's own
-    /// screenshots keep their JPEG XR there, so the folder users open holds
-    /// only the images they asked for. Off by default.
+    /// the folder above it, when there is no `output_dir`: screenshots keep
+    /// their JPEG XR there.
     pub originals_folder: bool,
 }
 
 /// The folder screenshots keep their JPEG XR originals in, inside the
-/// folder their converted images go to, with
-/// [`ConvertOptions::originals_folder`].
+/// folder their images go to.
 pub const ORIGINALS_FOLDER: &str = "originals";
 
 impl Default for ConvertOptions {
     fn default() -> Self {
         Self {
-            mode: OutputMode::default(),
+            output: Output::default(),
             input: InputOptions::default(),
             output_dir: None,
             naming: Naming::default(),
-            hdr: HdrOptions::default(),
+            hdr_peak_nits: None,
             sdr: SdrOptions::default(),
-            sdr_format: SdrFormat::default(),
             max_height: None,
             existing: Existing::default(),
             keep_date: true,
@@ -373,6 +533,15 @@ pub struct Outputs {
 }
 
 impl Outputs {
+    /// `path` as `existing` says, noting it as skipped if it's kept.
+    fn resolve(&mut self, path: PathBuf, existing: Existing) -> Option<PathBuf> {
+        let resolved = resolve_existing(path.clone(), existing);
+        if resolved.is_none() {
+            self.skipped.push(path);
+        }
+        resolved
+    }
+
     /// Whether every output asked for was written: at least one, and none
     /// left alone because it already existed. Only then may the input be
     /// removed, as `--trash-originals` does.
@@ -408,7 +577,7 @@ pub fn find_inputs(dir: &Path, recursive: bool) -> Vec<PathBuf> {
                 if recursive {
                     walk(&path, recursive, seen, out);
                 }
-            } else if input::is_scan_input(&path) {
+            } else if is_scan_input(&path) {
                 out.push(path);
             }
         }
@@ -437,6 +606,10 @@ pub fn output_paths(input: &Path, options: &ConvertOptions) -> Outputs {
         .unwrap_or_default();
     let stem = input.file_stem().unwrap_or_default().to_string_lossy();
     let naming = &options.naming;
+    #[expect(
+        clippy::literal_string_with_formatting_args,
+        reason = "naming placeholders"
+    )]
     let path = |kind: &str, extension: &str| {
         let name = naming
             .pattern
@@ -450,14 +623,8 @@ pub fn output_paths(input: &Path, options: &ConvertOptions) -> Outputs {
         dir.join(format!("{name}.{extension}"))
     };
     Outputs {
-        hdr: options
-            .mode
-            .hdr()
-            .then(|| path("hdr", options.hdr.format.extension())),
-        sdr: options
-            .mode
-            .sdr()
-            .then(|| path("sdr", options.sdr_format.extension())),
+        hdr: options.output.hdr().map(|f| path("hdr", f.extension())),
+        sdr: options.output.sdr().map(|f| path("sdr", f.extension())),
         ..Outputs::default()
     }
 }
@@ -496,6 +663,16 @@ pub fn output_conflicts(
 /// `path` spelled the same way whichever way it was given, as far as that
 /// can be told before it exists: absolute, and in lowercase where file
 /// names ignore case (Windows and macOS).
+/// The big-endian `u32` at `at` in `bytes`, if they reach that far.
+pub(crate) fn be_u32(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_be_bytes(*bytes.get(at..)?.first_chunk()?))
+}
+
+/// The big-endian `u64` at `at` in `bytes`, if they reach that far.
+pub(crate) fn be_u64(bytes: &[u8], at: usize) -> Option<u64> {
+    Some(u64::from_be_bytes(*bytes.get(at..)?.first_chunk()?))
+}
+
 fn file_key(path: &Path) -> PathBuf {
     let dir = match path.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir,
@@ -525,6 +702,7 @@ fn resolve_existing(path: PathBuf, existing: Existing) -> Option<PathBuf> {
         Existing::KeepBoth => {
             let stem = path.file_stem().unwrap_or_default().to_string_lossy();
             let ext = path.extension().unwrap_or_default().to_string_lossy();
+            #[expect(clippy::maybe_infinite_iter, reason = "a free name turns up")]
             (2..)
                 .map(|n| path.with_file_name(format!("{stem} ({n}).{ext}")))
                 .find(|candidate| !candidate.exists())
@@ -578,7 +756,9 @@ fn write_file(
         writer.flush()?;
         // Closed before the rename, which Windows needs.
         {
-            let file = writer.into_inner().map_err(|e| e.into_error())?;
+            let file = writer
+                .into_inner()
+                .map_err(std::io::IntoInnerError::into_error)?;
             if let Some(time) = modified {
                 file.set_modified(time)?;
             }
@@ -651,26 +831,23 @@ pub fn convert_bytes(bytes: &[u8], options: &ConvertOptions) -> Result<Converted
 /// `options.input`.
 pub fn convert_image(image: ScRgbImage, options: &ConvertOptions) -> Result<Converted> {
     let sdr_input = !image.hdr;
-    let make_hdr = options.mode.hdr() && !sdr_input;
-    let make_sdr = options.mode.sdr() || (options.mode.hdr() && sdr_input);
+    let (hdr, sdr) = made(options.output, sdr_input);
     let image = scale_down(image, options);
     let levels = light_levels(&image);
-    let mut converted = Converted {
+    let encode = |write: &dyn Fn(&mut Vec<u8>) -> Result<()>| {
+        let mut out = Vec::new();
+        write(&mut out).map(|()| out)
+    };
+    Ok(Converted {
+        hdr: hdr
+            .map(|f| encode(&|w| write_hdr(&image, &levels, f, options, w)))
+            .transpose()?,
+        sdr: sdr
+            .map(|f| encode(&|w| write_sdr(&image, &levels, f, options, w)))
+            .transpose()?,
         sdr_input,
         black: is_black(&levels),
-        ..Converted::default()
-    };
-    if make_hdr {
-        let mut out = Vec::new();
-        write_hdr(&image, &levels, options, &mut out)?;
-        converted.hdr = Some(out);
-    }
-    if make_sdr {
-        let mut out = Vec::new();
-        write_sdr(&image, &levels, options, &mut out)?;
-        converted.sdr = Some(out);
-    }
-    Ok(converted)
+    })
 }
 
 /// `image` scaled down to [`ConvertOptions::max_height`], if it is taller.
@@ -684,29 +861,40 @@ fn scale_down(image: ScRgbImage, options: &ConvertOptions) -> ScRgbImage {
     }
 }
 
-/// Encodes the HDR output of `image` in the format `options` ask for.
-fn write_hdr(
-    image: &ScRgbImage,
-    levels: &LightLevels,
-    options: &ConvertOptions,
-    w: impl Write,
-) -> Result<()> {
-    match options.hdr.format {
-        HdrFormat::Png => write_hdr_png(image, levels, &options.hdr, &options.sdr, w),
-        HdrFormat::Avif => write_hdr_avif(image, &options.hdr, &options.hdr.avif, w),
-        HdrFormat::UltraHdr => write_ultra_hdr(image, levels, &options.hdr, &options.sdr, w),
-        HdrFormat::Jxl => write_hdr_jxl(image, &options.hdr, w),
+/// The formats made for an image: an SDR original gets the SDR image in
+/// place of the HDR one, as an HDR file would only hold the SDR picture.
+const fn made(output: Output, sdr_input: bool) -> (Option<HdrFormat>, Option<SdrFormat>) {
+    match (output, sdr_input) {
+        (output, false) => (output.hdr(), output.sdr()),
+        (Output::Hdr(_), true) => (None, Some(SdrFormat::Png)),
+        (Output::Sdr(sdr) | Output::Both(_, sdr), true) => (None, Some(sdr)),
     }
 }
 
-/// Encodes the SDR output of `image` in the format `options` ask for.
-fn write_sdr(
+fn write_hdr(
     image: &ScRgbImage,
     levels: &LightLevels,
+    format: HdrFormat,
     options: &ConvertOptions,
     w: impl Write,
 ) -> Result<()> {
-    match options.sdr_format {
+    let peak = options.hdr_peak_nits;
+    match format {
+        HdrFormat::Png(png) => write_hdr_png(image, levels, png, peak, &options.sdr, w),
+        HdrFormat::Avif(avif) => write_hdr_avif(image, peak, &avif, w),
+        HdrFormat::UltraHdr => write_ultra_hdr(image, levels, peak, &options.sdr, w),
+        HdrFormat::Jxl(precision) => write_hdr_jxl(image, peak, precision, w),
+    }
+}
+
+fn write_sdr(
+    image: &ScRgbImage,
+    levels: &LightLevels,
+    format: SdrFormat,
+    options: &ConvertOptions,
+    w: impl Write,
+) -> Result<()> {
+    match format {
         SdrFormat::Png => write_sdr_png(image, levels, &options.sdr, w),
         SdrFormat::Jpeg { quality } => write_sdr_jpeg(image, levels, &options.sdr, quality, w),
     }
@@ -725,14 +913,15 @@ pub fn convert_file_with_discord_png(
     input: &Path,
     options: &ConvertOptions,
 ) -> Result<(Outputs, Option<Vec<u8>>)> {
-    convert(input, options, options.hdr.format != HdrFormat::Png)
+    convert(
+        input,
+        options,
+        !matches!(options.output.hdr(), Some(HdrFormat::Png(_))),
+    )
 }
 
-fn convert(
-    input: &Path,
-    options: &ConvertOptions,
-    discord_png: bool,
-) -> Result<(Outputs, Option<Vec<u8>>)> {
+/// Where `input`'s outputs go, minus those that exist and are kept.
+fn planned_outputs(input: &Path, options: &ConvertOptions) -> Result<Outputs> {
     let planned = output_paths(input, options);
     for path in [&planned.hdr, &planned.sdr].into_iter().flatten() {
         if same_file(path, input) {
@@ -740,17 +929,21 @@ fn convert(
         }
     }
     let mut outputs = Outputs::default();
-    for (planned, resolved) in [
-        (planned.hdr, &mut outputs.hdr),
-        (planned.sdr, &mut outputs.sdr),
-    ] {
-        if let Some(path) = planned {
-            *resolved = resolve_existing(path.clone(), options.existing);
-            if resolved.is_none() {
-                outputs.skipped.push(path);
-            }
-        }
-    }
+    outputs.hdr = planned
+        .hdr
+        .and_then(|path| outputs.resolve(path, options.existing));
+    outputs.sdr = planned
+        .sdr
+        .and_then(|path| outputs.resolve(path, options.existing));
+    Ok(outputs)
+}
+
+fn convert(
+    input: &Path,
+    options: &ConvertOptions,
+    discord_png: bool,
+) -> Result<(Outputs, Option<Vec<u8>>)> {
+    let mut outputs = planned_outputs(input, options)?;
     if outputs.hdr.is_none() && outputs.sdr.is_none() {
         return Ok((outputs, None));
     }
@@ -765,23 +958,15 @@ fn convert(
     drop(bytes);
     if !image.hdr {
         outputs.sdr_input = true;
-        if outputs.hdr.take().is_some() && !options.mode.sdr() {
+        if outputs.hdr.take().is_some() && options.output.sdr().is_none() {
             // HDR only was asked for: make the SDR PNG instead of nothing.
-            let sdr = output_paths(
-                input,
-                &ConvertOptions {
-                    mode: OutputMode::Sdr,
-                    ..options.clone()
-                },
-            )
-            .sdr;
-            outputs.sdr = sdr.and_then(|path| {
-                let resolved = resolve_existing(path.clone(), options.existing);
-                if resolved.is_none() {
-                    outputs.skipped.push(path);
-                }
-                resolved
-            });
+            let sdr_png = ConvertOptions {
+                output: Output::Sdr(SdrFormat::Png),
+                ..options.clone()
+            };
+            outputs.sdr = output_paths(input, &sdr_png)
+                .sdr
+                .and_then(|path| outputs.resolve(path, options.existing));
         }
         if outputs.sdr.is_none() {
             return Ok((outputs, None));
@@ -795,18 +980,24 @@ fn convert(
             std::fs::create_dir_all(dir)?;
         }
     }
-    if let Some(path) = &outputs.hdr {
-        write_file(path, modified, |w| write_hdr(&image, &levels, options, w))?;
+    let (hdr, sdr) = made(options.output, outputs.sdr_input);
+    if let (Some(path), Some(format)) = (&outputs.hdr, hdr) {
+        write_file(path, modified, |w| {
+            write_hdr(&image, &levels, format, options, w)
+        })?;
     }
-    if let Some(path) = &outputs.sdr {
-        write_file(path, modified, |w| write_sdr(&image, &levels, options, w))?;
+    if let (Some(path), Some(format)) = (&outputs.sdr, sdr) {
+        write_file(path, modified, |w| {
+            write_sdr(&image, &levels, format, options, w)
+        })?;
     }
     for path in [&outputs.hdr, &outputs.sdr].into_iter().flatten() {
         check_written(path)?;
     }
-    let discord = if discord_png && outputs.hdr.is_some() {
+    let discord = if let (true, Some(_), Some(format)) = (discord_png, &outputs.hdr, hdr) {
         let mut png = Vec::new();
-        write_hdr_png(&image, &levels, &options.hdr, &options.sdr, &mut png)?;
+        let peak = options.hdr_peak_nits;
+        write_hdr_png(&image, &levels, format.png(), peak, &options.sdr, &mut png)?;
         Some(for_discord(&png))
     } else {
         None
@@ -844,6 +1035,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    const BOTH: Output = Output::Both(HdrFormat::ALL[0], SdrFormat::Png);
     use super::*;
 
     #[test]
@@ -898,7 +1090,7 @@ mod tests {
         assert_eq!(out.hdr, Some(PathBuf::from("shots/game_hdr.png")));
         assert_eq!(out.sdr, None);
         let opts = ConvertOptions {
-            mode: OutputMode::Both,
+            output: BOTH,
             ..Default::default()
         };
         let out = output_paths(Path::new("shots/game.jxr"), &opts);
@@ -935,7 +1127,7 @@ mod tests {
     fn output_paths_follow_naming() {
         let both = |pattern: &str, subfolders| {
             let opts = ConvertOptions {
-                mode: OutputMode::Both,
+                output: BOTH,
                 naming: Naming {
                     pattern: pattern.into(),
                     subfolders,
@@ -961,26 +1153,22 @@ mod tests {
             pattern: pattern.into(),
             subfolders,
         };
-        assert!(Naming::default().check(OutputMode::Both).is_ok());
-        assert!(naming("{name}", false).check(OutputMode::Hdr).is_ok());
-        assert!(naming("{name}", true).check(OutputMode::Both).is_ok());
-        assert!(naming("{name}", false).check(OutputMode::Both).is_err());
+        assert!(Naming::default().check(BOTH).is_ok());
+        assert!(naming("{name}", false).check(Output::default()).is_ok());
+        assert!(naming("{name}", true).check(BOTH).is_ok());
+        assert!(naming("{name}", false).check(BOTH).is_err());
+        assert!(naming("shot_{type}", false).check(BOTH).is_err());
         assert!(
-            naming("shot_{type}", false)
-                .check(OutputMode::Both)
+            naming("out/{name}", false)
+                .check(Output::Sdr(SdrFormat::Png))
                 .is_err()
         );
-        assert!(naming("out/{name}", false).check(OutputMode::Sdr).is_err());
     }
 
     #[test]
     fn hdr_extension_follows_format() {
         let opts = ConvertOptions {
-            mode: OutputMode::Both,
-            hdr: HdrOptions {
-                format: HdrFormat::Avif,
-                ..Default::default()
-            },
+            output: Output::Both(HdrFormat::ALL[1], SdrFormat::Png),
             ..Default::default()
         };
         let out = output_paths(Path::new("shots/game.jxr"), &opts);
@@ -991,7 +1179,7 @@ mod tests {
     #[test]
     fn output_paths_respects_mode_and_dir() {
         let opts = ConvertOptions {
-            mode: OutputMode::Sdr,
+            output: Output::Sdr(SdrFormat::Png),
             output_dir: Some(PathBuf::from("out")),
             ..Default::default()
         };
@@ -1036,18 +1224,14 @@ mod tests {
             "/tests/fixtures/hdr64.jxr"
         ));
         for (format, expected) in [
-            (HdrFormat::Png, false),
-            (HdrFormat::Avif, true),
-            (HdrFormat::UltraHdr, true),
-            (HdrFormat::Jxl, true),
+            (HdrFormat::ALL[0], false),
+            (HdrFormat::ALL[1], true),
+            (HdrFormat::ALL[2], true),
+            (HdrFormat::ALL[3], true),
         ] {
             let options = ConvertOptions {
-                mode: OutputMode::Hdr,
-                output_dir: Some(temp_dir(&format!("discord-{format:?}"))),
-                hdr: HdrOptions {
-                    format,
-                    ..Default::default()
-                },
+                output: Output::Hdr(format),
+                output_dir: Some(temp_dir(&format!("discord-{}", format.extension()))),
                 ..Default::default()
             };
             let (outputs, png) = convert_file_with_discord_png(fixture, &options).unwrap();
@@ -1067,11 +1251,8 @@ mod tests {
         std::fs::copy(fixtures.join("hdr64.jxr"), dir.join("shot.jxr")).unwrap();
         std::fs::copy(fixtures.join("pq_gradient.jxl"), dir.join("export.jxl")).unwrap();
         let options = ConvertOptions {
-            mode: OutputMode::Hdr,
-            hdr: HdrOptions {
-                format: HdrFormat::Jxl,
-                ..Default::default()
-            },
+            output: Output::Hdr(HdrFormat::ALL[3]),
+
             ..Default::default()
         };
         let outputs = convert_file(&dir.join("shot.jxr"), &options).unwrap();
@@ -1088,7 +1269,7 @@ mod tests {
         let input = dir.join("shot.png");
         std::fs::write(&input, b"png").unwrap();
         let options = ConvertOptions {
-            mode: OutputMode::Hdr,
+            output: Output::default(),
             naming: Naming {
                 pattern: "{name}".into(),
                 subfolders: false,
@@ -1145,7 +1326,7 @@ mod tests {
         );
         // SDR only: the SDR PNG is what clashes.
         let sdr = ConvertOptions {
-            mode: OutputMode::Sdr,
+            output: Output::Sdr(SdrFormat::Png),
             ..into("out")
         };
         assert_eq!(

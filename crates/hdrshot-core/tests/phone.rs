@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests fail loudly")]
 //! Phone HDR photos: gain map JPEGs and HEICs. See `fixtures/SOURCES.md`.
 //!
 //! The expected brightness comes from an independent reference: the files
@@ -7,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use hdrshot_core::{
-    ConvertOptions, HdrFormat, HdrOptions, InputFormat, InputOptions, OutputMode, ScRgbImage,
+    ConvertOptions, HdrFormat, InputFormat, InputOptions, Output, ScRgbImage, SdrFormat,
     SdrOptions, convert_bytes, find_inputs, input,
 };
 
@@ -95,7 +96,7 @@ fn sdr_output_keeps_the_photo_white() {
     // screenshots, so it is about as bright as the photo's own SDR picture.
     let bytes = std::fs::read(fixture("apple_gainmap_new.jpg")).unwrap();
     let options = ConvertOptions {
-        mode: OutputMode::Sdr,
+        output: Output::Sdr(SdrFormat::Png),
         ..Default::default()
     };
     let sdr = convert_bytes(&bytes, &options).unwrap().sdr.unwrap();
@@ -121,11 +122,7 @@ fn ultra_hdr_from_hdrshot_reads_back() {
         .collect();
     let source = ScRgbImage::new(64, 32, pixels);
     let options = ConvertOptions {
-        mode: OutputMode::Hdr,
-        hdr: HdrOptions {
-            format: HdrFormat::UltraHdr,
-            ..Default::default()
-        },
+        output: Output::Hdr(HdrFormat::UltraHdr),
         ..Default::default()
     };
     let jpeg = hdrshot_core::convert_image(source.clone(), &options)
@@ -168,7 +165,7 @@ fn folder_scan_takes_phone_photos_but_not_plain_or_own_jpegs() {
         hdrshot_core::write_ultra_hdr(
             &image,
             &hdrshot_core::light_levels(&image),
-            &HdrOptions::default(),
+            None,
             &SdrOptions::default(),
             &mut out,
         )
@@ -209,7 +206,7 @@ fn exif_orientation_turns_the_photo_upright() {
     // value 1. Make it 6, "turn clockwise".
     let entry = b"\x12\x01\x03\x00\x01\x00\x00\x00\x01\x00";
     let at = bytes.windows(entry.len()).position(|w| w == entry).unwrap();
-    let mut turned = bytes.clone();
+    let mut turned = bytes;
     turned[at + 8] = 6;
     let image = input::decode(&turned, &InputOptions::default()).unwrap();
     let (w, h) = (upright.width as usize, upright.height as usize);

@@ -224,11 +224,10 @@ unsafe fn copy_planes(pic: &Dav1dPicture) -> Result<Planes> {
     let color = pic
         .seq_hdr
         // SAFETY: the sequence header lives as long as the picture.
-        .map(|h| unsafe {
+        .map_or((2, 2, 2, false), |h| unsafe {
             let h = h.as_ref();
             (h.pri as u8, h.trc as u8, h.mtrx as u8, h.color_range != 0)
-        })
-        .unwrap_or((2, 2, 2, false));
+        });
     let mut planes = Planes {
         width,
         height,

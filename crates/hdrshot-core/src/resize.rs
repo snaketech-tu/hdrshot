@@ -129,7 +129,9 @@ fn weights(src: usize, dst: usize) -> Vec<(usize, Vec<f32>)> {
                 .collect();
             let total: f64 = w.iter().sum();
             if total > 0.0 {
-                w.iter_mut().for_each(|v| *v /= total);
+                for v in &mut w {
+                    *v /= total;
+                }
             }
             (first, w.into_iter().map(|v| v as f32).collect())
         })

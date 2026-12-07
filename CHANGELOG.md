@@ -116,6 +116,18 @@
 
 ### Changed
 
+- All settings start from their defaults once after this update: they are
+  saved in a new, simpler form, and older settings are not converted.
+- Switching the HDR or SDR format starts that format's own options (such as
+  AVIF quality or PNG precision) from their defaults.
+- An SDR input converted with an HDR-only output always gives an SDR PNG;
+  before, it used the SDR format picked last time (PNG or JPEG).
+- `--diagnostics` lists the options given by their long names.
+- Inside, the code is checked by much stricter lint rules (Clippy pedantic
+  and nursery, no `unwrap`, length and nesting limits), and the app's
+  background work reports to it through one channel. Files made are
+  byte-for-byte the same as before.
+
 - A screenshot's JPEG XR file now goes to the Recycle Bin once all its
   images are written, so only the formats you chose take space; it stays
   when converting fails, and with **Keep the JPEG XR originals**. Only

@@ -69,7 +69,7 @@ const CICP: [u8; 4] = [9, 16, 0, 1];
 pub fn pq_sdr_fallback_profile(white_nits: f32, peak_nits: f32) -> Vec<u8> {
     let curve = ToneCurve::new(peak_nits.max(white_nits) / white_nits);
     let colorants = adapted_colorants();
-    let a2b0 = lut16(&colorants, &curve, white_nits);
+    let a2b0 = lut16(&colorants, curve, white_nits);
     let tags: Vec<([u8; 4], Vec<u8>)> = vec![
         (*b"desc", mluc(PROFILE_NAME)),
         (*b"cprt", mluc("No copyright, use freely")),
@@ -140,7 +140,7 @@ pub fn pq_sdr_fallback_profile(white_nits: f32, peak_nits: f32) -> Vec<u8> {
 
 /// `lut16Type` mapping PQ BT.2020 RGB to PCS XYZ with the hue-preserving
 /// SDR roll-off of [`crate::color::tone_map_sdr`].
-fn lut16(colorants: &[[f64; 3]; 3], curve: &ToneCurve, white_nits: f32) -> Vec<u8> {
+fn lut16(colorants: &[[f64; 3]; 3], curve: ToneCurve, white_nits: f32) -> Vec<u8> {
     let mut out = b"mft2\0\0\0\0".to_vec();
     out.extend_from_slice(&[3, 3, CLUT_POINTS as u8, 0]);
     // Identity matrix (only used with XYZ input).
@@ -158,7 +158,7 @@ fn lut16(colorants: &[[f64; 3]; 3], curve: &ToneCurve, white_nits: f32) -> Vec<u
     for r in 0..CLUT_POINTS {
         for g in 0..CLUT_POINTS {
             for b in 0..CLUT_POINTS {
-                let rgb = tone_map_sdr([node(r), node(g), node(b)], 1.0, curve);
+                let rgb = tone_map_sdr([node(r), node(g), node(b)], 1.0, &curve);
                 for row in colorants_rows(colorants) {
                     let xyz: f64 = (0..3).map(|k| row[k] * f64::from(rgb[k])).sum();
                     let v = (xyz.max(0.0) / PCS_XYZ_MAX).min(1.0).powf(1.0 / LUT_GAMMA);

@@ -20,10 +20,11 @@ use crate::decode::ScRgbImage;
 use crate::encode::{
     BT2020_PRIMARIES_XY, HdrTransform, MASTERING_MIN_NITS, to_clli_units, xy_units,
 };
-use crate::{Error, HdrOptions, Result};
+use crate::{Error, Result};
 
 /// Settings for the AVIF output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AvifOptions {
     /// 1 to 100; higher is closer to the original and larger.
     pub quality: u8,
@@ -35,15 +36,19 @@ pub struct AvifOptions {
     pub full_color: bool,
 }
 
+impl AvifOptions {
+    pub const DEFAULT: Self = Self {
+        quality: 90,
+        // Speeds below 8 take much longer for no smaller file on
+        // screenshots; 10 is twice as fast again but 15% larger.
+        speed: 8,
+        full_color: true,
+    };
+}
+
 impl Default for AvifOptions {
     fn default() -> Self {
-        Self {
-            quality: 90,
-            // Speeds below 8 take much longer for no smaller file on
-            // screenshots; 10 is twice as fast again but 15% larger.
-            speed: 8,
-            full_color: true,
-        }
+        Self::DEFAULT
     }
 }
 
@@ -57,12 +62,12 @@ const MAX_CODE: f32 = 1023.0;
 /// Writes `image` as an HDR AVIF.
 pub fn write_hdr_avif<W: Write>(
     image: &ScRgbImage,
-    hdr: &HdrOptions,
+    peak_nits: Option<f32>,
     avif: &AvifOptions,
     mut out: W,
 ) -> Result<()> {
     let (width, height) = (image.width as usize, image.height as usize);
-    let transform = HdrTransform::new(image, hdr);
+    let transform = HdrTransform::new(image, peak_nits);
 
     // Full-resolution Y in 0..1 and Cb, Cr in -0.5..0.5, from the
     // PQ-encoded BT.2020 RGB.
@@ -89,7 +94,7 @@ pub fn write_hdr_avif<W: Write>(
     } else {
         ChromaSampling::Cs420
     };
-    let color = encode_av1(width, height, chroma, avif, true, |frame| {
+    let color = encode_av1(width, height, chroma, *avif, true, |frame| {
         fill_color(frame, &ycbcr, width, height, avif.full_color);
     })?;
     drop(ycbcr);
@@ -98,7 +103,7 @@ pub fn write_hdr_avif<W: Write>(
             width,
             height,
             ChromaSampling::Cs400,
-            avif,
+            *avif,
             false,
             |frame| {
                 let mut plane = frame.planes[0].mut_slice(Default::default());
@@ -181,18 +186,30 @@ fn fill_color(
         } else {
             for (cy, row) in rows.rows_iter_mut().take(height.div_ceil(2)).enumerate() {
                 for (cx, o) in row.iter_mut().take(width.div_ceil(2)).enumerate() {
-                    let (mut sum, mut n) = (0.0, 0.0);
-                    for y in 2 * cy..(2 * cy + 2).min(height) {
-                        for x in 2 * cx..(2 * cx + 2).min(width) {
-                            sum += ycbcr[y * width + x][c];
-                            n += 1.0;
-                        }
-                    }
-                    *o = to_chroma_code(sum / n);
+                    *o = to_chroma_code(block_mean(ycbcr, width, height, (cx, cy), c));
                 }
             }
         }
     }
+}
+
+/// The mean of channel `c` over the 2×2 block at `(cx, cy)` in half
+/// resolution, fewer pixels at the right and bottom edges.
+fn block_mean(
+    ycbcr: &[[f32; 3]],
+    width: usize,
+    height: usize,
+    (cx, cy): (usize, usize),
+    c: usize,
+) -> f32 {
+    let (mut sum, mut n) = (0.0, 0.0);
+    for y in 2 * cy..(2 * cy + 2).min(height) {
+        for x in 2 * cx..(2 * cx + 2).min(width) {
+            sum += ycbcr[y * width + x][c];
+            n += 1.0;
+        }
+    }
+    sum / n
 }
 
 /// Maps quality 1..100 to an AV1 quantizer 0..255, the same curve `ravif`
@@ -214,7 +231,7 @@ fn encode_av1(
     width: usize,
     height: usize,
     chroma: ChromaSampling,
-    options: &AvifOptions,
+    options: AvifOptions,
     color: bool,
     fill: impl FnOnce(&mut Frame<u16>),
 ) -> Result<Vec<u8>> {
@@ -272,7 +289,7 @@ fn encode_error(message: String) -> Error {
 mod tests {
     use super::*;
 
-    fn find_box<'a>(file: &'a [u8], name: &[u8; 4]) -> Option<&'a [u8]> {
+    fn find_box(file: &[u8], name: [u8; 4]) -> Option<&[u8]> {
         let at = file.windows(4).position(|w| w == name)?;
         let size = u32::from_be_bytes(file[at - 4..at].try_into().unwrap()) as usize;
         file.get(at + 4..at - 4 + size)
@@ -293,16 +310,16 @@ mod tests {
                 speed: 10,
                 ..Default::default()
             };
-            write_hdr_avif(&image, &HdrOptions::default(), &options, &mut file).unwrap();
+            write_hdr_avif(&image, None, &options, &mut file).unwrap();
             assert_eq!(&file[4..12], b"ftypavif");
             // nclx: primaries 9, transfer 16, matrix 9, full range.
-            let colr = find_box(&file, b"colr").unwrap();
+            let colr = find_box(&file, *b"colr").unwrap();
             assert_eq!(&colr[..4], b"nclx");
             assert_eq!(&colr[4..11], &[0, 9, 0, 16, 0, 9, 0x80]);
-            let clli = find_box(&file, b"clli").unwrap();
+            let clli = find_box(&file, *b"clli").unwrap();
             let max_cll = u16::from_be_bytes([clli[0], clli[1]]);
             assert!((max_cll as i32 - 1008).abs() <= 10, "{max_cll}");
-            assert!(find_box(&file, b"mdcv").is_some());
+            assert!(find_box(&file, *b"mdcv").is_some());
             // The alpha plane is its own item.
             assert!(
                 file.windows(28)

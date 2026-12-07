@@ -1,10 +1,11 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests fail loudly")]
 //! What `convert_file` does with outputs that already exist, and with the
 //! capture date.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use hdrshot_core::{ConvertOptions, Existing, OutputMode, convert_file};
+use hdrshot_core::{ConvertOptions, Existing, HdrFormat, Output, SdrFormat, convert_file};
 
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/hdr64.jxr");
 
@@ -29,7 +30,7 @@ fn setup(name: &str) -> (PathBuf, PathBuf, SystemTime) {
 
 fn options(existing: Existing) -> ConvertOptions {
     ConvertOptions {
-        mode: OutputMode::Hdr,
+        output: Output::default(),
         existing,
         ..Default::default()
     }
@@ -43,7 +44,7 @@ fn modified(path: &Path) -> SystemTime {
 fn keeps_capture_date_by_default() {
     let (dir, input, captured) = setup("date");
     let both = ConvertOptions {
-        mode: OutputMode::Both,
+        output: Output::Both(HdrFormat::default(), SdrFormat::Png),
         ..Default::default()
     };
     let outputs = convert_file(&input, &both).unwrap();
@@ -85,7 +86,7 @@ fn skip_writes_only_the_missing_output() {
     let outputs = convert_file(
         &input,
         &ConvertOptions {
-            mode: OutputMode::Both,
+            output: Output::Both(HdrFormat::default(), SdrFormat::Png),
             ..options(Existing::Skip)
         },
     )

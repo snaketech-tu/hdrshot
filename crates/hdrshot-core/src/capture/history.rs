@@ -14,7 +14,7 @@ use super::Taken;
 pub const MAX: usize = 20;
 
 /// One screenshot attempt.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
     pub when: SystemTime,
     /// "shortcut" (also the camera button and the tray) or "region".
@@ -29,7 +29,7 @@ static RECORDS: Mutex<VecDeque<Record>> = Mutex::new(VecDeque::new());
 static BLACK_RETRIES: AtomicU32 = AtomicU32::new(0);
 
 /// Notes that a capture came back only black and is taken again.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "used by the Windows capture"))]
 pub(crate) fn black_retry() {
     BLACK_RETRIES.fetch_add(1, Ordering::Relaxed);
 }
@@ -58,7 +58,9 @@ pub(crate) fn add(how: &'static str, taken: &Taken) {
         outcome,
         black_retries: BLACK_RETRIES.swap(0, Ordering::Relaxed),
     };
-    let mut records = RECORDS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut records = RECORDS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if records.len() == MAX {
         records.pop_front();
     }
@@ -67,7 +69,9 @@ pub(crate) fn add(how: &'static str, taken: &Taken) {
 
 /// The screenshots remembered, oldest first.
 pub fn records() -> Vec<Record> {
-    let records = RECORDS.lock().unwrap_or_else(|e| e.into_inner());
+    let records = RECORDS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     records.iter().cloned().collect()
 }
 
@@ -97,7 +101,9 @@ mod tests {
 
     #[test]
     fn a_cancelled_screenshot_leaves_no_retries() {
-        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         black_retry();
         cancelled();
         add("region", &Err("next".into()));
@@ -106,7 +112,9 @@ mod tests {
 
     #[test]
     fn keeps_the_last_screenshots() {
-        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for i in 0..MAX + 3 {
             if i == MAX + 2 {
                 black_retry();

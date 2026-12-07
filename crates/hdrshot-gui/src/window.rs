@@ -128,6 +128,10 @@ pub fn run<A: App>(
         let _ = proxy.send_event(Repaint(Instant::now() + info.delay));
     });
     let app = make_app(&ctx);
+    #[expect(
+        clippy::expect_used,
+        reason = "softbuffer supports every platform winit runs on"
+    )]
     let softbuffer = softbuffer::Context::new(event_loop.owned_display_handle())
         .expect("softbuffer supports every platform winit runs on");
     let mut runner = Runner {
@@ -413,6 +417,7 @@ impl<A: App> ApplicationHandler<Repaint> for Runner<A> {
         self.schedule(when);
     }
 
+    #[expect(clippy::wildcard_enum_match_arm, reason = "every other winit event")]
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         let Some(running) = &mut self.running else {
             return;
@@ -507,6 +512,6 @@ fn is_paste(event: &WindowEvent, modifiers: winit::keyboard::ModifiersState) -> 
         && match &event.logical_key {
             Key::Character(c) => command && c.eq_ignore_ascii_case("v"),
             Key::Named(NamedKey::Paste) => true,
-            _ => false,
+            Key::Named(_) | Key::Unidentified(_) | Key::Dead(_) => false,
         }
 }

@@ -24,7 +24,7 @@ pub(crate) struct Hotkey {
 
 impl Hotkey {
     /// Registers `shortcut`; fails when another app has it already.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
     pub(crate) fn register(
         shortcut: Shortcut,
         options: Arc<Mutex<Options>>,
@@ -36,7 +36,7 @@ impl Hotkey {
             if crate::region::showing() {
                 return;
             }
-            let options = options.lock().map(|o| o.clone()).unwrap_or_default();
+            let options = options.lock().map_or_default(|o| o.clone());
             let outcome = hdrshot_core::capture::take(Target::Foreground, &options);
             if taken.send(outcome).is_ok() {
                 ctx.request_repaint();
@@ -47,7 +47,7 @@ impl Hotkey {
 
     /// Registers `shortcut` for region screenshots: each press freezes the
     /// screen for the user to drag a box on (see `region`).
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
     pub(crate) fn register_region(
         shortcut: Shortcut,
         options: Arc<Mutex<Options>>,
@@ -55,7 +55,7 @@ impl Hotkey {
         ctx: egui::Context,
     ) -> Result<Self, String> {
         CoreHotkey::register(shortcut, HotkeyKind::Region, move || {
-            let options = options.lock().map(|o| o.clone()).unwrap_or_default();
+            let options = options.lock().map_or_default(|o| o.clone());
             // Nothing to send when the user cancelled.
             if let Some(outcome) = crate::region::take(&options)
                 && taken.send(outcome).is_ok()
@@ -74,7 +74,7 @@ pub(crate) struct Controller {
 }
 
 impl Controller {
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
     pub(crate) fn start(
         buttons: Buttons,
         options: Arc<Mutex<Options>>,
@@ -86,7 +86,7 @@ impl Controller {
             if crate::region::showing() {
                 return;
             }
-            let options = options.lock().map(|o| o.clone()).unwrap_or_default();
+            let options = options.lock().map_or_default(|o| o.clone());
             let outcome = hdrshot_core::capture::take(Target::Foreground, &options);
             if taken.send(outcome).is_ok() {
                 ctx.request_repaint();
@@ -103,6 +103,13 @@ impl Controller {
 pub(crate) struct Recording {
     cancel: Arc<std::sync::atomic::AtomicBool>,
     result: std::sync::mpsc::Receiver<Option<Buttons>>,
+}
+
+/// The outcome of a [`Recording`].
+pub(crate) enum Recorded {
+    Buttons(Buttons),
+    /// No buttons were pressed in time.
+    TimedOut,
 }
 
 /// How long recording waits for the buttons.
@@ -122,9 +129,10 @@ impl Recording {
         Self { cancel, result }
     }
 
-    /// The buttons pressed once done: `Some(None)` when none were in time.
-    pub(crate) fn done(&self) -> Option<Option<Buttons>> {
-        self.result.try_recv().ok()
+    /// What was recorded, once done.
+    pub(crate) fn done(&self) -> Option<Recorded> {
+        let buttons = self.result.try_recv().ok()?;
+        Some(buttons.map_or(Recorded::TimedOut, Recorded::Buttons))
     }
 }
 

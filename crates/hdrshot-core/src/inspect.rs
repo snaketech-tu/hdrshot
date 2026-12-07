@@ -9,7 +9,7 @@ use rayon::prelude::*;
 
 use crate::encode::HdrTransform;
 use crate::input::{InputFormat, InputOptions, decode, header_dimensions};
-use crate::{Error, HdrOptions, Result};
+use crate::{Error, Result};
 
 /// What [`inspect`] found.
 #[derive(Debug, Clone, PartialEq)]
@@ -73,7 +73,14 @@ pub fn inspect_bytes(bytes: &[u8]) -> Result<FileInfo> {
     let mut warnings = Vec::new();
     let name = match format {
         InputFormat::Jpeg if hdr => "Ultra HDR JPEG",
-        other => other.container(),
+        other @ (InputFormat::Jxr
+        | InputFormat::Exr
+        | InputFormat::Radiance
+        | InputFormat::Png
+        | InputFormat::Jxl
+        | InputFormat::Jpeg
+        | InputFormat::Heif
+        | InputFormat::Avif) => other.container(),
     };
     let encoding = match (format, &png) {
         (InputFormat::Png, Some(chunks)) => {
@@ -111,7 +118,7 @@ pub fn inspect_bytes(bytes: &[u8]) -> Result<FileInfo> {
         _ => "SDR".to_owned(),
     };
     let peak_nits = image.as_ref().filter(|i| i.hdr).map(|image| {
-        let transform = HdrTransform::new(image, &HdrOptions::default());
+        let transform = HdrTransform::new(image, None);
         let brightest = image
             .pixels
             .par_iter()
@@ -177,7 +184,7 @@ fn png_chunks(bytes: &[u8]) -> PngChunks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ConvertOptions, HdrFormat, OutputMode, convert_bytes};
+    use crate::{ConvertOptions, HdrFormat, Output, convert_bytes};
 
     const FIXTURE: &[u8] = include_bytes!("../tests/fixtures/hdr64.jxr");
 
@@ -199,7 +206,7 @@ mod tests {
         );
         assert!(info.peak_nits.unwrap() > 100.0);
         assert!(info.stated_peak_nits.is_some());
-        assert!(info.warnings.is_empty());
+        assert_eq!(info.warnings, [] as [String; 0]);
         assert!(
             info.summary().starts_with("HDR · PNG · PQ"),
             "{}",
@@ -209,8 +216,13 @@ mod tests {
 
     #[test]
     fn discord_png_warns_about_viewers() {
-        let mut options = ConvertOptions::default();
-        options.hdr.for_discord = true;
+        let options = ConvertOptions {
+            output: Output::Hdr(HdrFormat::Png(crate::PngOptions {
+                for_discord: true,
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
         let info = inspect_bytes(&converted(options).hdr.unwrap()).unwrap();
         assert!(info.hdr);
         assert_eq!(info.warnings.len(), 1);
@@ -219,8 +231,10 @@ mod tests {
     #[test]
     fn every_hdr_format_reads_as_hdr() {
         for format in HdrFormat::ALL {
-            let mut options = ConvertOptions::default();
-            options.hdr.format = format;
+            let options = ConvertOptions {
+                output: Output::Hdr(format),
+                ..Default::default()
+            };
             let info = inspect_bytes(&converted(options).hdr.unwrap()).unwrap();
             assert!(info.hdr, "{format:?}: {info:?}");
             assert!(info.peak_nits.is_some(), "{format:?}");
@@ -269,8 +283,7 @@ mod tests {
             crate::SdrFormat::Jpeg { quality: 90 },
         ] {
             let options = ConvertOptions {
-                mode: OutputMode::Sdr,
-                sdr_format,
+                output: Output::Sdr(sdr_format),
                 ..Default::default()
             };
             let info = inspect_bytes(&converted(options).sdr.unwrap()).unwrap();
