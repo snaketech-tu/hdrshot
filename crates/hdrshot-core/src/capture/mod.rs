@@ -1732,6 +1732,53 @@ pub mod imp {
                 assert!((p[1] - 1.0).abs() < 1e-3 && (p[2] - 0.5).abs() < 1e-3);
             }
         }
+
+        /// The picture kept in memory for converting a screenshot just
+        /// taken is exactly what its JPEG XR file decodes to, for any
+        /// colors a screen shows: negative ones outside sRGB, tiny ones and
+        /// highlights.
+        #[test]
+        fn kept_picture_is_the_saved_file() {
+            // SAFETY: initializes COM for this test thread.
+            let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            let mut seed = 7u32;
+            let mut half = || loop {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                let bits = (seed >> 16) as u16;
+                // Finite half floats up to 65504.
+                if (bits >> 10) & 0x1f != 0x1f {
+                    return bits;
+                }
+            };
+            let (width, height) = (97, 61);
+            let pixels = (0..width * height)
+                .map(|_| [half(), half(), half(), HALF_ONE])
+                .collect();
+            let frame = Frame {
+                width,
+                height,
+                pixels,
+                left: 0,
+                top: 0,
+                hdr: true,
+            };
+            let dir = std::env::temp_dir().join(format!("hdrshot-kept-{}", std::process::id()));
+            let options = Options {
+                folder: dir.clone(),
+                ..Default::default()
+            };
+            let path = save(frame, &options, "Kept").unwrap();
+            let decoded = crate::decode::decode(&std::fs::read(&path).unwrap()).unwrap();
+            let kept = crate::capture::fresh::image(&path).unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!((kept.width, kept.height), (decoded.width, decoded.height));
+            assert_eq!(kept.alpha, decoded.alpha);
+            assert_eq!(kept.hdr, decoded.hdr);
+            let bits = |p: &[[f32; 3]]| -> Vec<[u32; 3]> {
+                p.iter().map(|c| c.map(f32::to_bits)).collect()
+            };
+            assert_eq!(bits(&kept.pixels), bits(&decoded.pixels));
+        }
     }
 }
 

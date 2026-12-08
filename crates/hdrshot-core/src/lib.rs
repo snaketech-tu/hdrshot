@@ -808,14 +808,7 @@ pub fn preview(
     max_width: u32,
     max_height: u32,
 ) -> Result<Preview> {
-    #[cfg(not(target_arch = "wasm32"))]
-    let fresh = capture::fresh::image(input);
-    #[cfg(target_arch = "wasm32")]
-    let fresh = None;
-    let image = match fresh {
-        Some(image) => image,
-        None => input::decode_to_show(&std::fs::read(input)?, options)?,
-    };
+    let image = input::read_to_show(input, options)?;
     Ok(preview_image(&image, max_width, max_height))
 }
 
