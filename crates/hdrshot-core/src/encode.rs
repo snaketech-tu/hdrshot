@@ -106,10 +106,7 @@ pub fn write_hdr_png<W: Write>(
         sdr.white_nits,
         sdr_peak_nits(levels, sdr),
     )));
-    let mut encoder = png::Encoder::with_info(out, info)?;
-    // 16-bit PQ data compresses poorly with `Fast`; `Balanced` makes the
-    // file about a third smaller at no loss. The 8-bit SDR PNG gains little.
-    encoder.set_compression(Compression::Balanced);
+    let encoder = png::Encoder::with_info(out, info)?;
     let mut writer = encoder.write_header()?;
 
     // cICP: BT.2020 primaries, PQ transfer, RGB (identity matrix), full range.
@@ -140,7 +137,12 @@ pub fn write_hdr_png<W: Write>(
     clli[4..].copy_from_slice(&to_clli_units(stats.max_fall).to_be_bytes());
     writer.write_chunk(png::chunk::ChunkType(*b"cLLI"), &clli)?;
 
-    writer.write_image_data(&data)?;
+    // 16-bit PQ data compresses poorly with the png crate's `Fast`; zlib's
+    // default level makes the file about a third smaller at no loss, and
+    // on every core it takes a fraction of a second. The 8-bit SDR PNG
+    // gains little.
+    let row_len = image.width as usize * 2 * channels;
+    crate::idat::write_image_data(&mut writer, &data, row_len, 2 * channels)?;
     writer.finish()?;
     Ok(())
 }

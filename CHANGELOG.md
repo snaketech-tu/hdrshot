@@ -14,6 +14,15 @@
   tone-mapped SDR picture. On the command line: `--view` and
   `--full-screen`.
 
+### Changed
+
+- Screenshots are ready sooner. HDR PNGs are compressed on every CPU core
+  instead of one, about six times faster for a game screenshot on a
+  4-core PC and more on PCs with more cores; the files come out the same
+  or slightly smaller. A screenshot is converted from the picture in
+  memory instead of reading back its JPEG XR file, and conversion starts
+  right away instead of after a 0.4 s wait.
+
 ## [2.8.0] - 2026-12-07
 
 ### Upgrading
