@@ -746,6 +746,14 @@ impl Gallery {
         })
     }
 
+    /// The file shown of each screenshot in the grid, in order.
+    pub(crate) fn images(&self) -> Vec<PathBuf> {
+        self.shown
+            .iter()
+            .map(|&i| self.shots[i].image.clone())
+            .collect()
+    }
+
     fn shot(&self, index: usize) -> Option<&Shot> {
         self.shown.get(index).map(|&i| &self.shots[i])
     }
@@ -783,6 +791,8 @@ impl Gallery {
 enum ShotAction {
     /// Show the large preview of the one at this place in the grid.
     View(usize),
+    /// Show it full screen in HDR.
+    ViewHdr(usize),
     /// Copy it as this, which becomes what the Copy button gives: its
     /// JPEG XR file if there, and its images.
     Copy(Option<PathBuf>, Outputs, CopyKind),
@@ -1163,6 +1173,7 @@ impl App {
     fn shot_action(&mut self, action: ShotAction, ctx: &egui::Context) {
         match action {
             ShotAction::View(place) => self.open_gallery_viewer(place, ctx),
+            ShotAction::ViewHdr(place) => self.open_hdr_viewer(Source::Gallery, place, ctx),
             ShotAction::Copy(original, outputs, kind) => {
                 self.settings.copy_kind = kind;
                 self.copy_shot(original, outputs, kind, ctx);
@@ -1616,6 +1627,14 @@ fn shot_menu(ui: &mut egui::Ui, shot: &Shot, place: usize) -> Option<ShotAction>
     }
     if ui.button("Preview").clicked() {
         action = Some(ShotAction::View(place));
+    }
+    if hdrshot_core::view::AVAILABLE
+        && ui
+            .button("View in HDR")
+            .on_hover_text(crate::hdr_view::VIEW_HDR_HINT)
+            .clicked()
+    {
+        action = Some(ShotAction::ViewHdr(place));
     }
     ui.separator();
     if ui.button("Show in folder").clicked() {

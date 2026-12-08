@@ -262,6 +262,12 @@ impl App {
         {
             self.open_viewer(row, ctx);
         }
+        if hdrshot_core::view::AVAILABLE
+            && pressed(egui::Key::F)
+            && let Some(row) = self.selection.anchor()
+        {
+            self.open_hdr_viewer(crate::viewer::Source::Files, row, ctx);
+        }
         if pressed(egui::Key::ArrowDown) {
             self.selection.step(true, self.files.len());
         }
@@ -504,6 +510,7 @@ impl App {
                 }
             }
             RowAction::View(i) => self.open_viewer(i, ctx),
+            RowAction::ViewHdr(i) => self.open_hdr_viewer(crate::viewer::Source::Files, i, ctx),
             RowAction::Open(path) => self.open_file(&path, ctx),
             RowAction::ShowInFolder(path) => self.show_file_in_folder(&path, ctx),
             RowAction::Copy(i, kind) => {
@@ -776,6 +783,8 @@ pub(crate) enum RowAction {
     Click(usize, egui::Modifiers),
     /// Show the row's large preview.
     View(usize),
+    /// Show the row's image full screen in HDR.
+    ViewHdr(usize),
     Open(PathBuf),
     ShowInFolder(PathBuf),
     /// Copy the row's image as this, which becomes what the Copy button
@@ -915,6 +924,14 @@ fn one_row_menu(ui: &mut egui::Ui, i: usize, entry: &Entry, running: bool) -> Op
     };
     let hdr = outputs.and_then(|o| o.hdr.clone());
     let sdr = outputs.and_then(|o| o.sdr.clone());
+    if hdrshot_core::view::AVAILABLE
+        && ui
+            .button("View in HDR")
+            .on_hover_text(crate::hdr_view::VIEW_HDR_HINT)
+            .clicked()
+    {
+        action = Some(RowAction::ViewHdr(i));
+    }
     if ui
         .add_enabled(hdr.is_some(), egui::Button::new("Open HDR image"))
         .clicked()

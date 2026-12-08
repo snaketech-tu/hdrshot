@@ -1,0 +1,579 @@
+//! The HDR viewer: images full screen, in HDR on an HDR display.
+//!
+//! On Windows it is a window of its own, drawn with Direct3D 11 in scRGB
+//! (half floats, linear, 1.0 = 80 nits), the format Windows composes HDR
+//! in. Images are decoded to scRGB anyway, so they are shown with the
+//! brightness the file holds, untouched. With HDR off, or on an SDR
+//! display, the image is tone-mapped to SDR as the SDR outputs are.
+//!
+//! Highlights brighter than the display can show are left to the display
+//! by default, as Windows Photos does; [`Action::RollOff`] instead rolls
+//! them off smoothly into the display's range ([`roll_off`]).
+//!
+//! This module holds what doesn't depend on the platform: the keys, the
+//! zoom and pan, the tone curve, the info line. The window is in `imp`.
+
+use std::path::{Path, PathBuf};
+
+use crate::color::SCRGB_WHITE_NITS;
+use crate::{InputOptions, SdrOptions};
+
+#[cfg(windows)]
+mod imp;
+
+/// What the viewer needs besides the files.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ViewOptions {
+    /// How the files are read, as when converting them.
+    pub input: InputOptions,
+    /// How images are tone-mapped when the display shows SDR.
+    pub sdr: SdrOptions,
+}
+
+/// Whether this platform has the HDR viewer.
+pub const AVAILABLE: bool = cfg!(windows);
+
+/// Shows `files` full screen, starting with `files[start]`, until the
+/// user closes the viewer. Blocks; call it on a thread of its own when
+/// the caller has a window to keep running. Returns the index of the
+/// image shown last, so the caller can select it.
+#[cfg_attr(
+    not(windows),
+    allow(clippy::unnecessary_wraps, reason = "Windows can fail")
+)]
+pub fn show(files: Vec<PathBuf>, start: usize, options: &ViewOptions) -> Result<usize, String> {
+    if files.is_empty() {
+        return Err("No images to show".to_owned());
+    }
+    let start = start.min(files.len() - 1);
+    #[cfg(windows)]
+    {
+        imp::show(files, start, options)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (start, options);
+        Err(UNAVAILABLE.to_owned())
+    }
+}
+
+/// Why [`show`] fails on platforms other than Windows.
+pub const UNAVAILABLE: &str = "The HDR viewer is only available on Windows for now";
+
+/// The images in `paths` to step through: files as given, and the images
+/// in each folder (not in subfolders), by name. Unlike converting, a
+/// folder's PNG, AVIF, JPEG XL and JPEG files are included, as those are
+/// what was made.
+pub fn files_to_show(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for path in paths {
+        if path.is_dir() {
+            let Ok(entries) = std::fs::read_dir(path) else {
+                continue;
+            };
+            let mut found: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_file() && crate::is_supported(p))
+                .collect();
+            found.sort();
+            files.extend(found);
+        } else {
+            files.push(path.clone());
+        }
+    }
+    files
+}
+
+/// What a key or button does in the viewer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Close,
+    Previous,
+    Next,
+    First,
+    Last,
+    ZoomIn,
+    ZoomOut,
+    /// Fit the image to the screen.
+    Fit,
+    /// Show the image at 100%, pixel for pixel.
+    Actual,
+    /// Switch the highlight roll-off to the display's peak on or off.
+    RollOff,
+    /// Pin the info line on or off.
+    Info,
+}
+
+/// The action of the key with Windows virtual-key code `key`, if any.
+pub fn key_action(key: u16) -> Option<Action> {
+    Some(match key {
+        // Escape, Space, Enter, F (the GUI's own "full screen" key).
+        0x1b | 0x20 | 0x0d | 0x46 => Action::Close,
+        // Left, Up, Page Up, Backspace.
+        0x25 | 0x26 | 0x21 | 0x08 => Action::Previous,
+        // Right, Down, Page Down.
+        0x27 | 0x28 | 0x22 => Action::Next,
+        0x24 => Action::First,
+        0x23 => Action::Last,
+        // +, = and numpad +.
+        0xbb | 0x6b => Action::ZoomIn,
+        // - and numpad -.
+        0xbd | 0x6d => Action::ZoomOut,
+        // 0 and numpad 0.
+        0x30 | 0x60 => Action::Fit,
+        // 1 and numpad 1.
+        0x31 | 0x61 => Action::Actual,
+        0x54 => Action::RollOff,
+        0x49 => Action::Info,
+        _ => return None,
+    })
+}
+
+/// Zoom steps per wheel notch or key press.
+pub const ZOOM_STEP: f32 = 1.25;
+/// The closest and farthest zoom, relative to 100%.
+pub const MAX_ZOOM: f32 = 32.0;
+pub const MIN_ZOOM: f32 = 0.02;
+
+/// How the image lies on the screen: fitted, or zoomed with a point of
+/// the image at the screen's centre.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Camera {
+    /// Screen pixels per image pixel; `None` fits the image, never above
+    /// 100%.
+    pub zoom: Option<f32>,
+    /// The image point, in image pixels, at the screen's centre when
+    /// zoomed.
+    pub center: (f32, f32),
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            zoom: None,
+            center: (0.0, 0.0),
+        }
+    }
+}
+
+impl Camera {
+    /// The scale that fits `image` into `screen`, both (width, height).
+    pub fn fit_scale(image: (u32, u32), screen: (u32, u32)) -> f32 {
+        let sx = screen.0 as f32 / image.0.max(1) as f32;
+        let sy = screen.1 as f32 / image.1.max(1) as f32;
+        sx.min(sy).min(1.0)
+    }
+
+    /// Screen pixels per image pixel.
+    pub fn scale(&self, image: (u32, u32), screen: (u32, u32)) -> f32 {
+        self.zoom.unwrap_or_else(|| Self::fit_scale(image, screen))
+    }
+
+    /// Where the image is drawn on the screen: left, top, right, bottom in
+    /// screen pixels. An image smaller than the screen on an axis is
+    /// centred on it; a larger one is kept covering it.
+    pub fn rect(&self, image: (u32, u32), screen: (u32, u32)) -> [f32; 4] {
+        let scale = self.scale(image, screen);
+        let (w, h) = (image.0 as f32 * scale, image.1 as f32 * scale);
+        let (sw, sh) = (screen.0 as f32, screen.1 as f32);
+        let place = |size: f32, screen: f32, center: f32| {
+            if self.zoom.is_none() || size <= screen {
+                ((screen - size) / 2.0).round()
+            } else {
+                (screen / 2.0 - center * scale).clamp(screen - size, 0.0)
+            }
+        };
+        let left = place(w, sw, self.center.0);
+        let top = place(h, sh, self.center.1);
+        [left, top, left + w, top + h]
+    }
+
+    /// Zooms by `factor` keeping the image point under `at` (screen
+    /// pixels) where it is.
+    pub fn zoom_at(&mut self, factor: f32, at: (f32, f32), image: (u32, u32), screen: (u32, u32)) {
+        let rect = self.rect(image, screen);
+        let scale = self.scale(image, screen);
+        let new = (scale * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        let fit = Self::fit_scale(image, screen);
+        // The point under the pointer, in image pixels.
+        let px = (at.0 - rect[0]) / scale;
+        let py = (at.1 - rect[1]) / scale;
+        // Zooming out past the fit snaps back to it.
+        if factor < 1.0 && new <= fit {
+            *self = Self::default();
+            return;
+        }
+        let (sw, sh) = (screen.0 as f32, screen.1 as f32);
+        self.zoom = Some(new);
+        self.center = (px + (sw / 2.0 - at.0) / new, py + (sh / 2.0 - at.1) / new);
+        self.clamp(image, screen);
+    }
+
+    /// Shows the image at 100%, centred on the image point under `at`.
+    pub fn actual_at(&mut self, at: (f32, f32), image: (u32, u32), screen: (u32, u32)) {
+        let scale = self.scale(image, screen);
+        self.zoom_at(1.0 / scale, at, image, screen);
+        if self.zoom.is_none() {
+            // 100% is the fit: the image is smaller than the screen.
+            self.zoom = Some(1.0);
+            self.center = (image.0 as f32 / 2.0, image.1 as f32 / 2.0);
+        }
+    }
+
+    /// Moves the image by `delta` screen pixels, as dragging it does.
+    pub fn pan(&mut self, delta: (f32, f32), image: (u32, u32), screen: (u32, u32)) {
+        let Some(zoom) = self.zoom else {
+            return;
+        };
+        self.center.0 -= delta.0 / zoom;
+        self.center.1 -= delta.1 / zoom;
+        self.clamp(image, screen);
+    }
+
+    /// Keeps the centre where the image still covers the screen.
+    fn clamp(&mut self, image: (u32, u32), screen: (u32, u32)) {
+        let Some(zoom) = self.zoom else {
+            return;
+        };
+        let clamp = |center: f32, size: u32, screen: u32| {
+            let half = screen as f32 / 2.0 / zoom;
+            let size = size as f32;
+            if half * 2.0 >= size {
+                size / 2.0
+            } else {
+                center.clamp(half, size - half)
+            }
+        };
+        self.center = (
+            clamp(self.center.0, image.0, screen.0),
+            clamp(self.center.1, image.1, screen.1),
+        );
+    }
+}
+
+/// What the display shows and how bright, as Windows reports it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Display {
+    /// Whether HDR is on for it.
+    pub hdr: bool,
+    /// Its peak brightness, in scRGB (1.0 = 80 nits).
+    pub peak: f32,
+    /// The brightness Windows gives SDR white on it, in scRGB.
+    pub sdr_white: f32,
+}
+
+impl Display {
+    /// The display's peak in nits, for the info line.
+    pub fn peak_nits(&self) -> f32 {
+        self.peak * SCRGB_WHITE_NITS
+    }
+}
+
+/// How an image's pixels become the display's, as the shader applies
+/// them: multiplied by `scale`, then rolled off from `knee` to fit
+/// `source_peak` into `target_peak` when `target_peak` is lower.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tone {
+    pub scale: f32,
+    pub knee: f32,
+    pub source_peak: f32,
+    pub target_peak: f32,
+}
+
+impl Tone {
+    /// Leaves pixels as they are.
+    pub const IDENTITY: Self = Self {
+        scale: 1.0,
+        knee: f32::MAX,
+        source_peak: 1.0,
+        target_peak: 1.0,
+    };
+
+    /// The tone for an image whose brightest pixel (after `scale`) is
+    /// `peak`, in scRGB, on `display`, rolled off to it if `roll_off`.
+    pub fn new(scale: f32, peak: f32, display: &Display, roll_off: bool) -> Self {
+        if !roll_off || !display.hdr || peak <= display.peak {
+            return Self {
+                scale,
+                ..Self::IDENTITY
+            };
+        }
+        // Below the knee nothing changes: at most SDR white, so the
+        // picture's mid tones stay put, and well below the peak.
+        let knee = (display.peak * 0.6).max(display.sdr_white.min(display.peak * 0.9));
+        Self {
+            scale,
+            knee,
+            source_peak: peak,
+            target_peak: display.peak,
+        }
+    }
+
+    /// Applies the tone to one value (the shader does the same to each
+    /// pixel's brightest channel and scales the others with it).
+    pub fn apply(&self, value: f32) -> f32 {
+        roll_off(
+            value * self.scale,
+            self.knee,
+            self.source_peak,
+            self.target_peak,
+        )
+    }
+}
+
+/// Highlight roll-off: the identity up to `knee`, then `source` maps to
+/// `target` along an extended Reinhard curve, smooth at the knee. Values
+/// above `source` keep rising slowly. Mirrored by the viewer's shader.
+pub fn roll_off(value: f32, knee: f32, source: f32, target: f32) -> f32 {
+    if value <= knee || source <= target {
+        return value;
+    }
+    let range_out = target - knee;
+    let range_in = source - knee;
+    if range_out <= 0.0 {
+        return target;
+    }
+    let x = (value - knee) / range_out;
+    let w = range_in / range_out;
+    knee + range_out * x * (1.0 + x / (w * w)) / (1.0 + x)
+}
+
+/// How bright to show an image's pixels on an HDR display: HDR images as
+/// they are; SDR ones with their white at the display's SDR white; photos
+/// with their own SDR white (gain map photos) with that white there too,
+/// as Windows shows them.
+pub fn hdr_scale(hdr: bool, image_sdr_white_nits: Option<f32>, display: &Display) -> f32 {
+    match (hdr, image_sdr_white_nits) {
+        (false, _) => display.sdr_white,
+        (true, Some(white)) if white > 0.0 => display.sdr_white * SCRGB_WHITE_NITS / white,
+        (true, _) => 1.0,
+    }
+}
+
+/// What the viewer knows about the image shown, for the info line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shown {
+    pub width: u32,
+    pub height: u32,
+    pub hdr: bool,
+    /// Its brightest pixel as shown, in nits.
+    pub peak_nits: f32,
+}
+
+/// The info line at the bottom of the viewer, such as "shot.png · 3 of
+/// 12 · 3840×2160 · HDR, peak 1,210 nits · display HDR, 1,000 nits ·
+/// highlights as in the file (T) · 100%".
+pub fn info_line(
+    path: &Path,
+    place: (usize, usize),
+    shown: Option<&Shown>,
+    display: &Display,
+    roll_off: bool,
+    zoom: f32,
+) -> String {
+    let mut parts = vec![
+        path.file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
+    ];
+    if place.1 > 1 {
+        parts.push(format!("{} of {}", place.0 + 1, place.1));
+    }
+    if let Some(shown) = shown {
+        parts.push(format!("{}×{}", shown.width, shown.height));
+        parts.push(if shown.hdr {
+            format!("HDR, peak {} nits", thousands(shown.peak_nits))
+        } else {
+            "SDR".to_owned()
+        });
+    }
+    if display.hdr {
+        parts.push(format!(
+            "display HDR, {} nits",
+            thousands(display.peak_nits())
+        ));
+        let over = shown.is_some_and(|s| s.hdr && s.peak_nits > display.peak_nits());
+        if over {
+            parts.push(
+                if roll_off {
+                    "highlights fitted to the display (T)"
+                } else {
+                    "highlights as in the file (T)"
+                }
+                .to_owned(),
+            );
+        }
+    } else {
+        parts.push("display SDR: tone-mapped preview".to_owned());
+    }
+    parts.push(format!("{}%", (zoom * 100.0).round()));
+    parts.join("  ·  ")
+}
+
+/// `value` rounded, with thousands separated by commas.
+fn thousands(value: f32) -> String {
+    let digits = (value.max(0.0).round() as u64).to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The hint shown with the info line.
+pub const HINT: &str = "Esc closes  ·  Left/Right: previous/next  ·  wheel: zoom  ·  0 fit  ·  1 100%  ·  I keeps this line";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HDR_DISPLAY: Display = Display {
+        hdr: true,
+        peak: 12.5,
+        sdr_white: 2.5,
+    };
+
+    #[test]
+    fn keys() {
+        assert_eq!(key_action(0x1b), Some(Action::Close));
+        assert_eq!(key_action(0x25), Some(Action::Previous));
+        assert_eq!(key_action(0x27), Some(Action::Next));
+        assert_eq!(key_action(0x54), Some(Action::RollOff));
+        assert_eq!(key_action(0x31), Some(Action::Actual));
+        assert_eq!(key_action(0x41), None);
+    }
+
+    #[test]
+    fn fit_never_enlarges() {
+        assert_eq!(Camera::fit_scale((1920, 1080), (3840, 2160)), 1.0);
+        assert_eq!(Camera::fit_scale((7680, 4320), (3840, 2160)), 0.5);
+        let rect = Camera::default().rect((1920, 1080), (3840, 2160));
+        assert_eq!(rect, [960.0, 540.0, 2880.0, 1620.0]);
+    }
+
+    #[test]
+    fn zoom_keeps_point_under_pointer() {
+        let (image, screen) = ((3840, 2160), (1920, 1080));
+        let mut camera = Camera::default();
+        camera.zoom_at(2.0, (480.0, 270.0), image, screen);
+        assert_eq!(camera.zoom, Some(1.0));
+        // The image point under the pointer was (960, 540).
+        let rect = camera.rect(image, screen);
+        assert!((480.0 - rect[0] - 960.0).abs() < 0.01);
+        assert!((270.0 - rect[1] - 540.0).abs() < 0.01);
+        // Zooming back out past the fit returns to it.
+        camera.zoom_at(0.4, (480.0, 270.0), image, screen);
+        assert_eq!(camera, Camera::default());
+    }
+
+    #[test]
+    fn pan_stays_on_image() {
+        let (image, screen) = ((3840, 2160), (1920, 1080));
+        let mut camera = Camera::default();
+        camera.actual_at((960.0, 540.0), image, screen);
+        camera.pan((100_000.0, 100_000.0), image, screen);
+        assert_eq!(camera.rect(image, screen)[..2], [0.0, 0.0]);
+        camera.pan((-100_000.0, -100_000.0), image, screen);
+        assert_eq!(camera.rect(image, screen)[2..], [1920.0, 1080.0]);
+    }
+
+    #[test]
+    fn actual_size_of_small_image() {
+        let mut camera = Camera::default();
+        camera.actual_at((10.0, 10.0), (800, 600), (1920, 1080));
+        assert_eq!(camera.zoom, Some(1.0));
+        assert_eq!(
+            camera.rect((800, 600), (1920, 1080)),
+            [560.0, 240.0, 1360.0, 840.0]
+        );
+    }
+
+    #[test]
+    fn roll_off_curve() {
+        // Identity below the knee and when the source fits.
+        assert_eq!(roll_off(5.0, 7.5, 20.0, 12.5), 5.0);
+        assert_eq!(roll_off(15.0, 7.5, 12.0, 12.5), 15.0);
+        // The source peak lands on the target, values rise monotonically.
+        assert!((roll_off(20.0, 7.5, 20.0, 12.5) - 12.5).abs() < 1e-4);
+        let mut last = 7.5;
+        for i in 1..100 {
+            let v = roll_off(7.5 + i as f32 * 0.2, 7.5, 20.0, 12.5);
+            assert!(v > last);
+            last = v;
+        }
+        // Smooth at the knee: slope 1 just above it.
+        let slope = (roll_off(7.501, 7.5, 20.0, 12.5) - 7.5) / 0.001;
+        assert!((slope - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn tone_only_when_asked_and_needed() {
+        assert_eq!(Tone::new(1.0, 20.0, &HDR_DISPLAY, false).knee, f32::MAX);
+        assert_eq!(Tone::new(1.0, 10.0, &HDR_DISPLAY, true).knee, f32::MAX);
+        let sdr = Display {
+            hdr: false,
+            ..HDR_DISPLAY
+        };
+        assert_eq!(Tone::new(1.0, 20.0, &sdr, true).knee, f32::MAX);
+        let tone = Tone::new(1.0, 20.0, &HDR_DISPLAY, true);
+        assert!((tone.apply(20.0) - 12.5).abs() < 1e-4);
+        assert_eq!(tone.apply(1.0), 1.0);
+    }
+
+    #[test]
+    fn sdr_images_at_display_white() {
+        assert_eq!(hdr_scale(false, None, &HDR_DISPLAY), 2.5);
+        assert_eq!(hdr_scale(true, None, &HDR_DISPLAY), 1.0);
+        // A gain map photo with 203-nit white shows it at 200 nits.
+        let s = hdr_scale(true, Some(203.0), &HDR_DISPLAY);
+        assert!((s * 203.0 - 200.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn info() {
+        let shown = Shown {
+            width: 3840,
+            height: 2160,
+            hdr: true,
+            peak_nits: 1210.4,
+        };
+        let line = info_line(
+            Path::new("C:/x/shot.png"),
+            (2, 12),
+            Some(&shown),
+            &HDR_DISPLAY,
+            false,
+            0.5,
+        );
+        assert_eq!(
+            line,
+            "shot.png  ·  3 of 12  ·  3840×2160  ·  HDR, peak 1,210 nits  ·  display HDR, 1,000 nits  ·  highlights as in the file (T)  ·  50%"
+        );
+        let sdr = Display {
+            hdr: false,
+            ..HDR_DISPLAY
+        };
+        let line = info_line(Path::new("a.jxr"), (0, 1), None, &sdr, false, 1.0);
+        assert_eq!(line, "a.jxr  ·  display SDR: tone-mapped preview  ·  100%");
+    }
+
+    #[test]
+    fn folders_expand() {
+        let dir = std::env::temp_dir().join(format!("hdrshot-view-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["b.png", "a.jxr", "notes.txt"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let files = files_to_show(&[dir.clone(), PathBuf::from("z.exr")]);
+        assert_eq!(
+            files,
+            vec![dir.join("a.jxr"), dir.join("b.png"), PathBuf::from("z.exr")]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

@@ -5,7 +5,7 @@
 # hdrshot
 
 **HDR screenshots that look right everywhere. Also converts the HDR images
-you already have.**
+you already have, and shows them in true HDR.**
 
 [![Release](https://img.shields.io/github/v/release/snaketech-tu/hdrshot?style=flat-square&color=0e7fc0)](https://github.com/snaketech-tu/hdrshot/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/snaketech-tu/hdrshot/total?style=flat-square&color=0e7fc0&cacheSeconds=3600)](https://github.com/snaketech-tu/hdrshot/releases)
@@ -16,6 +16,7 @@ you already have.**
 
 [**Download**](https://github.com/snaketech-tu/hdrshot/releases/latest) ·
 [HDR screenshots](#hdr-screenshots) ·
+[HDR viewer](#hdr-viewer) ·
 [Try it in your browser](https://snaketech-tu.github.io/hdrshot/) ·
 [Desktop app](#desktop-app) ·
 [Command line](#command-line) ·
@@ -34,7 +35,7 @@ formats that browsers, Discord and phones show correctly.
 
 It also converts the HDR images you already have, such as Game Bar and
 NVIDIA app screenshots, phone HDR photos, OpenEXR and JPEG XL, on Windows,
-macOS and Linux.
+macOS and Linux, and on Windows shows any of them full screen in true HDR.
 
 <p align="center">
 <img src="https://raw.githubusercontent.com/snaketech-tu/hdrshot/main/docs/images/before-after.jpg" width="100%" alt="One screenshot split in two: on the left, dark and gray, as an app without HDR support shows the HDR file; on the right, with warm torchlight and clear detail, as hdrshot converts it.">
@@ -72,6 +73,18 @@ On Windows 10 and 11, the desktop app takes the screenshots itself, in the
 | Steam | Depends on the Steam version and settings | Depends on the Steam version and settings | No |
 | ShareX, Snipping Tool | No, SDR only | No | Yes |
 | hdrshot | Yes | HDR PNG, AVIF, Ultra HDR JPEG, JPEG XL, plus an SDR copy | Yes |
+
+## HDR viewer
+
+Most image viewers show HDR files in SDR, or not at all. On Windows 10 and
+11 with HDR on, hdrshot shows every image it reads, from JPEG XR
+screenshots to phone photos and OpenEXR renders, full screen in true HDR,
+with the brightness the file holds. Open it with **View in HDR** in the
+large preview (or press **F**), from the right-click menu, or with
+`hdrshot --view` on the command line. Step through images with the arrow
+keys, zoom with the mouse wheel, and press **T** to fit highlights brighter
+than your display to it. More in
+[the desktop app guide](https://github.com/snaketech-tu/hdrshot/blob/main/docs/desktop-app.md#hdr-viewer-windows).
 
 ## Features
 

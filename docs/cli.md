@@ -41,6 +41,7 @@ hdrshot --watch Captures/ --copy         # convert each new screenshot, copy it
 hdrshot --json Captures/ > results.jsonl # one JSON line per input, for scripts
 hdrshot --dry-run --both Captures/       # list the files it would write, write nothing
 hdrshot --info shot_hdr.png              # is this file HDR? how bright? where does it show HDR?
+hdrshot --view Captures/                 # show the images full screen in true HDR (Windows)
 hdrshot --diagnostics                    # details for a bug report
 hdrshot --capture --delay 3 --copy       # HDR screenshot of the window in front in 3 s
 hdrshot --capture --area region          # drag a box on the frozen screen
@@ -171,6 +172,7 @@ line before its conversion:
 | `-q, --quiet` | Print only errors. Cannot be combined with `--json` |
 | `--json` | Print one JSON object per input file instead of text |
 | `--info` | Say what each input is instead of converting it: format, size, whether it is HDR and how (PQ, HLG, gain map), its peak brightness, where its format shows in HDR, and anything that makes viewers show it in SDR, such as a PNG without `cICP`. Works on any image hdrshot reads or writes; with `--json`, one object per file |
+| `--view` | Show the inputs full screen in true HDR on an HDR display instead of converting them (Windows). Folders show every image in them, converted ones too. Keys as in the [desktop app's viewer](desktop-app.md#hdr-viewer-windows); with HDR off, the picture is tone-mapped as `--sdr-white` and `--sdr-peak` say |
 | `--diagnostics` | Print the details a bug report needs and exit: the version, the system, each screen's HDR state and the options given |
 | `-h, --help` | Print the help |
 | `-V, --version` | Print the version |
