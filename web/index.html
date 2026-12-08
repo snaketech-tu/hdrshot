@@ -130,7 +130,26 @@
       <div class="field"><label for="s-peak">HDR peak</label>
         <input type="number" id="s-peak" min="100" max="10000" step="1" placeholder="Keep original" inputmode="numeric">
         <span class="help">Limit highlights to this many nits. Empty keeps the original brightness.</span></div>
+      <div class="contents" id="f-avif">
+        <div class="field"><label for="s-avif-quality">AVIF quality</label>
+          <input type="number" id="s-avif-quality" min="1" max="100" step="1" inputmode="numeric">
+          <span class="help">1 to 100. Lower makes smaller files.</span></div>
+        <div class="field"><label for="s-avif-speed">AVIF encoder speed</label>
+          <input type="number" id="s-avif-speed" min="0" max="10" step="1" inputmode="numeric">
+          <span class="help">0 to 10. Lower is slower for slightly smaller files.</span></div>
+        <label class="check"><input type="checkbox" id="s-avif-color"><span>4:2:0 color<br><span class="help">Smaller AVIF files with softer color edges.</span></span></label>
+      </div>
+      <div class="field" id="f-jpeg"><label for="s-jpeg-quality">JPEG quality</label>
+        <input type="number" id="s-jpeg-quality" min="1" max="100" step="1" inputmode="numeric">
+        <span class="help">1 to 100, for the SDR JPEG.</span></div>
+      <div class="field"><label for="s-sdr-peak">SDR peak</label>
+        <input type="number" id="s-sdr-peak" min="100" max="10000" step="1" placeholder="Per image" inputmode="numeric">
+        <span class="help">HDR brightness in nits that becomes the SDR maximum. Empty picks it for each image.</span></div>
+      <div class="field"><label for="s-input-white">Render white</label>
+        <input type="number" id="s-input-white" min="40" max="1000" step="1" placeholder="From the file" inputmode="numeric">
+        <span class="help">Nits of 1.0 in OpenEXR and Radiance files. Empty uses the file's own.</span></div>
     </div>
+    <label class="check" id="f-precision"><input type="checkbox" id="s-precision"><span>Full 16-bit precision<br><span class="help">Keeps all 16 bits in HDR PNG and JPEG XL files instead of the 10 HDR screens show. About twice the size.</span></span></label>
     <label class="check"><input type="checkbox" id="s-discord"><span>Discord-compatible PNG<br><span class="help">Leaves out the chunks Discord turns yellow. Windows Photos then shows the PNG in SDR.</span></span></label>
     <div><button id="s-reset">Restore defaults</button></div>
   </section>

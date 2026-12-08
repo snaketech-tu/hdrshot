@@ -35,6 +35,8 @@ pub struct Settings {
     pub avif_speed: u8,
     pub avif_full_color: bool,
     pub for_discord: bool,
+    /// Keep all 16 bits of PQ precision in HDR PNG and JPEG XL files.
+    pub full_precision: bool,
     /// Brightest highlight of the HDR image in nits; 0 keeps the original.
     pub hdr_peak: f32,
     /// Write the SDR image as JPEG instead of PNG.
@@ -63,6 +65,7 @@ impl Settings {
             avif_speed: AvifOptions::DEFAULT.speed,
             avif_full_color: AvifOptions::DEFAULT.full_color,
             for_discord: false,
+            full_precision: Precision::default() == Precision::Full,
             hdr_peak: 0.0,
             sdr_jpeg: false,
             jpeg_quality: SdrFormat::DEFAULT_JPEG_QUALITY,
@@ -83,6 +86,11 @@ impl Default for Settings {
 impl Settings {
     fn options(&self) -> ConvertOptions {
         let set = |v: f32| (v > 0.0).then_some(v);
+        let precision = if self.full_precision {
+            Precision::Full
+        } else {
+            Precision::TenBit
+        };
         let hdr = match self.hdr_format {
             1 => HdrFormat::Avif(AvifOptions {
                 quality: self.avif_quality.clamp(1, 100),
@@ -90,10 +98,10 @@ impl Settings {
                 full_color: self.avif_full_color,
             }),
             2 => HdrFormat::UltraHdr,
-            3 => HdrFormat::Jxl(Precision::TenBit),
+            3 => HdrFormat::Jxl(precision),
             _ => HdrFormat::Png(PngOptions {
+                precision,
                 for_discord: self.for_discord,
-                ..PngOptions::default()
             }),
         };
         let sdr = if self.sdr_jpeg {
@@ -196,8 +204,9 @@ impl Processed {
 }
 
 /// Reads the image file in `bytes` and makes a thumbnail that fits
-/// `thumb_width`×`thumb_height`. With `convert`, also makes the files
-/// `settings` ask for.
+/// `thumb_width`×`thumb_height`, or none when either is 0 (the page
+/// already has one). With `convert`, also makes the files `settings` ask
+/// for.
 #[wasm_bindgen]
 pub fn process(
     bytes: &[u8],
@@ -211,7 +220,11 @@ pub fn process(
         .map_or("", InputFormat::name)
         .into();
     let image = input::decode(bytes, &options.input).map_err(error)?;
-    let (thumb_width, thumb_height, thumb) = thumbnail(&image, &options, thumb_width, thumb_height);
+    let (thumb_width, thumb_height, thumb) = if thumb_width == 0 || thumb_height == 0 {
+        (0, 0, Vec::new())
+    } else {
+        thumbnail(&image, &options, thumb_width, thumb_height)
+    };
     let mut processed = Processed {
         width: image.width,
         height: image.height,
@@ -240,7 +253,7 @@ fn thumbnail(
     max_width: u32,
     max_height: u32,
 ) -> (u32, u32, Vec<u8>) {
-    let preview = preview_image(image, max_width.max(1), max_height.max(1));
+    let preview = preview_image(image, max_width, max_height);
     let rgb = sdr_rgb8(&preview.image, &preview.levels, &options.sdr);
     let alpha = preview.image.alpha.as_deref();
     let rgba = rgb
@@ -273,5 +286,61 @@ mod tests {
         assert_eq!(options.sdr, defaults.sdr);
         assert_eq!(options.max_height, defaults.max_height);
         assert_eq!(options.input, defaults.input);
+    }
+
+    #[test]
+    fn every_setting_reaches_the_options() {
+        let png = Settings {
+            hdr: true,
+            sdr: true,
+            full_precision: true,
+            for_discord: true,
+            sdr_jpeg: true,
+            jpeg_quality: 70,
+            sdr_peak: 400.0,
+            input_white: 203.0,
+            ..Settings::new()
+        }
+        .options();
+        assert_eq!(
+            png.output,
+            Output::Both(
+                HdrFormat::Png(PngOptions {
+                    precision: Precision::Full,
+                    for_discord: true,
+                }),
+                SdrFormat::Jpeg { quality: 70 },
+            )
+        );
+        assert_eq!(png.sdr.peak_nits, Some(400.0));
+        assert_eq!(png.input.white_nits, Some(203.0));
+
+        let jxl = Settings {
+            hdr_format: 3,
+            full_precision: true,
+            sdr: false,
+            ..Settings::new()
+        };
+        assert_eq!(
+            jxl.options().output,
+            Output::Hdr(HdrFormat::Jxl(Precision::Full))
+        );
+
+        let avif = Settings {
+            hdr_format: 1,
+            avif_quality: 50,
+            avif_speed: 4,
+            avif_full_color: false,
+            sdr: false,
+            ..Settings::new()
+        };
+        assert_eq!(
+            avif.options().output,
+            Output::Hdr(HdrFormat::Avif(AvifOptions {
+                quality: 50,
+                speed: 4,
+                full_color: false,
+            }))
+        );
     }
 }

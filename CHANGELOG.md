@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Browser version:** the settings now include AVIF quality, encoder
+  speed and 4:2:0 color, JPEG quality, SDR peak, render white and full
+  16-bit precision for HDR PNG and JPEG XL, as in the desktop app. Each
+  format's settings show only while that format is chosen.
+
+### Fixed
+
+- **Browser version:** settings stored by an older or edited page no
+  longer stop the page from starting; each one falls back to its default
+  on its own. "Download all" makes the .zip without freezing the tab, and
+  refuses more than 65,535 files instead of making a broken one. The
+  Discord note describes the files as they were made, not the current
+  setting. Images are no longer read twice for their thumbnail, and a few
+  leaks of memory and download links are fixed.
+
 ## [2.9.0] - 2026-12-08
 
 ### Upgrading

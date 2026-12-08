@@ -134,6 +134,7 @@ body.dragging .rows { outline: 2px dashed var(--accent); outline-offset: 4px; bo
 .settings { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; display: grid; gap: 14px; }
 .settings h2 { margin: 0; font-size: 15px; }
 .settings .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 20px; }
+.contents { display: contents; }
 .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .field label { font-weight: 500; }
 .field .help { color: var(--weak); font-size: 12.5px; }

@@ -1,7 +1,7 @@
 // The .zip writer of "Download all": run with `node --test web/tests/*.test.mjs`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { zip } from "../zip.js";
+import { zip, zipOverhead, MAX_ZIP_FILES } from "../zip.js";
 
 /** The entries of a stored (uncompressed) .zip, read from its central directory. */
 function readZip(bytes) {
@@ -74,4 +74,24 @@ test("dates before 1980 are stored as 1980", async () => {
   const blob = zip([{ name: "old.png", bytes: new Uint8Array(1), modified: new Date(1970, 0, 1) }]);
   const [entry] = readZip(new Uint8Array(await blob.arrayBuffer()));
   assert.equal(entry.date >> 9, 0);
+});
+
+test("dates after 2107 are stored as 2107", async () => {
+  const blob = zip([{ name: "a", bytes: new Uint8Array([1]), modified: new Date(2200, 0, 1) }]);
+  const [entry] = readZip(new Uint8Array(await blob.arrayBuffer()));
+  assert.equal(entry.date >> 9, 2107 - 1980);
+});
+
+test("too many files is an error, not a broken .zip", () => {
+  const files = Array.from({ length: MAX_ZIP_FILES + 1 }, (_, i) => ({ name: `${i}`, bytes: new Uint8Array(), modified: new Date() }));
+  assert.throws(() => zip(files));
+});
+
+test("the overhead matches what zip() writes", async () => {
+  const files = [
+    { name: "a.png", bytes: new Uint8Array(10), modified: new Date() },
+    { name: "Bildschirmfoto ä.png", bytes: new Uint8Array(3), modified: new Date() },
+  ];
+  const blob = zip(files);
+  assert.equal(blob.size, 13 + zipOverhead(files));
 });

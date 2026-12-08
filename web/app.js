@@ -2,7 +2,7 @@
 // Workers (worker.js) by the same Rust code as the desktop app; nothing is
 // uploaded anywhere.
 
-import { zip, MAX_ZIP_BYTES } from "./zip.js";
+import { MAX_ZIP_BYTES, MAX_ZIP_FILES, zipOverhead } from "./zip.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -16,6 +16,13 @@ const DEFAULTS = {
   sdr_white: 80,
   max_height: 0,
   save: "download",
+  full_precision: false,
+  avif_quality: 90,
+  avif_speed: 8,
+  avif_full_color: true,
+  jpeg_quality: 90,
+  sdr_peak: 0,
+  input_white: 0,
 };
 const HDR_KINDS = [
   { name: "HDR PNG", ext: "png", type: "image/png" },
@@ -53,12 +60,32 @@ const store = {
   },
 };
 
-// Only the choices of what to make and where to save are remembered. The
-// fine-tuning and the resolution start at their defaults on every visit, as
-// in the desktop app, so results match the original unless changed.
-const REMEMBERED = ["mode", "hdr_format", "for_discord", "sdr_jpeg", "save"];
+// Only the choices of what to make, where to save and the format settings
+// are remembered, as in the desktop app. The fine-tuning and the resolution
+// start at their defaults on every visit, so results match the original
+// unless changed. Each check keeps a stored value from an older or edited
+// page from breaking this one.
+const isBool = (v) => typeof v === "boolean";
+const isInt = (min, max) => (v) => Number.isInteger(v) && v >= min && v <= max;
+const REMEMBERED = {
+  mode: (v) => ["both", "hdr", "sdr"].includes(v),
+  hdr_format: isInt(0, HDR_KINDS.length - 1),
+  for_discord: isBool,
+  sdr_jpeg: isBool,
+  save: (v) => ["download", "folder"].includes(v),
+  full_precision: isBool,
+  avif_quality: isInt(1, 100),
+  avif_speed: isInt(0, 10),
+  avif_full_color: isBool,
+  jpeg_quality: isInt(1, 100),
+};
 function remembered(values) {
-  return Object.fromEntries(REMEMBERED.filter((key) => key in values).map((key) => [key, values[key]]));
+  if (!values || typeof values !== "object" || Array.isArray(values)) return {};
+  return Object.fromEntries(
+    Object.entries(REMEMBERED)
+      .filter(([key, valid]) => valid(values[key]))
+      .map(([key]) => [key, values[key]]),
+  );
 }
 let settings = { ...DEFAULTS, ...remembered(store.get("settings", {})) };
 const canPickFolder = typeof window.showDirectoryPicker === "function";
@@ -101,7 +128,9 @@ function loadModule() {
 function spawn() {
   const slot = { worker: new Worker(workerUrl, { type: "module" }), job: null, ready: false };
   slot.worker.onmessage = ({ data }) => {
-    if (data.ready) {
+    if (data.initError) {
+      fail(slot, "The converter could not start in this browser. Use a current version of Chrome, Edge, Firefox or Safari, or the desktop app.");
+    } else if (data.ready) {
       slot.ready = true;
       $("version").textContent = `Version ${data.version}`;
       pump();
@@ -166,7 +195,14 @@ function pump() {
     slot.job = job;
     if (job.convert) job.item.status = "converting";
     renderRow(job.item);
-    slot.worker.postMessage({ id: job.item.id, file: job.item.file, settings: workerSettings(job.settings), convert: job.convert });
+    slot.worker.postMessage({
+      id: job.item.id,
+      file: job.item.file,
+      settings: workerSettings(job.settings),
+      convert: job.convert,
+      // The thumbnail is made once, when the image is added.
+      thumb: !job.item.thumb,
+    });
   }
   update();
 }
@@ -190,15 +226,24 @@ async function finish(slot, data) {
   item.height = data.height;
   item.hdrInput = data.hdrInput;
   item.black = data.black;
-  if (!item.thumb) item.thumb = await thumbnail(data.thumb);
+  if (!item.thumb && data.thumb) {
+    const thumb = await thumbnail(data.thumb);
+    // Removed, or given a thumbnail by another job, while this one was made.
+    if (!items.includes(item) || item.thumb) {
+      if (thumb.startsWith("blob:")) URL.revokeObjectURL(thumb);
+      if (!items.includes(item)) return;
+    } else {
+      item.thumb = thumb;
+    }
+  }
   if (job.convert) {
     const hdrKind = HDR_KINDS[job.settings.hdr_format];
     const sdrKind = SDR_KINDS[job.settings.sdr_jpeg ? "jpeg" : "png"];
     const base = item.name.replace(/\.[^.]+$/, "");
-    item.outputs = [
-      data.hdr && output(data.hdr, hdrKind, `${base}_hdr.${hdrKind.ext}`),
-      data.sdr && output(data.sdr, sdrKind, `${base}_sdr.${sdrKind.ext}`),
-    ].filter(Boolean);
+    const hdr = data.hdr && output(data.hdr, hdrKind, `${base}_hdr.${hdrKind.ext}`);
+    // What the Discord note says depends on how this file was made.
+    if (hdr) hdr.forDiscord = workerSettings(job.settings).for_discord;
+    item.outputs = [hdr, data.sdr && output(data.sdr, sdrKind, `${base}_sdr.${sdrKind.ext}`)].filter(Boolean);
     item.status = "done";
     if (job.settings.save === "folder" && folder) {
       try {
@@ -221,9 +266,16 @@ function workerSettings(values) {
     sdr: values.mode !== "hdr",
     hdr_format: values.hdr_format,
     for_discord: values.for_discord && values.hdr_format === 0,
+    full_precision: values.full_precision,
+    avif_quality: values.avif_quality,
+    avif_speed: values.avif_speed,
+    avif_full_color: values.avif_full_color,
     hdr_peak: values.hdr_peak,
     sdr_jpeg: values.sdr_jpeg,
+    jpeg_quality: values.jpeg_quality,
     sdr_white: values.sdr_white,
+    sdr_peak: values.sdr_peak,
+    input_white: values.input_white,
     max_height: values.max_height,
   };
 }
@@ -237,7 +289,7 @@ async function thumbnail({ width, height, rgba }) {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
-  canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer), width, height), 0, 0);
+  canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.byteLength), width, height), 0, 0);
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
   return blob ? URL.createObjectURL(blob) : canvas.toDataURL();
 }
@@ -455,13 +507,21 @@ function download(file) {
 
 async function downloadAll() {
   const done = items.filter((i) => i.status === "done");
-  const files = done.flatMap((item) => item.outputs.map((o) => ({ ...o, modified: new Date(item.file.lastModified) })));
+  const files = done.flatMap((item) => item.outputs.map((o) => ({ output: o, modified: new Date(item.file.lastModified) })));
   if (files.length === 1) {
-    download(files[0]);
+    // The row's own file, so its object URL is kept and released with it.
+    download(files[0].output);
     return;
   }
-  const total = files.reduce((sum, f) => sum + f.size, 0);
-  if (total > MAX_ZIP_BYTES - files.length * 200) {
+  const names = new Set();
+  const entries = files.map(({ output: f, modified }) => {
+    let name = f.name;
+    for (let n = 2; names.has(name.toLowerCase()); n++) name = f.name.replace(/(\.[^.]+)$/, ` (${n})$1`);
+    names.add(name.toLowerCase());
+    return { name, blob: f.blob, modified };
+  });
+  const total = files.reduce((sum, f) => sum + f.output.size, 0);
+  if (entries.length > MAX_ZIP_FILES || total + zipOverhead(entries) > MAX_ZIP_BYTES) {
     showMessage("These files are too large for one .zip. Download them one by one with the buttons on each row.");
     return;
   }
@@ -469,15 +529,7 @@ async function downloadAll() {
   button.disabled = true;
   $("zip-label").textContent = "Making the .zip";
   try {
-    const names = new Set();
-    const entries = [];
-    for (const f of files) {
-      let name = f.name;
-      for (let n = 2; names.has(name.toLowerCase()); n++) name = f.name.replace(/(\.[^.]+)$/, ` (${n})$1`);
-      names.add(name.toLowerCase());
-      entries.push({ name, bytes: new Uint8Array(await f.blob.arrayBuffer()), modified: f.modified });
-    }
-    const blob = zip(entries);
+    const blob = await zipInWorker(entries);
     const file = { name: "hdrshot.zip", blob };
     download(file);
     setTimeout(() => URL.revokeObjectURL(file.url), 60_000);
@@ -487,6 +539,24 @@ async function downloadAll() {
     button.disabled = false;
     $("zip-label").textContent = "Download all as .zip";
   }
+}
+
+/** The .zip of `files`, each { name, blob, modified }, made in a worker. */
+function zipInWorker(files) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL("zip-worker.js", import.meta.url), { type: "module" });
+    worker.onmessage = ({ data }) => {
+      worker.terminate();
+      if (data.error) reject(new Error(data.error));
+      else resolve(data.blob);
+    };
+    worker.onerror = (event) => {
+      event.preventDefault();
+      worker.terminate();
+      reject(new Error(event.message || "the browser stopped it"));
+    };
+    worker.postMessage({ files });
+  });
 }
 
 async function pickFolder() {
@@ -548,10 +618,11 @@ function update() {
     $("result-detail").textContent = `${megabytes(total)} in ${plural(files.length, "file")}${saved}`;
     $("zip").hidden = Boolean(saved);
     $("zip-label").textContent = files.length === 1 ? `Download ${files[0].kind.name}` : "Download all as .zip";
-    $("discord-note").hidden = !files.some((f) => f.kind === HDR_KINDS[0]);
+    const hdrPngs = files.filter((f) => f.kind === HDR_KINDS[0]);
+    $("discord-note").hidden = hdrPngs.length === 0;
     // Discord turns HDR PNGs with a cICP chunk yellow, so the saved PNG only
     // works there when it was made Discord-compatible.
-    $("discord-note").textContent = settings.for_discord
+    $("discord-note").textContent = hdrPngs.every((f) => f.forDiscord)
       ? "To share in Discord, drop the downloaded HDR PNG into the chat. Browsers cannot copy HDR images to the clipboard."
       : "To share in Discord, turn on Discord-compatible PNG in the settings before converting, then drop the downloaded HDR PNG into the chat. Without it, Discord shows the colors wrong. Browsers cannot copy HDR images to the clipboard.";
   }
@@ -608,6 +679,18 @@ function renderSettings() {
   $("s-format").value = String(settings.hdr_format);
   $("s-format-help").textContent = FORMAT_HELP[settings.hdr_format];
   $("s-sdr").value = settings.sdr_jpeg ? "jpeg" : "png";
+  $("s-sdr").querySelector('[value="jpeg"]').textContent = `JPEG, quality ${settings.jpeg_quality}`;
+  // Each format's own settings show only when that format is chosen.
+  $("f-avif").hidden = settings.hdr_format !== 1;
+  $("f-jpeg").hidden = !settings.sdr_jpeg;
+  $("f-precision").hidden = settings.hdr_format !== 0 && settings.hdr_format !== 3;
+  $("s-avif-quality").value = settings.avif_quality;
+  $("s-avif-speed").value = settings.avif_speed;
+  $("s-avif-color").checked = !settings.avif_full_color;
+  $("s-jpeg-quality").value = settings.jpeg_quality;
+  $("s-precision").checked = settings.full_precision;
+  $("s-sdr-peak").value = settings.sdr_peak || "";
+  $("s-input-white").value = settings.input_white || "";
   $("s-white").value = settings.sdr_white;
   $("s-peak").value = settings.hdr_peak || "";
   $("s-discord").checked = settings.for_discord;
@@ -708,6 +791,13 @@ $("s-sdr").addEventListener("change", (e) => changeSettings({ sdr_jpeg: e.target
 $("s-white").addEventListener("change", (e) => changeSettings({ sdr_white: number(e.target, DEFAULTS.sdr_white, 40, 1000) }));
 $("s-peak").addEventListener("change", (e) => changeSettings({ hdr_peak: number(e.target, 0, 100, 10000) }));
 $("s-discord").addEventListener("change", (e) => changeSettings({ for_discord: e.target.checked }));
+$("s-precision").addEventListener("change", (e) => changeSettings({ full_precision: e.target.checked }));
+$("s-avif-quality").addEventListener("change", (e) => changeSettings({ avif_quality: Math.round(number(e.target, DEFAULTS.avif_quality, 1, 100)) }));
+$("s-avif-speed").addEventListener("change", (e) => changeSettings({ avif_speed: Math.round(number(e.target, DEFAULTS.avif_speed, 0, 10)) }));
+$("s-avif-color").addEventListener("change", (e) => changeSettings({ avif_full_color: !e.target.checked }));
+$("s-jpeg-quality").addEventListener("change", (e) => changeSettings({ jpeg_quality: Math.round(number(e.target, DEFAULTS.jpeg_quality, 1, 100)) }));
+$("s-sdr-peak").addEventListener("change", (e) => changeSettings({ sdr_peak: number(e.target, 0, 100, 10000) }));
+$("s-input-white").addEventListener("change", (e) => changeSettings({ input_white: number(e.target, 0, 40, 1000) }));
 $("s-reset").addEventListener("click", () => changeSettings({ ...DEFAULTS, save: settings.save }));
 
 $("viewer-close").addEventListener("click", () => $("viewer").close());

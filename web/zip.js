@@ -15,7 +15,8 @@ function crc32(bytes) {
 }
 
 function dosTime(date) {
-  const year = Math.max(date.getFullYear(), 1980);
+  // DOS dates hold the years 1980 to 2107.
+  const year = Math.min(Math.max(date.getFullYear(), 1980), 2107);
   return {
     time: (date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1),
     date: ((year - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate(),
@@ -24,12 +25,21 @@ function dosTime(date) {
 
 /** The largest .zip this writer makes; it has no ZIP64 support. */
 export const MAX_ZIP_BYTES = 0xffffffff;
+/** The most files in one .zip without ZIP64. */
+export const MAX_ZIP_FILES = 0xffff;
+
+/** Bytes a .zip of `files` takes beyond their contents. */
+export function zipOverhead(files) {
+  const encoder = new TextEncoder();
+  return files.reduce((sum, f) => sum + 30 + 46 + 2 * encoder.encode(f.name).length, 22);
+}
 
 /**
  * A .zip of `files`, each { name, bytes: Uint8Array, modified: Date }.
  * Names must be unique.
  */
 export function zip(files) {
+  if (files.length > MAX_ZIP_FILES) throw new Error(`a .zip holds at most ${MAX_ZIP_FILES} files`);
   const encoder = new TextEncoder();
   const parts = [];
   const central = [];
