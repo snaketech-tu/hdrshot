@@ -382,7 +382,7 @@ impl App {
 
     /// Whether the window is closed, with hdrshot in the tray.
     fn in_tray(&self) -> bool {
-        self.visibility == Visibility::InTray
+        self.visibility != Visibility::Shown
     }
 
     fn running(&self) -> bool {

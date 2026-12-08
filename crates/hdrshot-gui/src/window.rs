@@ -218,9 +218,6 @@ impl<A: App> Runner<A> {
         if let Some(position) = position {
             attributes = attributes.with_position(position);
         }
-        if let Some(theme) = self.app.title_bar_theme() {
-            attributes = attributes.with_theme(Some(theme));
-        }
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
             Err(e) => {
@@ -229,6 +226,11 @@ impl<A: App> Runner<A> {
                 return;
             }
         };
+        // Not as a window attribute: on Windows, `winit` would then never
+        // follow the system theme, also after switching to System.
+        if let Some(theme) = self.app.title_bar_theme() {
+            window.set_theme(Some(theme));
+        }
         egui_winit::apply_viewport_builder_to_window(&self.ctx, &window, &viewport);
         let surface = match softbuffer::Surface::new(&self.softbuffer, window.clone()) {
             Ok(surface) => surface,
@@ -442,15 +444,18 @@ impl<A: App> ApplicationHandler<Repaint> for Runner<A> {
                 if let WindowEvent::ModifiersChanged(modifiers) = &event {
                     running.modifiers = modifiers.state();
                 }
-                if matches!(event, WindowEvent::ThemeChanged(_))
-                    && let Some(theme) = self.app.title_bar_theme()
+                if matches!(
+                    event,
+                    WindowEvent::Focused(true) | WindowEvent::ThemeChanged(_)
+                ) && let Some(theme) = self.app.title_bar_theme()
                 {
-                    // On Windows `winit`'s `set_theme` doesn't update its
-                    // stored `preferred_theme`, so `WM_SETTINGCHANGE` can
-                    // reset the title bar to the system theme after switching
-                    // from System. Reapply directly on `ThemeChanged` instead
-                    // of via `ViewportCommand::SetTheme` on focus, which sends
-                    // `WM_NCACTIVATE` and causes an infinite focus-flicker loop.
+                    // On Windows, `winit` puts the title bar back to the
+                    // system's theme when any system setting changes, without
+                    // an event if that theme stays the same. `winit`'s
+                    // `set_theme` only sets it again; egui's `SetTheme`
+                    // also sends `WM_NCACTIVATE`, which `winit` reports as
+                    // losing and getting focus, so on focus it flickered
+                    // without end and kept Quit in the tray from working.
                     running.window.set_theme(Some(theme));
                 }
                 if is_paste(&event, running.modifiers) {

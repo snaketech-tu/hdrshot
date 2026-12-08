@@ -97,7 +97,9 @@ struct Args {
     /// File format of the HDR output: png (16-bit, lossless), avif (10-bit,
     /// about a twentieth of the size), ultrahdr (a JPEG that is SDR in
     /// every viewer and HDR in those that read gain maps) or jxl (JPEG XL,
-    /// lossless, smaller than the PNG for game screenshots and photos).
+    /// lossless, 16-bit, which BandiView needs to show it in HDR, and larger
+    /// than the PNG; with --jxl-10bit smaller than the PNG for game
+    /// screenshots and photos).
     #[arg(long, value_enum, default_value_t = Format::Png)]
     format: Format,
 

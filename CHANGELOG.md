@@ -5,7 +5,8 @@
 ### Upgrading
 
 - A JPEG XL choice saved by 2.9.0 or earlier keeps its 10-bit setting.
-  Turn on **Settings > Output > Full 16-bit JPEG XL** for files BandiView
+  Turn on **Full 16-bit JPEG XL** in Settings, under **Converting files**
+  (and under **Screenshots** for their own output), for files BandiView
   shows in HDR.
 
 ### Changed
@@ -14,7 +15,7 @@
   XL files washed out, in SDR (#74). They are about twice as large;
   turning off **Full 16-bit JPEG XL** (on the command line,
   `--jxl-10bit`) gives the smaller 10-bit files. `--png-16bit` now
-  applies to HDR PNG only.
+  applies to HDR PNG only. The PNG copied for Discord stays 10-bit.
 
 ### Fixed
 
@@ -22,8 +23,9 @@
   between active and inactive while it had focus, and after closing the
   window to the tray, **Quit hdrshot** in the tray menu left hdrshot
   running (#74).
-- A tray Quit could be undone when a question about existing files was
-  open, showing the window again instead.
+- A tray Quit could be undone, showing the window again instead, when a
+  question about existing files was open or files were opened at the same
+  moment.
 - HDR JPEG XL files give their `intensity_target` as 10,000 nits, the PQ
   maximum, as libjxl writes it, instead of the image's brightest pixel,
   which libjxl-based decoders read as the brightness of PQ's top value.

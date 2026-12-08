@@ -938,8 +938,8 @@ pub(crate) fn hdr_format_choice(ui: &mut egui::Ui, format: &mut HdrFormat) {
         "Lossless PNG. The largest files, shown in HDR almost everywhere.",
         "10-bit AVIF, about a twentieth of the PNG's size. Takes a few seconds per image.",
         "A JPEG with a gain map: SDR in every app, HDR where gain maps are read.",
-        "Lossless JPEG XL. Smaller than the PNG for games and photos; desktop \
-         screenshots can come out larger.",
+        "Lossless JPEG XL. In 16 bits, which BandiView needs for HDR, larger than \
+         the PNG; in 10 bits, smaller than the PNG for games and photos.",
     ];
     let choices: Vec<(usize, &str, &str)> = HdrFormat::ALL
         .iter()

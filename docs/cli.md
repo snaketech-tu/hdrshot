@@ -96,7 +96,7 @@ values are in nits and must be above 0.
 
 | Option | Effect |
 | --- | --- |
-| `--format <png\|avif\|ultrahdr\|jxl>` | File format of the HDR output (default `png`): 16-bit lossless PNG, 10-bit AVIF at about a twentieth of the size, an Ultra HDR JPEG with a gain map, which is SDR in every viewer and HDR in those that read gain maps, or a lossless JPEG XL, smaller than the PNG for game screenshots and photos |
+| `--format <png\|avif\|ultrahdr\|jxl>` | File format of the HDR output (default `png`): 16-bit lossless PNG, 10-bit AVIF at about a twentieth of the size, an Ultra HDR JPEG with a gain map, which is SDR in every viewer and HDR in those that read gain maps, or a lossless 16-bit JPEG XL, which BandiView needs to show it in HDR, larger than the PNG (with `--jxl-10bit`, smaller than the PNG for game screenshots and photos) |
 | `--hdr-peak <NITS>` | Limit the brightest highlight to this level, rolling off anything brighter smoothly (default: keep the original brightness) |
 | `--avif-quality <1-100>` | AVIF quality (default 90); higher is closer to the original and larger |
 | `--avif-speed <0-10>` | AVIF encoder speed (default 8); 0 is slowest with the smallest file, 10 is fastest |
