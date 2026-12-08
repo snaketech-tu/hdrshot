@@ -13,8 +13,8 @@ use crate::report::{self, Report};
 use crate::{Args, CaptureArea, ShortcutKeys, clipboard};
 
 /// What to say when a screenshot was taken while Windows had HDR off.
-const HDR_OFF: &str = "HDR is off on this screen, so the screenshot is SDR. Turn on HDR in \
-                       Windows display settings for an HDR screenshot.";
+const HDR_OFF: &str = "HDR is off on this screen, so the screenshot is saved as SDR. Turn on HDR \
+                       in Windows display settings for an HDR screenshot.";
 
 /// Where screenshots go and what they are converted to.
 pub struct Shots {

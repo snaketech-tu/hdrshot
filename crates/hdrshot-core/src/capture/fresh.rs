@@ -2,8 +2,8 @@
 //! converting a screenshot and showing its preview don't read back and
 //! decode the JPEG XR file just written: that took longer than capturing.
 //! A picture is used only while its file is the one saved, the same size
-//! and time; JPEG XR keeps the half floats losslessly, so both give the
-//! same image. Pictures are let go of a minute after saving, so that
+//! and time; JPEG XR keeps the pixels losslessly, so both give the same
+//! image. Pictures are let go of a minute after saving, so that
 //! hdrshot, waiting in the tray, doesn't hold on to them.
 
 use std::path::{Path, PathBuf};
@@ -12,7 +12,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rayon::prelude::*;
 
-use crate::capture::Frame;
+use crate::capture::{Frame, sdr_byte};
+use crate::color::srgb_decode;
 use crate::decode::ScRgbImage;
 
 /// How many screenshots' pictures are kept: the newest. One of a 4K screen
@@ -91,21 +92,81 @@ pub fn image(path: &Path) -> Option<ScRgbImage> {
 }
 
 /// `frame` as the image its JPEG XR file decodes to: opaque, as the
-/// screen's alpha is set to one when captured, and HDR, as half floats
-/// are.
+/// screen's alpha is set to one when captured. An HDR screen's is the half
+/// floats; an SDR screen's is saved as 8-bit sRGB (see
+/// [`Frame::sdr_bgr`]), so it is those values, read as SDR.
 fn to_image(frame: &Frame) -> ScRgbImage {
-    let half = |bits: u16| half::f16::from_bits(bits).to_f32();
-    let pixels = frame
-        .pixels
-        .par_iter()
-        .map(|&[r, g, b, _]| [half(r), half(g), half(b)])
-        .collect();
-    ScRgbImage::new(frame.width as u32, frame.height as u32, pixels)
+    let pixels = if frame.hdr {
+        let half = |bits: u16| half::f16::from_bits(bits).to_f32();
+        frame
+            .pixels
+            .par_iter()
+            .map(|&[r, g, b, _]| [half(r), half(g), half(b)])
+            .collect()
+    } else {
+        let sdr = |bits: u16| srgb_decode(f32::from(sdr_byte(bits)) / 255.0);
+        frame
+            .pixels
+            .par_iter()
+            .map(|&[r, g, b, _]| [sdr(r), sdr(g), sdr(b)])
+            .collect()
+    };
+    let mut image = ScRgbImage::new(frame.width as u32, frame.height as u32, pixels);
+    image.hdr = frame.hdr;
+    image
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An SDR screen's kept picture is what its 8-bit file decodes to,
+    /// bit for bit, and reads as SDR. The file is written here with the
+    /// `jxr` crate, in the layout Windows' encoder is given.
+    #[test]
+    fn sdr_picture_is_its_8_bit_file() {
+        let pixels: Vec<[u16; 4]> = (0..16 * 16)
+            .map(|i: u32| {
+                let v = |n: u32| half::f16::from_f32((i * n % 300) as f32 / 255.0 - 0.1).to_bits();
+                [v(7), v(13), v(29), 0x3c00]
+            })
+            .collect();
+        let frame = Frame {
+            width: 16,
+            height: 16,
+            pixels,
+            left: 0,
+            top: 0,
+            hdr: false,
+        };
+        let bgr = frame.sdr_bgr();
+        let format = jxr::PixelFormat::U8(jxr::ChannelLayout::Bgr);
+        let source = jxr::SourceImage::new(16, 16, format, jxr::SourceSamples::U8(&bgr)).unwrap();
+        let file = jxr::encode(&source, &jxr::EncodeRequest::lossless()).unwrap();
+        let decoded = crate::decode::decode(&file).unwrap();
+        let kept = to_image(&frame);
+        assert!(!kept.hdr && !decoded.hdr);
+        let bits =
+            |p: &[[f32; 3]]| -> Vec<[u32; 3]> { p.iter().map(|c| c.map(f32::to_bits)).collect() };
+        assert_eq!(bits(&kept.pixels), bits(&decoded.pixels));
+        // Converting gives only the SDR PNG, with the screen's own pixels.
+        let converted = crate::convert_image(kept, &crate::ConvertOptions::default()).unwrap();
+        assert!(converted.sdr_input && converted.hdr.is_none());
+        let png = converted.sdr.unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+            .read_info()
+            .unwrap();
+        let mut rgb = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut rgb).unwrap();
+        let rgb = &rgb[..info.buffer_size()];
+        let step = info.color_type.samples();
+        let screen: Vec<u8> = bgr.chunks(3).flat_map(|p| [p[2], p[1], p[0]]).collect();
+        let saved: Vec<u8> = rgb.chunks(step).flat_map(|p| [p[0], p[1], p[2]]).collect();
+        assert_eq!(saved, screen);
+        // White is 255, and what is below black is 0.
+        assert_eq!(sdr_byte(0x3c00), 255);
+        assert_eq!(sdr_byte(0xc000), 0);
+    }
 
     fn frame(value: u16) -> Frame {
         Frame {

@@ -18,8 +18,8 @@ use super::{
 const RECENT_CAPTURE: Duration = Duration::from_mins(5);
 
 /// What to say when a screenshot was taken while Windows had HDR off.
-const HDR_OFF: &str = "HDR is off on this screen, so the screenshot is SDR. Turn on HDR in \
-                       Windows display settings for an HDR screenshot.";
+const HDR_OFF: &str = "HDR is off on this screen, so the screenshot is saved as SDR. Turn on HDR \
+                       in Windows display settings for an HDR screenshot.";
 
 /// How long the toast saying a screenshot was saved stays up.
 const SAVED_TOAST_SECONDS: f64 = 2.5;

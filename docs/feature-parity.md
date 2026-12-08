@@ -80,6 +80,7 @@ feature lives when it isn't a saved setting.
 | Afterwards: copy, open the folder, nothing | `--copy`, `--copy-small`, `--reveal` | `after_shot` |
 | Shutter sound | `--shutter-sound` | `shutter_sound` |
 | HDR off warning | Printed | Toast or notification |
+| HDR off: saved as SDR (`_sdr`, no `_hdr`) | Same core capture | Same core capture |
 
 ## Only on one side
 
