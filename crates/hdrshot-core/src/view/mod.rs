@@ -1,17 +1,21 @@
 //! The HDR viewer: images full screen, in HDR on an HDR display.
 //!
-//! On Windows it is a window of its own, full screen or not, drawn with Direct3D 11 in scRGB
-//! (half floats, linear, 1.0 = 80 nits), the format Windows composes HDR
-//! in. Images are decoded to scRGB anyway, so they are shown with the
-//! brightness the file holds, untouched. With HDR off, or on an SDR
-//! display, the image is tone-mapped to SDR as the SDR outputs are.
+//! It is a window of its own, full screen or not. On Windows it is drawn
+//! with Direct3D 11 in scRGB (half floats, linear, 1.0 = 80 nits), the
+//! format Windows composes HDR in. Images are decoded to scRGB anyway, so
+//! they are shown with the brightness the file holds, untouched. On macOS
+//! it is drawn with Metal in extended linear sRGB, the same with 1.0 at
+//! SDR white (EDR), taken as 100 nits as macOS does for HDR video. With HDR
+//! off, or on an SDR display, the image is tone-mapped to SDR as the SDR
+//! outputs are.
 //!
 //! Highlights brighter than the display can show are left to the display
 //! by default, as Windows Photos does; [`Action::RollOff`] instead rolls
 //! them off smoothly into the display's range ([`roll_off`]).
 //!
 //! This module holds what doesn't depend on the platform: the keys, the
-//! zoom and pan, the tone curve, the info line. The window is in `imp`.
+//! zoom and pan, the tone curve, the info line. The decoding and the
+//! images kept are in `load`, the windows in `imp` (Windows) and `mac`.
 
 use std::path::{Path, PathBuf};
 
@@ -20,6 +24,10 @@ use crate::{InputOptions, SdrOptions};
 
 #[cfg(windows)]
 mod imp;
+#[cfg(any(windows, target_os = "macos"))]
+mod load;
+#[cfg(target_os = "macos")]
+mod mac;
 
 /// What the viewer needs besides the files.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -43,14 +51,16 @@ pub struct Viewed {
 }
 
 /// Whether this platform has the HDR viewer.
-pub const AVAILABLE: bool = cfg!(windows);
+pub const AVAILABLE: bool = cfg!(any(windows, target_os = "macos"));
 
 /// Shows `files`, starting with `files[start]`, until the user closes
-/// the viewer. Blocks; call it on a thread of its own when the caller has
-/// a window to keep running.
+/// the viewer. Blocks. On Windows, call it on a thread of its own when
+/// the caller has a window to keep running; on macOS, call it on the main
+/// thread of a program without windows of its own, such as the CLI, as
+/// it runs the app's event loop. Elsewhere use [`open`].
 #[cfg_attr(
-    not(windows),
-    allow(clippy::unnecessary_wraps, reason = "Windows can fail")
+    not(any(windows, target_os = "macos")),
+    allow(clippy::unnecessary_wraps, reason = "Windows and macOS can fail")
 )]
 pub fn show(files: Vec<PathBuf>, start: usize, options: &ViewOptions) -> Result<Viewed, String> {
     if files.is_empty() {
@@ -61,11 +71,68 @@ pub fn show(files: Vec<PathBuf>, start: usize, options: &ViewOptions) -> Result<
     {
         imp::show(files, start, options)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        mac::show(files, start, options)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (start, options);
         Err(UNAVAILABLE.to_owned())
     }
+}
+
+/// Opens the viewer for an app with windows of its own and returns at
+/// once; `closed` gets what [`show`] returns once the viewer closes, or
+/// why it couldn't open. On Windows the viewer runs on a thread of its
+/// own; on macOS it must be called on the main thread, and the viewer
+/// runs in the app's event loop there.
+pub fn open(
+    files: Vec<PathBuf>,
+    start: usize,
+    options: ViewOptions,
+    closed: impl FnOnce(Result<Viewed, String>) + Send + 'static,
+) {
+    if files.is_empty() {
+        closed(Err("No images to show".to_owned()));
+        return;
+    }
+    let start = start.min(files.len() - 1);
+    #[cfg(windows)]
+    {
+        let closed = std::sync::Arc::new(std::sync::Mutex::new(Some(closed)));
+        let on_thread = std::sync::Arc::clone(&closed);
+        let started = std::thread::Builder::new()
+            .name("hdr viewer".to_owned())
+            .spawn(move || {
+                let result = imp::show(files, start, &options);
+                if let Some(closed) = take(&on_thread) {
+                    closed(result);
+                }
+            });
+        if let Err(e) = started
+            && let Some(closed) = take(&closed)
+        {
+            closed(Err(format!("Couldn't open the HDR viewer: {e}")));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        mac::open(files, start, options, Box::new(closed));
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = (start, options);
+        closed(Err(UNAVAILABLE.to_owned()));
+    }
+}
+
+/// The callback in `slot`, once.
+#[cfg(windows)]
+fn take<T>(slot: &std::sync::Mutex<Option<T>>) -> Option<T> {
+    slot.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
 }
 
 /// Gets the viewer ready ahead of time, so it opens faster: loads the
@@ -75,10 +142,12 @@ pub fn show(files: Vec<PathBuf>, start: usize, options: &ViewOptions) -> Result<
 pub fn warm_up() {
     #[cfg(windows)]
     imp::warm_up();
+    #[cfg(target_os = "macos")]
+    mac::warm_up();
 }
 
-/// Why [`show`] fails on platforms other than Windows.
-pub const UNAVAILABLE: &str = "The HDR viewer is only available on Windows for now";
+/// Why [`show`] fails on other platforms.
+pub const UNAVAILABLE: &str = "The HDR viewer is only available on Windows and macOS for now";
 
 /// The images in `paths` to step through: files as given, and the images
 /// in each folder (not in subfolders), by name. Unlike converting, a
@@ -107,7 +176,10 @@ pub fn files_to_show(paths: &[PathBuf]) -> Vec<PathBuf> {
 
 /// The images the viewer keeps around the one shown: it, the next and
 /// the previous, in the order they are wanted.
-#[cfg_attr(not(windows), allow(dead_code, reason = "used by the Windows viewer"))]
+#[cfg_attr(
+    not(any(windows, target_os = "macos")),
+    allow(dead_code, reason = "used by the viewers")
+)]
 pub(crate) fn neighbours(index: usize, count: usize) -> Vec<usize> {
     let mut indices = vec![index];
     if index + 1 < count {
@@ -123,7 +195,10 @@ pub(crate) fn neighbours(index: usize, count: usize) -> Vec<usize> {
 /// lacks, and says which ones it let go of since it last asked; images
 /// sent are not made twice unless let go of, even when a request is
 /// skipped for a newer one or crosses an image on its way to the viewer.
-#[cfg_attr(not(windows), allow(dead_code, reason = "used by the Windows viewer"))]
+#[cfg_attr(
+    not(any(windows, target_os = "macos")),
+    allow(dead_code, reason = "used by the viewers")
+)]
 #[derive(Debug, Default)]
 pub(crate) struct Requests {
     generation: u32,
@@ -131,7 +206,10 @@ pub(crate) struct Requests {
     sent: Vec<usize>,
 }
 
-#[cfg_attr(not(windows), allow(dead_code, reason = "used by the Windows viewer"))]
+#[cfg_attr(
+    not(any(windows, target_os = "macos")),
+    allow(dead_code, reason = "used by the viewers")
+)]
 impl Requests {
     /// Takes in a request. A new generation (the display switched between
     /// HDR and SDR) makes everything again.
@@ -203,6 +281,50 @@ pub fn key_action(key: u16) -> Option<Action> {
         0x54 => Action::RollOff,
         0x49 => Action::Info,
         _ => return None,
+    })
+}
+
+/// The modifier keys held with a key on a Mac.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Held {
+    pub command: bool,
+    pub control: bool,
+}
+
+/// The action of a key on a Mac: `code` is its virtual key code, `text`
+/// what it types without modifiers, so letters follow the keyboard layout.
+/// With Command held, only Command-W (close) and Control-Command-F (full
+/// screen) are the viewer's.
+pub fn mac_key_action(code: u16, text: &str, held: Held) -> Option<Action> {
+    let text = text.to_lowercase();
+    if held.command {
+        return match text.as_str() {
+            "w" => Some(Action::Close),
+            "f" if held.control => Some(Action::FullScreen),
+            _ => None,
+        };
+    }
+    Some(match code {
+        53 => Action::Escape,
+        // Space, Return and Enter.
+        49 | 36 | 76 => Action::Close,
+        103 => Action::FullScreen,
+        // Left, Up, Page Up, Delete.
+        123 | 126 | 116 | 51 => Action::Previous,
+        // Right, Down, Page Down.
+        124 | 125 | 121 => Action::Next,
+        115 => Action::First,
+        119 => Action::Last,
+        _ => match text.as_str() {
+            "f" => Action::FullScreen,
+            "+" | "=" => Action::ZoomIn,
+            "-" => Action::ZoomOut,
+            "0" => Action::Fit,
+            "1" => Action::Actual,
+            "t" => Action::RollOff,
+            "i" => Action::Info,
+            _ => return None,
+        },
     })
 }
 
@@ -513,6 +635,59 @@ mod tests {
         peak: 12.5,
         sdr_white: 2.5,
     };
+
+    #[test]
+    fn mac_keys() {
+        assert_eq!(
+            mac_key_action(53, "\u{1b}", Held::default()),
+            Some(Action::Escape)
+        );
+        assert_eq!(mac_key_action(124, "", Held::default()), Some(Action::Next));
+        assert_eq!(
+            mac_key_action(3, "f", Held::default()),
+            Some(Action::FullScreen)
+        );
+        // Letters count by what they type, wherever the layout puts them.
+        assert_eq!(
+            mac_key_action(0, "T", Held::default()),
+            Some(Action::RollOff)
+        );
+        assert_eq!(
+            mac_key_action(
+                13,
+                "w",
+                Held {
+                    command: true,
+                    control: false
+                }
+            ),
+            Some(Action::Close)
+        );
+        assert_eq!(
+            mac_key_action(
+                3,
+                "f",
+                Held {
+                    command: true,
+                    control: true
+                }
+            ),
+            Some(Action::FullScreen)
+        );
+        // Command-F and others are left to the system.
+        assert_eq!(
+            mac_key_action(
+                3,
+                "f",
+                Held {
+                    command: true,
+                    control: false
+                }
+            ),
+            None
+        );
+        assert_eq!(mac_key_action(40, "k", Held::default()), None);
+    }
 
     #[test]
     fn keys() {

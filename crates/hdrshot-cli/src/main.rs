@@ -73,10 +73,10 @@ struct Args {
     info: bool,
 
     /// Show the inputs in a window instead of converting them, in true HDR
-    /// on an HDR display (Windows). Folders show every image in them,
-    /// converted ones too. Left and Right step through the images, the
-    /// wheel zooms, 0 fits, 1 shows 100%, F, F11, Alt+Enter or a
-    /// double-click switches full screen, T fits highlights brighter than
+    /// on an HDR display (Windows and macOS). Folders show every image in
+    /// them, converted ones too. Left and Right step through the images,
+    /// the wheel zooms, 0 fits, 1 shows 100%, F or a double-click switches
+    /// full screen, T fits highlights brighter than
     /// the display to it, I keeps the info line, Esc closes. With HDR off
     /// the images are tone-mapped as --sdr-white and --sdr-peak say.
     #[arg(long, conflicts_with_all = ["info", "dry_run", "watch", "capture"])]
@@ -624,7 +624,7 @@ fn main() -> ExitCode {
     exit_code(failed)
 }
 
-/// `--view`: shows the inputs full screen until the viewer closes.
+/// `--view`: shows the inputs until the viewer closes.
 fn view(args: &Args, options: &ConvertOptions) -> ExitCode {
     let mut missing = false;
     for input in args.inputs.iter().filter(|i| !i.exists()) {

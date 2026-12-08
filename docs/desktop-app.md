@@ -109,9 +109,9 @@ new file in the watch folder.
   if it stays black, saves nothing and says so. A window that is black on
   a screen that isn't is saved as usual.
 
-## HDR viewer (Windows)
+## HDR viewer (Windows and macOS)
 
-On Windows, clicking an image, in the file list or the Screenshots view,
+On Windows and macOS, clicking an image, in the file list or the Screenshots view,
 shows it in true HDR, with the brightness the file holds: press Space
 with a file selected, or pick **View** from the right-click menu, to do
 the same. It opens in a window you can move, resize and maximize; **F**,
@@ -142,13 +142,28 @@ that screen's HDR state and brightness.
 | Esc | Back to the window when full screen was switched on in the viewer; otherwise close |
 | Space, Enter | Close |
 
+### On a Mac
+
+The viewer draws with Metal in extended dynamic range (EDR), so on a Mac
+with an XDR display, or an external HDR display, highlights show brighter
+than white, up to what the display can show at its current brightness.
+macOS places SDR white where the brightness slider puts it, and HDR images
+show with 100 nits there, as macOS shows HDR video. Displays with little
+or no headroom above white show the tone-mapped SDR picture. Full screen is
+the Mac's own: the viewer gets a Space of its own.
+
+The keys are the same, with these additions: **Control-Command-F**
+switches full screen and **Command-W** closes. On a trackpad, pinch to
+zoom, double-tap with two fingers to switch between fit and 100%, and
+move a zoomed image with two fingers.
+
 The info line shows for a moment after each step. A file brighter than
 your display shows as is by default, as Windows Photos shows it: the
 display clips or rolls off what it can't show. **T** rolls those
 highlights off smoothly to the display's peak instead.
 
-On macOS and Linux, and should the viewer fail to open, clicking an image
-shows the large SDR preview instead; on Windows its **View in HDR**
+On Linux, and should the viewer fail to open, clicking an image shows
+the large SDR preview instead; on Windows and macOS its **View in HDR**
 button tries the HDR viewer again.
 
 ## Where each HDR format shows in HDR

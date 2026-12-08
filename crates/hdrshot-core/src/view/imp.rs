@@ -6,14 +6,11 @@
 //! the window procedure keeps no state. Images are decoded on a thread of
 //! their own, the next and previous ones ahead of time.
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use rayon::prelude::*;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile};
 use windows::Win32::Graphics::Direct3D::{
@@ -69,9 +66,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, HSTRING, Interface, PCSTR, PCWSTR, s, w};
 
-use super::{Action, Camera, Display, Shown, Tone, ViewOptions, Viewed, ZOOM_STEP};
-use crate::color::{SCRGB_WHITE_NITS, srgb_decode};
-use crate::{ScRgbImage, input, light_levels, resize, sdr_rgb8};
+use super::load::{Images, Pixels};
+use super::{Action, Camera, Display, Tone, ViewOptions, Viewed, ZOOM_STEP};
+use crate::color::SCRGB_WHITE_NITS;
 
 /// Posted to the window: an image was decoded.
 const WM_LOADED: u32 = WM_APP + 1;
@@ -88,8 +85,6 @@ const INFO_TIMER: usize = 1;
 const INFO_TIME: Duration = Duration::from_millis(2500);
 /// A drag shorter than this, in pixels, is a click.
 const CLICK_SLOP: i32 = 5;
-/// The largest texture Direct3D 11 takes on every GPU.
-const MAX_TEXTURE: u32 = 16_384;
 /// SDR white when Windows doesn't say, in scRGB: 200 nits.
 const DEFAULT_SDR_WHITE: f32 = 2.5;
 /// Peak when the display doesn't say, in scRGB: 1,000 nits.
@@ -154,7 +149,7 @@ fn run(files: Vec<PathBuf>, start: usize, options: &ViewOptions) -> Result<Viewe
             }
             viewer.pump();
             Ok(Viewed {
-                index: viewer.index,
+                index: viewer.images.index,
                 full_screen: viewer.full_screen(),
             })
         }
@@ -312,228 +307,6 @@ unsafe extern "system" fn window_proc(
         // SAFETY: the default handling, as for any message.
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
-}
-
-/// An image decoded for the viewer, as the GPU takes it.
-struct Prepared {
-    index: usize,
-    /// The display state it was made for; see [`Viewer::generation`].
-    generation: u32,
-    result: Result<Pixels, String>,
-}
-
-struct Pixels {
-    width: u32,
-    height: u32,
-    /// RGBA half floats, linear, alpha 1.
-    rgba: Vec<u16>,
-    /// What the image is; see [`Look`].
-    look: Look,
-    /// How long reading and decoding it took.
-    took: Duration,
-}
-
-/// What decides how bright an image shows, applied when drawing so a
-/// change of screen or SDR white needs no new decode.
-#[derive(Clone, Copy)]
-struct Look {
-    /// Whether the image is HDR.
-    hdr: bool,
-    /// The image's own SDR white in nits, for gain map photos.
-    white: Option<f32>,
-    /// Its brightest channel, in scRGB, as decoded.
-    max: f32,
-}
-
-impl Look {
-    /// The multiplier for its pixels on `display`, which the texture was
-    /// made for: HDR pixels are scaled there, SDR ones are final.
-    fn scale(&self, display: &Display) -> f32 {
-        if display.hdr {
-            super::hdr_scale(self.hdr, self.white, display)
-        } else {
-            1.0
-        }
-    }
-}
-
-/// What the loader is asked for: these images, in this order, made for
-/// a display that shows HDR or not. `dropped` are images the viewer let
-/// go of since its last request, so the loader makes them again if they
-/// are wanted again; the others it sent are not made twice.
-struct Wanted {
-    generation: u32,
-    display: Display,
-    indices: Vec<usize>,
-    dropped: Vec<usize>,
-}
-
-/// Starts the thread that decodes images; it ends when `Sender` is
-/// dropped.
-fn start_loader(
-    hwnd: HWND,
-    files: Vec<PathBuf>,
-    options: ViewOptions,
-) -> (Sender<Wanted>, Receiver<Prepared>) {
-    let (wanted_tx, wanted_rx) = channel::<Wanted>();
-    let (done_tx, done_rx) = channel();
-    let window = hwnd.0 as isize;
-    std::thread::spawn(move || {
-        let mut wanted: Option<Wanted> = None;
-        let mut book = super::Requests::default();
-        loop {
-            // Every request counts, for what it dropped; the newest says
-            // what is wanted.
-            loop {
-                match wanted_rx.try_recv() {
-                    Ok(w) => {
-                        book.take(w.generation, &w.indices, &w.dropped);
-                        wanted = Some(w);
-                    }
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => return,
-                }
-            }
-            let (Some(index), Some(w)) = (book.next(), &wanted) else {
-                match wanted_rx.recv() {
-                    Ok(w) => {
-                        book.take(w.generation, &w.indices, &w.dropped);
-                        wanted = Some(w);
-                    }
-                    Err(_) => return,
-                }
-                continue;
-            };
-            let generation = w.generation;
-            book.sent(index);
-            let Some(file) = files.get(index) else {
-                continue;
-            };
-            let result = prepare_timed(file, &options, &w.display);
-            let prepared = Prepared {
-                index,
-                generation,
-                result,
-            };
-            if done_tx.send(prepared).is_err() {
-                return;
-            }
-            // SAFETY: posts to the viewer's window, if it is still there.
-            let _ = unsafe {
-                PostMessageW(
-                    Some(HWND(window as *mut _)),
-                    WM_LOADED,
-                    WPARAM(0),
-                    LPARAM(0),
-                )
-            };
-        }
-    });
-    (wanted_tx, done_rx)
-}
-
-/// Decodes `path` and makes the pixels the viewer draws on `display`.
-fn prepare_timed(
-    path: &std::path::Path,
-    options: &ViewOptions,
-    display: &Display,
-) -> Result<Pixels, String> {
-    let start = Instant::now();
-    prepare(path, options, display).map(|mut p| {
-        p.took = start.elapsed();
-        p
-    })
-}
-
-fn prepare(
-    path: &std::path::Path,
-    options: &ViewOptions,
-    display: &Display,
-) -> Result<Pixels, String> {
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let image = input::decode_to_show(&bytes, &options.input).map_err(|e| e.to_string())?;
-    drop(bytes);
-    // The SDR picture needs the full light levels; HDR only the peak.
-    let levels = if display.hdr {
-        crate::LightLevels {
-            max: brightest(&image),
-            average: 0.0,
-            p999: 0.0,
-        }
-    } else {
-        light_levels(&image)
-    };
-    let image = fit_texture(image);
-    let look = Look {
-        hdr: image.hdr,
-        white: image.sdr_white,
-        max: levels.max / SCRGB_WHITE_NITS,
-    };
-    let rgba = if display.hdr {
-        hdr_pixels(&image)
-    } else {
-        sdr_pixels(&image, &levels, options)
-    };
-    Ok(Pixels {
-        width: image.width,
-        height: image.height,
-        rgba,
-        look,
-        took: Duration::ZERO,
-    })
-}
-
-/// The brightest channel of any pixel, in nits.
-fn brightest(image: &ScRgbImage) -> f32 {
-    image
-        .pixels
-        .par_iter()
-        .map(|p| p[0].max(p[1]).max(p[2]))
-        .reduce(|| 0.0, f32::max)
-        * SCRGB_WHITE_NITS
-}
-
-/// `image`, made smaller if the GPU can't take it whole.
-fn fit_texture(image: ScRgbImage) -> ScRgbImage {
-    if image.width <= MAX_TEXTURE && image.height <= MAX_TEXTURE {
-        return image;
-    }
-    let (w, h) = resize::fit_box(image.width, image.height, MAX_TEXTURE, MAX_TEXTURE);
-    resize::resize(&image, w, h)
-}
-
-/// The image's scRGB as is, as half floats; transparent parts over black.
-/// Negative values, colours outside BT.709, are kept: scRGB has them.
-fn hdr_pixels(image: &ScRgbImage) -> Vec<u16> {
-    let alpha = image.alpha.as_deref();
-    let mut out = vec![0u16; image.pixels.len() * 4];
-    out.par_chunks_mut(4).enumerate().for_each(|(i, o)| {
-        let a = alpha.map_or(1.0, |a| a[i]);
-        let p = image.pixels[i];
-        o[0] = half::f16::from_f32(p[0] * a).to_bits();
-        o[1] = half::f16::from_f32(p[1] * a).to_bits();
-        o[2] = half::f16::from_f32(p[2] * a).to_bits();
-        o[3] = half::f16::ONE.to_bits();
-    });
-    out
-}
-
-/// The tone-mapped SDR picture, as the SDR outputs are made, linear.
-fn sdr_pixels(image: &ScRgbImage, levels: &crate::LightLevels, options: &ViewOptions) -> Vec<u16> {
-    let rgb = sdr_rgb8(image, levels, &options.sdr);
-    let table: Vec<u16> = (0..=255u8)
-        .map(|v| half::f16::from_f32(srgb_decode(f32::from(v) / 255.0)).to_bits())
-        .collect();
-    let mut out = vec![0u16; image.pixels.len() * 4];
-    out.par_chunks_mut(4)
-        .zip(rgb.par_chunks(3))
-        .for_each(|(o, c)| {
-            o[0] = table[c[0] as usize];
-            o[1] = table[c[1] as usize];
-            o[2] = table[c[2] as usize];
-            o[3] = half::f16::ONE.to_bits();
-        });
-    out
 }
 
 /// Where the display state comes from: DXGI for HDR and the peak, the
@@ -1122,14 +895,6 @@ fn text_strip(lines: &[&str], width: u32, dpi: u32) -> Option<(Vec<u8>, u32)> {
     }
 }
 
-/// The image on the GPU and what goes with it.
-struct Loaded {
-    view: ID3D11ShaderResourceView,
-    size: (u32, u32),
-    look: Look,
-    took: Duration,
-}
-
 /// Whether the viewer is full screen, and how it got so.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Screen {
@@ -1146,20 +911,7 @@ struct Viewer {
     hwnd: HWND,
     monitor: HMONITOR,
     gpu: Gpu,
-    files: Vec<PathBuf>,
-    index: usize,
-    display: Display,
-    /// Bumped when the display changes between HDR and SDR, so images
-    /// made for the old state are made again.
-    generation: u32,
-    wanted: Sender<Wanted>,
-    done: Receiver<Prepared>,
-    /// The image shown and its neighbours once decoded and on the GPU,
-    /// or why they can't be shown. The loader makes each once, so they
-    /// are kept while they stay neighbours.
-    loaded: HashMap<usize, Result<Loaded, String>>,
-    /// Images let go of since the last request; see [`Wanted::dropped`].
-    dropped: Vec<usize>,
+    images: Images<ID3D11ShaderResourceView>,
     /// How often in a row the GPU was lost; see [`Viewer::recover`].
     lost: u32,
     camera: Camera,
@@ -1186,27 +938,25 @@ impl Viewer {
         options: ViewOptions,
     ) -> windows::core::Result<Self> {
         // Decoding starts first, while the GPU gets ready.
-        let display = display_of(monitor);
-        let (wanted, done) = start_loader(hwnd, files.clone(), options);
-        let _ = wanted.send(Wanted {
-            generation: 0,
-            display,
-            indices: vec![index],
-            dropped: Vec::new(),
-        });
+        let window = hwnd.0 as isize;
+        let wake = move || {
+            // SAFETY: posts to the viewer's window, if it is still there.
+            let _ = unsafe {
+                PostMessageW(
+                    Some(HWND(window as *mut _)),
+                    WM_LOADED,
+                    WPARAM(0),
+                    LPARAM(0),
+                )
+            };
+        };
+        let images = Images::new(files, index, display_of(monitor), options, wake);
         let gpu = Gpu::new(hwnd, client_size(hwnd))?;
         Ok(Self {
             hwnd,
             monitor,
             gpu,
-            files,
-            index,
-            display,
-            generation: 0,
-            wanted,
-            done,
-            loaded: HashMap::new(),
-            dropped: Vec::new(),
+            images,
             lost: 0,
             camera: Camera::default(),
             roll_off: false,
@@ -1321,10 +1071,10 @@ impl Viewer {
             Action::FullScreen => {
                 self.set_full_screen(!self.full_screen());
             }
-            Action::Previous => self.go(self.index.checked_sub(1)),
-            Action::Next => self.go(Some(self.index + 1)),
+            Action::Previous => self.go(self.images.index.checked_sub(1)),
+            Action::Next => self.go(Some(self.images.index + 1)),
             Action::First => self.go(Some(0)),
-            Action::Last => self.go(self.files.len().checked_sub(1)),
+            Action::Last => self.go(self.images.last()),
             Action::ZoomIn => self.zoom(ZOOM_STEP, center),
             Action::ZoomOut => self.zoom(1.0 / ZOOM_STEP, center),
             Action::Fit => {
@@ -1332,7 +1082,7 @@ impl Viewer {
                 self.render();
             }
             Action::Actual => {
-                if let Some(image) = self.image() {
+                if let Some(image) = self.images.image() {
                     let size = image.size;
                     self.camera.actual_at(center, size, client_size(self.hwnd));
                     self.render();
@@ -1351,7 +1101,7 @@ impl Viewer {
     }
 
     fn zoom(&mut self, factor: f32, at: (f32, f32)) {
-        if let Some(image) = self.image() {
+        if let Some(image) = self.images.image() {
             let size = image.size;
             self.camera
                 .zoom_at(factor, at, size, client_size(self.hwnd));
@@ -1373,7 +1123,7 @@ impl Viewer {
         );
         self.pointer = point;
         self.press = Some((start, true));
-        if let Some(image) = self.image()
+        if let Some(image) = self.images.image()
             && self.camera.zoom.is_some()
         {
             let size = image.size;
@@ -1440,94 +1190,41 @@ impl Viewer {
 
     /// Shows image `index`, if there is one.
     fn go(&mut self, index: Option<usize>) {
-        let Some(index) = index.filter(|&i| i < self.files.len() && i != self.index) else {
-            return;
-        };
-        self.index = index;
-        self.camera = Camera::default();
-        self.request();
-        self.render();
+        if self.images.go(index) {
+            self.camera = Camera::default();
+            self.request();
+            self.render();
+        }
     }
 
-    /// Asks the loader for the image shown and its neighbours, and shows
-    /// the image if it is ready.
+    /// Asks the loader for the image shown and its neighbours.
     fn request(&mut self) {
-        let mut indices = super::neighbours(self.index, self.files.len());
-        let dropped: Vec<usize> = self
-            .loaded
-            .keys()
-            .copied()
-            .filter(|i| !indices.contains(i))
-            .collect();
-        self.loaded.retain(|i, _| indices.contains(i));
-        self.dropped.extend(dropped);
-        indices.retain(|i| !self.loaded.contains_key(i));
-        let _ = self.wanted.send(Wanted {
-            generation: self.generation,
-            display: self.display,
-            indices,
-            dropped: std::mem::take(&mut self.dropped),
-        });
+        self.images.request();
         self.set_title();
         self.flash_info();
     }
 
     fn set_title(&self) {
-        let name = self.files[self.index]
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy();
+        let title = format!("{} - hdrshot", self.images.name());
         // SAFETY: sets this window's title.
-        let _ = unsafe { SetWindowTextW(self.hwnd, &HSTRING::from(format!("{name} - hdrshot"))) };
-    }
-
-    /// The image shown, once it is on the GPU.
-    fn image(&self) -> Option<&Loaded> {
-        self.loaded.get(&self.index).and_then(|l| l.as_ref().ok())
-    }
-
-    /// Why the image shown can't be shown, if it can't.
-    fn error(&self) -> Option<&String> {
-        self.loaded.get(&self.index).and_then(|l| l.as_ref().err())
+        let _ = unsafe { SetWindowTextW(self.hwnd, &HSTRING::from(title)) };
     }
 
     /// Takes in what the loader made and puts it on the GPU.
     fn receive(&mut self) {
-        let mut current = false;
-        while let Ok(prepared) = self.done.try_recv() {
-            if prepared.generation != self.generation {
-                continue;
-            }
-            // One the viewer has stepped away from meanwhile is let go.
-            if prepared.index.abs_diff(self.index) > 1 {
-                self.dropped.push(prepared.index);
-                continue;
-            }
-            let loaded = prepared.result.and_then(|pixels| self.upload(pixels));
-            current |= prepared.index == self.index;
-            self.loaded.insert(prepared.index, loaded);
-        }
-        if current {
-            self.render();
-        }
-    }
-
-    fn upload(&self, pixels: Pixels) -> Result<Loaded, String> {
-        let view = self
-            .gpu
-            .texture(
+        let gpu = &self.gpu;
+        let upload = |pixels: Pixels| {
+            gpu.texture(
                 (pixels.width, pixels.height),
                 DXGI_FORMAT_R16G16B16A16_FLOAT,
                 (pixels.rgba.as_ptr().cast(), 8),
                 true,
             )
-            .map_err(|e| e.message())?;
-        Ok(Loaded {
-            view,
-            size: (pixels.width, pixels.height),
-            look: pixels.look,
-            took: pixels.took,
-        })
+            .map_err(|e| e.message())
+        };
+        if self.images.receive(upload) {
+            self.render();
+        }
     }
 
     /// HDR switched on or off, or the display's brightness changed:
@@ -1551,13 +1248,7 @@ impl Viewer {
                 )
             };
         }
-        if display.hdr != self.display.hdr {
-            // Everything is made again, for the new state.
-            self.generation += 1;
-            self.loaded.clear();
-            self.dropped.clear();
-        }
-        self.display = display;
+        self.images.set_display(display);
         self.request();
         self.render();
     }
@@ -1590,52 +1281,23 @@ impl Viewer {
 
     fn info_visible(&self) -> bool {
         self.pinned_info
-            || self.image().is_none()
+            || self.images.image().is_none()
             || self.info_until.is_some_and(|t| Instant::now() < t)
-    }
-
-    /// The info line's two lines.
-    fn info_lines(&self, screen: (u32, u32)) -> (String, String) {
-        let path = &self.files[self.index];
-        let place = (self.index, self.files.len());
-        if let Some(error) = self.error() {
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            return (
-                format!("Can't show {name}: {error}"),
-                super::HINT.to_owned(),
-            );
-        }
-        let Some(image) = self.image() else {
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            return (format!("Loading {name}…"), super::HINT.to_owned());
-        };
-        let zoom = self.camera.scale(image.size, screen);
-        let shown = Shown {
-            width: image.size.0,
-            height: image.size.1,
-            hdr: image.look.hdr,
-            peak_nits: image.look.max * image.look.scale(&self.display) * SCRGB_WHITE_NITS,
-        };
-        let line = super::info_line(
-            path,
-            place,
-            Some(&shown),
-            &self.display,
-            self.roll_off,
-            zoom,
-        );
-        let line = format!("{line}  ·  decoded in {:.2} s", image.took.as_secs_f32());
-        (line, super::HINT.to_owned())
     }
 
     /// Draws the frame and shows it.
     fn render(&mut self) {
         let screen = client_size(self.hwnd);
         self.gpu.begin(screen);
-        if let Some(image) = self.image() {
+        if let Some(image) = self.images.image() {
             let rect = self.camera.rect(image.size, screen);
-            let scale = image.look.scale(&self.display);
-            let tone = Tone::new(scale, image.look.max * scale, &self.display, self.roll_off);
+            let scale = image.look.scale(&self.images.display);
+            let tone = Tone::new(
+                scale,
+                image.look.max * scale,
+                &self.images.display,
+                self.roll_off,
+            );
             let params = Params {
                 dest: clip_rect(rect, screen),
                 tone: [tone.scale, tone.knee, tone.source_peak, tone.target_peak],
@@ -1647,8 +1309,13 @@ impl Viewer {
             } else {
                 &self.gpu.smooth
             };
-            self.gpu
-                .draw(&self.gpu.image_shader, &image.view, sampler, &params, false);
+            self.gpu.draw(
+                &self.gpu.image_shader,
+                &image.texture,
+                sampler,
+                &params,
+                false,
+            );
         }
         if self.info_visible() {
             self.draw_info(screen);
@@ -1671,16 +1338,14 @@ impl Viewer {
         };
         self.gpu = gpu;
         self.strip = None;
-        self.generation += 1;
-        self.loaded.clear();
-        self.dropped.clear();
+        self.images.reset();
         self.request();
         // SAFETY: posts to this window; drawn by the loop.
         let _ = unsafe { PostMessageW(Some(self.hwnd), WM_REDRAW, WPARAM(0), LPARAM(0)) };
     }
 
     fn draw_info(&mut self, screen: (u32, u32)) {
-        let (line, hint) = self.info_lines(screen);
+        let (line, hint) = self.images.info_lines(screen, &self.camera, self.roll_off);
         let text = format!("{line}\n{hint}");
         let stale = self
             .strip
@@ -1708,8 +1373,8 @@ impl Viewer {
         let bottom = screen.1 as f32;
         let rect = [0.0, bottom - size.1 as f32, screen.0 as f32, bottom];
         // White text at SDR white, as Windows shows white in apps.
-        let white = if self.display.hdr {
-            self.display.sdr_white
+        let white = if self.images.display.hdr {
+            self.images.display.sdr_white
         } else {
             1.0
         };
