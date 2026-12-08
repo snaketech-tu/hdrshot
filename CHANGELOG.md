@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-08
+
 ### Upgrading
 
 - A JPEG XL choice saved by 2.9.0 or earlier keeps its 10-bit setting.
