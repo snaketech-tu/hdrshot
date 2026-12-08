@@ -13,6 +13,8 @@
 
 use std::path::PathBuf;
 
+use rayon::prelude::*;
+
 pub mod controller;
 pub mod fresh;
 pub mod history;
@@ -547,6 +549,23 @@ impl Frame {
             hdr: self.hdr,
         })
     }
+
+    /// The picture as 8-bit sRGB, blue, green, red, as an SDR screenshot
+    /// is saved: a screen with HDR off shows only 8-bit SDR, so nothing
+    /// is lost, and the file then reads as the SDR picture it is.
+    pub fn sdr_bgr(&self) -> Vec<u8> {
+        self.pixels
+            .par_iter()
+            .flat_map_iter(|&[r, g, b, _]| [sdr_byte(b), sdr_byte(g), sdr_byte(r)])
+            .collect()
+    }
+}
+
+/// A half float of the screen as an 8-bit sRGB value.
+pub(crate) fn sdr_byte(half: u16) -> u8 {
+    let linear = half::f16::from_bits(half).to_f32();
+    // Clamped to 0..1 first, so the cast can't overflow.
+    (crate::color::srgb_encode(linear) * 255.0).round() as u8
 }
 
 /// The smallest rectangle that holds all of `rects`; `None` without any.
@@ -831,8 +850,9 @@ pub mod imp {
         HMONITOR, MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint, MonitorFromWindow,
     };
     use windows::Win32::Graphics::Imaging::{
-        CLSID_WICImagingFactory, GUID_ContainerFormatWmp, GUID_WICPixelFormat64bppRGBAHalf,
-        IWICBitmapFrameEncode, IWICImagingFactory, WICBitmapEncoderNoCache,
+        CLSID_WICImagingFactory, GUID_ContainerFormatWmp, GUID_WICPixelFormat24bppBGR,
+        GUID_WICPixelFormat64bppRGBAHalf, IWICBitmapFrameEncode, IWICImagingFactory,
+        WICBitmapEncoderNoCache,
     };
     use windows::Win32::Storage::FileSystem::{
         GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
@@ -1063,7 +1083,15 @@ pub mod imp {
         // SAFETY: COM was initialized on this thread by `take` or the
         // caller; a second call is harmless.
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        let written = save_jxr(&frame, &partial);
+        let mut frame = frame;
+        let mut written = save_jxr(&frame, &partial);
+        if written.is_err() && !frame.hdr {
+            // Should Windows not take 8-bit pixels, the half floats keep
+            // the picture all the same, only read as HDR.
+            let _ = std::fs::remove_file(&partial);
+            frame.hdr = true;
+            written = save_jxr(&frame, &partial);
+        }
         if let Err(e) = written {
             let _ = std::fs::remove_file(&partial);
             return Err(format!("Couldn't save the screenshot: {}", e.message()));
@@ -1636,7 +1664,8 @@ pub mod imp {
     }
 
     /// Saves `frame` as a lossless JPEG XR file with Windows' own encoder,
-    /// the format Game Bar saves HDR screenshots in.
+    /// the format Game Bar saves HDR screenshots in: half floats for an HDR
+    /// screen, 8-bit sRGB for an SDR one.
     fn save_jxr(frame: &Frame, path: &Path) -> windows::core::Result<()> {
         // SAFETY: COM calls on objects made here; the pixels outlive them.
         unsafe {
@@ -1661,20 +1690,31 @@ pub mod imp {
             }
             encode.Initialize(options.as_ref())?;
             encode.SetSize(frame.width as u32, frame.height as u32)?;
-            let wanted: GUID = GUID_WICPixelFormat64bppRGBAHalf;
+            // A screen with HDR off shows 8-bit SDR: saved as that, so
+            // the file is an SDR picture, as Game Bar's are then.
+            let (wanted, sdr): (GUID, Vec<u8>) = if frame.hdr {
+                (GUID_WICPixelFormat64bppRGBAHalf, Vec::new())
+            } else {
+                (GUID_WICPixelFormat24bppBGR, frame.sdr_bgr())
+            };
             let mut format = wanted;
             encode.SetPixelFormat(&raw mut format)?;
             if format != wanted {
                 return Err(windows::core::Error::new(
                     DXGI_ERROR_UNSUPPORTED,
-                    "Windows' JPEG XR encoder doesn't take 16-bit float pixels",
+                    "Windows' JPEG XR encoder doesn't take the screen's pixels",
                 ));
             }
-            let bytes = std::slice::from_raw_parts(
-                frame.pixels.as_ptr().cast::<u8>(),
-                frame.pixels.len() * 8,
-            );
-            let stride = frame.width as u32 * 8;
+            let (bytes, size) = if frame.hdr {
+                let bytes = std::slice::from_raw_parts(
+                    frame.pixels.as_ptr().cast::<u8>(),
+                    frame.pixels.len() * 8,
+                );
+                (bytes, 8)
+            } else {
+                (sdr.as_slice(), 3)
+            };
+            let stride = frame.width as u32 * size;
             // In bands, as WIC limits the size of one call.
             let band = (16 * 1024 * 1024 / stride as usize).max(1);
             for rows in bytes.chunks(band * stride as usize) {
@@ -1736,9 +1776,15 @@ pub mod imp {
         /// The picture kept in memory for converting a screenshot just
         /// taken is exactly what its JPEG XR file decodes to, for any
         /// colors a screen shows: negative ones outside sRGB, tiny ones and
-        /// highlights.
+        /// highlights. A screen with HDR off saves an 8-bit SDR file, and
+        /// the kept picture is that SDR picture too.
         #[test]
         fn kept_picture_is_the_saved_file() {
+            kept_picture_matches(true);
+            kept_picture_matches(false);
+        }
+
+        fn kept_picture_matches(hdr: bool) {
             // SAFETY: initializes COM for this test thread.
             let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
             let mut seed = 7u32;
@@ -1760,9 +1806,10 @@ pub mod imp {
                 pixels,
                 left: 0,
                 top: 0,
-                hdr: true,
+                hdr,
             };
-            let dir = std::env::temp_dir().join(format!("hdrshot-kept-{}", std::process::id()));
+            let dir =
+                std::env::temp_dir().join(format!("hdrshot-kept-{}-{hdr}", std::process::id()));
             let options = Options {
                 folder: dir.clone(),
                 ..Default::default()
@@ -1773,7 +1820,7 @@ pub mod imp {
             let _ = std::fs::remove_dir_all(&dir);
             assert_eq!((kept.width, kept.height), (decoded.width, decoded.height));
             assert_eq!(kept.alpha, decoded.alpha);
-            assert_eq!(kept.hdr, decoded.hdr);
+            assert_eq!((kept.hdr, decoded.hdr), (hdr, hdr));
             let bits = |p: &[[f32; 3]]| -> Vec<[u32; 3]> {
                 p.iter().map(|c| c.map(f32::to_bits)).collect()
             };

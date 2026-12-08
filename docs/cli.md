@@ -138,7 +138,8 @@ then converted with the options given. They are saved in `Pictures\hdrshot`,
 in a folder per game. Every JPEG XR file in that folder counts as a
 screenshot: it gets the screenshot output, if one is given, and
 `--trash-originals` never moves it. When HDR is off on the screen, the
-screenshot is SDR and hdrshot says so.
+screenshot is SDR and hdrshot says so: it is saved as an SDR image named
+`_sdr` instead of `_hdr`.
 
 | Option | Effect |
 | --- | --- |

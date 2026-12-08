@@ -96,8 +96,9 @@ new file in the watch folder.
   taskbar button flashes instead. **Shutter sound** plays a soft click;
   it is off by default.
 - **HDR off.** When HDR is off on the screen the game is on, Windows only
-  has an SDR picture to give, and the app says the screenshot is SDR. Turn
-  on HDR in Windows' display settings to get HDR screenshots.
+  has an SDR picture to give, and the app says the screenshot is SDR. It
+  is saved as what it is, an SDR image named `_sdr` instead of `_hdr`. Turn on HDR in Windows' display settings to get
+  HDR screenshots.
 - **The Screenshots gallery.** A **Screenshots** view next to the file
   list shows the screenshots hdrshot took, newest first and grouped by
   date, with a filter by game. Click one for a large preview. From there
