@@ -133,7 +133,8 @@ that screen's HDR state and brightness.
 | --- | --- |
 | Left, Right (also Up, Down, Page Up, Page Down) | Previous or next image |
 | Home, End | First or last image |
-| Mouse wheel, +, - | Zoom in or out at the pointer |
+| Mouse wheel | Zoom in or out at the pointer |
+| +, - | Zoom in or out at the center |
 | Drag | Move the zoomed image |
 | 0 | Fit the image to the window (never enlarged) |
 | 1 | 100%, pixel for pixel |

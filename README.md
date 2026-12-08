@@ -26,7 +26,7 @@ formats that browsers, Discord and phones show correctly.
 
 It also converts the HDR images you already have, such as Game Bar and
 NVIDIA app screenshots, phone HDR photos, OpenEXR and JPEG XL, on Windows,
-macOS and Linux, and on Windows shows any of them full screen in true HDR.
+macOS and Linux, and on Windows and macOS shows any of them in true HDR.
 
 <p align="center">
 <img src="https://raw.githubusercontent.com/snaketech-tu/hdrshot/main/docs/images/before-after.jpg" width="100%" alt="One screenshot split in two: on the left, dark and gray, as an app without HDR support shows the HDR file; on the right, with warm torchlight and clear detail, as hdrshot converts it.">

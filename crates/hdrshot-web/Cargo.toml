@@ -12,7 +12,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-hdrshot-core = { version = "2.8.0", path = "../hdrshot-core" }
+hdrshot-core = { version = "2.9.0", path = "../hdrshot-core" }
 # Must match the wasm-bindgen CLI that release.yml installs.
 wasm-bindgen = "=0.2.130"
 
