@@ -16,6 +16,7 @@ use crate::decode::ScRgbImage;
 
 /// How many screenshots' pictures are kept: the newest. One of a 4K screen
 /// takes about 66 MB.
+#[cfg_attr(not(windows), allow(dead_code, reason = "used by the Windows capture"))]
 const KEEP: usize = 2;
 
 struct Kept {
@@ -35,6 +36,7 @@ fn stamp(path: &Path) -> Option<(u64, SystemTime)> {
 }
 
 /// Keeps `frame`, just saved to `path`, as the newest screenshot's.
+#[cfg_attr(not(windows), allow(dead_code, reason = "used by the Windows capture"))]
 pub(crate) fn keep(path: &Path, frame: Frame) {
     let Some(stamp) = stamp(path) else { return };
     let path = crate::capture::lexical(path);

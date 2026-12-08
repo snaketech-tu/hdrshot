@@ -279,10 +279,11 @@ pub fn decode_file(path: &Path, options: &InputOptions) -> Result<ScRgbImage> {
 /// screenshot hdrshot just saved, takes its picture from memory (see
 /// [`crate::capture::fresh`]).
 pub fn read_image(path: &Path, options: &InputOptions) -> Result<ScRgbImage> {
-    match crate::capture::fresh::image(path) {
-        Some(image) => Ok(image),
-        None => decode_file(path, options),
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(image) = crate::capture::fresh::image(path) {
+        return Ok(image);
     }
+    decode_file(path, options)
 }
 
 /// The width and height an image file's header gives, for formats whose
