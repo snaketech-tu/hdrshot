@@ -8,15 +8,16 @@
 //! `zune-jpegxl` writes a fixed image header: 8- or 16-bit samples and no
 //! tone-mapping metadata. This module replaces that header with its own,
 //! which declares the real sample depth, so 10-bit samples aren't stored
-//! as 16-bit ones, and the image's MaxCLL as the intensity target, which
-//! decoders use when they tone-map the image for a screen that can't show
-//! all of it. The rest of the codestream (frame header and pixel data)
-//! starts on a byte boundary after the image header and doesn't depend on
-//! those fields, so it is kept as `zune-jpegxl` wrote it.
+//! as 16-bit ones, and PQ's 10,000-nit intensity target, as `libjxl` writes
+//! for PQ images (so decoders don't rescale PQ linear light or treat
+//! low-peak captures as SDR). The rest of the codestream (frame header and
+//! pixel data) starts on a byte boundary after the image header and doesn't
+//! depend on those fields, so it is kept as `zune-jpegxl` wrote it.
 //!
-//! The codestream goes in the JPEG XL container (ISO/IEC 18181-2) with an
-//! XMP box that names hdrshot, so that folder scans and the watch folder
-//! can tell hdrshot's own output from JPEG XL files to convert.
+//! The codestream goes in the JPEG XL container (ISO/IEC 18181-2) with a
+//! `jxll` level-10 box whenever any channel exceeds 12 bits and an XMP box
+//! that names hdrshot, so that folder scans and the watch folder can tell
+//! hdrshot's own output from JPEG XL files to convert.
 
 use std::io::Write;
 
@@ -26,13 +27,19 @@ use zune_core::colorspace::{ColorCharacteristics, ColorPrimaries, ColorSpace, Si
 use zune_core::options::EncoderOptions;
 use zune_jpegxl::JxlSimpleEncoder;
 
-use crate::color::{PQ_MAX_NITS, SCRGB_WHITE_NITS, pq_encode};
+use crate::color::{PQ_MAX_NITS, pq_encode};
 use crate::decode::ScRgbImage;
 use crate::encode::{BT2020_PRIMARIES_XY, HdrTransform};
 use crate::{Error, Precision, Result};
 
 /// Bits per sample of the alpha channel, when there is one.
 const ALPHA_BITS: u32 = 16;
+
+/// Highest sample depth permitted at JPEG XL codestream level 5.
+const LEVEL_5_MAX_BITS: u32 = 12;
+
+/// Codestream level 10, required when any channel has more than 12 bits.
+const LEVEL_10: u8 = 10;
 
 /// Writes `image` as a lossless HDR JPEG XL.
 pub fn write_hdr_jxl<W: Write>(
@@ -48,8 +55,7 @@ pub fn write_hdr_jxl<W: Write>(
     }
     let transform = HdrTransform::new(image, peak_nits);
     let bits = precision.bits();
-    let (data, brightest) = samples(image, &transform, bits);
-    let stats = transform.stats(brightest);
+    let data = samples(image, &transform, bits);
 
     let colorspace = if image.alpha.is_some() {
         ColorSpace::RGBA
@@ -94,13 +100,16 @@ pub fn write_hdr_jxl<W: Write>(
         height: image.height,
         bits,
         alpha,
-        intensity_target: Some(intensity_target(stats.max_cll)),
+        intensity_target: Some(PQ_MAX_NITS),
     }
     .bytes();
     let frame = &encoded[theirs.len()..];
 
     out.write_all(CONTAINER_SIGNATURE)?;
     write_box(&mut out, *b"ftyp", &[b"jxl ".as_slice(), &[0; 4], b"jxl "])?;
+    if bits > LEVEL_5_MAX_BITS || (alpha && ALPHA_BITS > LEVEL_5_MAX_BITS) {
+        write_box(&mut out, *b"jxll", &[&[LEVEL_10]])?;
+    }
     write_box(&mut out, *b"xml ", &[XMP.as_bytes()])?;
     write_box(&mut out, *b"jxlc", &[&ours, frame])?;
     Ok(())
@@ -118,23 +127,20 @@ const XMP: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="hdrshot">
 </x:xmpmeta>"#;
 
 /// The image as 16-bit native-endian samples, PQ coded with `bits` of
-/// precision, and each pixel's brightest channel in nits.
-fn samples(image: &ScRgbImage, transform: &HdrTransform, bits: u32) -> (Vec<u8>, Vec<f32>) {
+/// precision.
+fn samples(image: &ScRgbImage, transform: &HdrTransform, bits: u32) -> Vec<u8> {
     let max_code = ((1u32 << bits) - 1) as f32;
     let channels = if image.alpha.is_some() { 4 } else { 3 };
     let mut data = vec![0u8; image.pixels.len() * 2 * channels];
-    let brightest: Vec<f32> = data
-        .par_chunks_mut(2 * channels)
+    data.par_chunks_mut(2 * channels)
         .zip(image.pixels.par_iter())
-        .map(|(out, &p)| {
+        .for_each(|(out, &p)| {
             let rgb = transform.nits(p);
             for (i, c) in rgb.into_iter().enumerate() {
                 let code = (pq_encode(c) * max_code).round() as u16;
                 out[i * 2..i * 2 + 2].copy_from_slice(&code.to_ne_bytes());
             }
-            rgb.into_iter().fold(0.0, f32::max)
-        })
-        .collect();
+        });
     if let Some(alpha) = &image.alpha {
         let max_alpha = ((1u32 << ALPHA_BITS) - 1) as f32;
         data.par_chunks_mut(8)
@@ -144,7 +150,7 @@ fn samples(image: &ScRgbImage, transform: &HdrTransform, bits: u32) -> (Vec<u8>,
                 out[6..].copy_from_slice(&a.to_ne_bytes());
             });
     }
-    (data, brightest)
+    data
 }
 
 /// Writes an ISO BMFF box of type `kind` holding `parts` one after another.
@@ -185,23 +191,6 @@ fn bt2020_primaries() -> ColorPrimaries {
         green: xy(gx, gy),
         blue: xy(bx, by),
         white_point: xy(wx, wy),
-    }
-}
-
-/// The intensity target for an image with a MaxCLL of `peak` nits: that
-/// MaxCLL, the light level the HDR PNG's `cLLI` chunk and the AVIF's
-/// `clli` box give, so browsers tone-map the JPEG XL like those (the
-/// header's default is 255 nits, and libjxl writes 10,000 for PQ, which
-/// makes Chrome show bright screenshots too dark on an SDR screen). Never
-/// below SDR white.
-fn intensity_target(peak: f32) -> f32 {
-    let target = peak.clamp(SCRGB_WHITE_NITS, PQ_MAX_NITS);
-    // Round up so the stored half-float never falls below the peak.
-    let half = half::f16::from_f32(target);
-    if half.to_f32() < target {
-        half::f16::from_bits(half.to_bits() + 1).to_f32()
-    } else {
-        half.to_f32()
     }
 }
 
@@ -353,7 +342,7 @@ fn encode_error(message: String) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::color::{bt709_to_bt2020, pq_decode};
+    use crate::color::{SCRGB_WHITE_NITS, bt709_to_bt2020, pq_decode};
     use crate::input::{InputOptions, decode};
 
     /// A gradient from black to 2000 nits, with a 4000-nit corner.
@@ -430,54 +419,83 @@ mod tests {
     }
 
     #[test]
-    fn header_declares_depth_and_peak() {
+    fn header_declares_depth_and_pq_peak() {
         let image = gradient(64, 32, false);
         let jxl = jxl_oxide::JxlImage::builder()
             .read(std::io::Cursor::new(encode(&image, Precision::TenBit)))
             .unwrap();
         let metadata = &jxl.image_header().metadata;
         assert_eq!(metadata.bit_depth.bits_per_sample(), 10);
-        let target = metadata.tone_mapping.intensity_target;
-        assert!((4000.0..4010.0).contains(&target), "{target}");
+        assert_eq!(metadata.tone_mapping.intensity_target, PQ_MAX_NITS);
+        assert!(jxl.hdr_type().is_some());
+
+        // Low-peak (SDR-brightness) captures still declare PQ's 10,000-nit
+        // intensity target so libjxl decoders don't rescale them or treat
+        // them as SDR.
+        let sdr_level = ScRgbImage::new(4, 4, vec![[200.0 / SCRGB_WHITE_NITS; 3]; 16]);
+        let jxl = jxl_oxide::JxlImage::builder()
+            .read(std::io::Cursor::new(encode(&sdr_level, Precision::TenBit)))
+            .unwrap();
+        assert_eq!(
+            jxl.image_header().metadata.tone_mapping.intensity_target,
+            PQ_MAX_NITS
+        );
         assert!(jxl.hdr_type().is_some());
 
         let jxl = jxl_oxide::JxlImage::builder()
             .read(std::io::Cursor::new(encode(&image, Precision::Full)))
             .unwrap();
         assert_eq!(jxl.image_header().metadata.bit_depth.bits_per_sample(), 16);
-    }
-
-    #[test]
-    fn intensity_target_covers_the_peak() {
-        assert_eq!(intensity_target(10.0), SCRGB_WHITE_NITS);
-        assert_eq!(intensity_target(50_000.0), PQ_MAX_NITS);
-        for peak in [80.0, 203.0, 1234.5, 4001.0, 9999.0] {
-            assert!(intensity_target(peak) >= peak, "{peak}");
-        }
+        assert_eq!(
+            jxl.image_header().metadata.tone_mapping.intensity_target,
+            PQ_MAX_NITS
+        );
     }
 
     #[test]
     fn container_names_hdrshot_and_holds_the_codestream() {
-        let bytes = encode(&gradient(16, 8, true), Precision::TenBit);
-        assert!(bytes.starts_with(CONTAINER_SIGNATURE));
-        let mut rest = &bytes[CONTAINER_SIGNATURE.len()..];
-        let mut kinds = Vec::new();
-        while rest.len() >= 8 {
-            let size = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
-            kinds.push(rest[4..8].to_vec());
-            if &rest[4..8] == b"xml " {
-                let xmp = std::str::from_utf8(&rest[8..size]).unwrap();
-                assert!(xmp.contains(r#"x:xmptk="hdrshot""#));
+        let check = |bytes: &[u8], expected_kinds: &[&[u8; 4]]| {
+            assert!(bytes.starts_with(CONTAINER_SIGNATURE));
+            let mut rest = &bytes[CONTAINER_SIGNATURE.len()..];
+            let mut kinds = Vec::new();
+            while rest.len() >= 8 {
+                let size = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
+                kinds.push(rest[4..8].to_vec());
+                if &rest[4..8] == b"jxll" {
+                    assert_eq!(&rest[8..size], &[LEVEL_10]);
+                }
+                if &rest[4..8] == b"xml " {
+                    let xmp = std::str::from_utf8(&rest[8..size]).unwrap();
+                    assert!(xmp.contains(r#"x:xmptk="hdrshot""#));
+                }
+                if &rest[4..8] == b"jxlc" {
+                    assert!(rest[8..].starts_with(&[0xff, 0x0a]));
+                }
+                rest = &rest[size..];
             }
-            if &rest[4..8] == b"jxlc" {
-                assert!(rest[8..].starts_with(&[0xff, 0x0a]));
-            }
-            rest = &rest[size..];
-        }
-        assert_eq!(rest, []);
-        assert_eq!(
-            kinds,
-            [b"ftyp".to_vec(), b"xml ".to_vec(), b"jxlc".to_vec()]
+            assert_eq!(rest, []);
+            assert_eq!(
+                kinds,
+                expected_kinds
+                    .iter()
+                    .map(|k| k.to_vec())
+                    .collect::<Vec<_>>()
+            );
+        };
+
+        // 10-bit opaque fits in codestream level 5: no jxll box needed.
+        check(
+            &encode(&gradient(16, 8, false), Precision::TenBit),
+            &[b"ftyp", b"xml ", b"jxlc"],
+        );
+        // 16-bit precision and 16-bit alpha both exceed 12 bits: level 10.
+        check(
+            &encode(&gradient(16, 8, false), Precision::Full),
+            &[b"ftyp", b"jxll", b"xml ", b"jxlc"],
+        );
+        check(
+            &encode(&gradient(16, 8, true), Precision::TenBit),
+            &[b"ftyp", b"jxll", b"xml ", b"jxlc"],
         );
     }
 

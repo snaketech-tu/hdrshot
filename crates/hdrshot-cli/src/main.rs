@@ -97,7 +97,9 @@ struct Args {
     /// File format of the HDR output: png (16-bit, lossless), avif (10-bit,
     /// about a twentieth of the size), ultrahdr (a JPEG that is SDR in
     /// every viewer and HDR in those that read gain maps) or jxl (JPEG XL,
-    /// lossless, smaller than the PNG for game screenshots and photos).
+    /// lossless, 16-bit, which BandiView needs to show it in HDR, and larger
+    /// than the PNG; with --jxl-10bit smaller than the PNG for game
+    /// screenshots and photos).
     #[arg(long, value_enum, default_value_t = Format::Png)]
     format: Format,
 
@@ -134,11 +136,16 @@ struct Args {
     #[arg(long)]
     for_discord: bool,
 
-    /// Keep all 16 bits of brightness steps in HDR PNG and JPEG XL files
-    /// instead of 10, the precision HDR screens show. The files get about
-    /// twice as large.
+    /// Keep all 16 bits of brightness steps in HDR PNG files instead of 10,
+    /// the precision HDR screens show. The files get about twice as large.
     #[arg(long)]
     png_16bit: bool,
+
+    /// Keep 10 bits of brightness steps in HDR JPEG XL files instead of 16,
+    /// for files about half the size. BandiView shows such files washed
+    /// out, in SDR.
+    #[arg(long)]
+    jxl_10bit: bool,
 
     /// Output directory (defaults to each input's directory).
     #[arg(short, long)]
@@ -462,14 +469,13 @@ impl Args {
     }
 
     const fn hdr_format(&self, format: Format) -> HdrFormat {
-        let precision = if self.png_16bit {
-            Precision::Full
-        } else {
-            Precision::TenBit
-        };
         match format {
             Format::Png => HdrFormat::Png(PngOptions {
-                precision,
+                precision: if self.png_16bit {
+                    Precision::Full
+                } else {
+                    Precision::TenBit
+                },
                 for_discord: self.for_discord,
             }),
             Format::Avif => HdrFormat::Avif(AvifOptions {
@@ -478,7 +484,11 @@ impl Args {
                 full_color: !self.avif_420,
             }),
             Format::UltraHdr => HdrFormat::UltraHdr,
-            Format::Jxl => HdrFormat::Jxl(precision),
+            Format::Jxl => HdrFormat::Jxl(if self.jxl_10bit {
+                Precision::TenBit
+            } else {
+                Precision::Full
+            }),
         }
     }
 

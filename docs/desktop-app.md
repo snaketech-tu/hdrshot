@@ -231,9 +231,13 @@ preview's file details say whether a file carries HDR.
   show them in SDR only, so it is off by default; when on, a warning under
   it says so.
 - **Full 16-bit HDR PNG** (or **JPEG XL**), under the HDR format, keeps
-  all 16 bits of brightness steps in HDR PNG and JPEG XL files. By default hdrshot keeps 10, the
-  precision HDR screens show, which makes the files about half the size
-  with no visible difference. Off by default.
+  all 16 bits of brightness steps. For HDR PNG it is off by default:
+  hdrshot keeps 10, the precision HDR screens show, which makes the files
+  about half the size with no visible difference. For JPEG XL it is on by
+  default, as BandiView shows 10-bit JPEG XL files washed out, in SDR;
+  turn it off for files about half the size if your viewers show them in
+  HDR, as Chrome does. A JPEG XL choice saved by an earlier version keeps
+  its setting.
 - **Create**, under **Output** in Settings, chooses **HDR only** (the
   default), **HDR + SDR** or **SDR only**. Earlier versions started new
   installs with HDR + SDR; a choice saved by them stays as it is.

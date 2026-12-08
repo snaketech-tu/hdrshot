@@ -16,7 +16,9 @@ const DEFAULTS = {
   sdr_white: 80,
   max_height: 0,
   save: "download",
-  full_precision: false,
+  png_16bit: false,
+  // BandiView shows 10-bit JPEG XL washed out, in SDR.
+  jxl_16bit: true,
   avif_quality: 90,
   avif_speed: 8,
   avif_full_color: true,
@@ -38,7 +40,12 @@ const FORMAT_HELP = [
   "Shown in HDR by Windows Photos, Chrome and Edge. Lossless, so the files are large.",
   "About a twentieth of the size of a PNG. Slow here: about 25 seconds for a 4K image.",
   "A JPEG that is SDR in every viewer and HDR in those that read gain maps.",
-  "Lossless. Smaller than the PNG for games and photos, can be larger for desktop screenshots. Shown in HDR by Chrome and viewers with JPEG XL support.",
+  "Lossless and 16-bit, which BandiView needs to show it in HDR, so larger than the PNG. Shown in HDR by Chrome and viewers with JPEG XL support.",
+];
+
+const PRECISION_HELP = [
+  "Keeps all 16 bits instead of the 10 HDR screens show. About twice the size.",
+  "Keeps all 16 bits instead of 10. BandiView needs them: it shows 10-bit JPEG XL washed out, in SDR. Off gives files about half the size.",
 ];
 
 // Per-visitor conveniences; the page works the same without storage.
@@ -73,7 +80,8 @@ const REMEMBERED = {
   for_discord: isBool,
   sdr_jpeg: isBool,
   save: (v) => ["download", "folder"].includes(v),
-  full_precision: isBool,
+  png_16bit: isBool,
+  jxl_16bit: isBool,
   avif_quality: isInt(1, 100),
   avif_speed: isInt(0, 10),
   avif_full_color: isBool,
@@ -266,7 +274,8 @@ function workerSettings(values) {
     sdr: values.mode !== "hdr",
     hdr_format: values.hdr_format,
     for_discord: values.for_discord && values.hdr_format === 0,
-    full_precision: values.full_precision,
+    png_16bit: values.png_16bit,
+    jxl_16bit: values.jxl_16bit,
     avif_quality: values.avif_quality,
     avif_speed: values.avif_speed,
     avif_full_color: values.avif_full_color,
@@ -688,7 +697,9 @@ function renderSettings() {
   $("s-avif-speed").value = settings.avif_speed;
   $("s-avif-color").checked = !settings.avif_full_color;
   $("s-jpeg-quality").value = settings.jpeg_quality;
-  $("s-precision").checked = settings.full_precision;
+  // One checkbox for the 16 bits of the format chosen, each with its own default.
+  $("s-precision").checked = settings.hdr_format === 3 ? settings.jxl_16bit : settings.png_16bit;
+  $("s-precision-help").textContent = PRECISION_HELP[settings.hdr_format === 3 ? 1 : 0];
   $("s-sdr-peak").value = settings.sdr_peak || "";
   $("s-input-white").value = settings.input_white || "";
   $("s-white").value = settings.sdr_white;
@@ -791,7 +802,8 @@ $("s-sdr").addEventListener("change", (e) => changeSettings({ sdr_jpeg: e.target
 $("s-white").addEventListener("change", (e) => changeSettings({ sdr_white: number(e.target, DEFAULTS.sdr_white, 40, 1000) }));
 $("s-peak").addEventListener("change", (e) => changeSettings({ hdr_peak: number(e.target, 0, 100, 10000) }));
 $("s-discord").addEventListener("change", (e) => changeSettings({ for_discord: e.target.checked }));
-$("s-precision").addEventListener("change", (e) => changeSettings({ full_precision: e.target.checked }));
+$("s-precision").addEventListener("change", (e) =>
+  changeSettings({ [settings.hdr_format === 3 ? "jxl_16bit" : "png_16bit"]: e.target.checked }));
 $("s-avif-quality").addEventListener("change", (e) => changeSettings({ avif_quality: Math.round(number(e.target, DEFAULTS.avif_quality, 1, 100)) }));
 $("s-avif-speed").addEventListener("change", (e) => changeSettings({ avif_speed: Math.round(number(e.target, DEFAULTS.avif_speed, 0, 10)) }));
 $("s-avif-color").addEventListener("change", (e) => changeSettings({ avif_full_color: !e.target.checked }));

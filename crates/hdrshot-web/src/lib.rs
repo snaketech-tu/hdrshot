@@ -35,8 +35,11 @@ pub struct Settings {
     pub avif_speed: u8,
     pub avif_full_color: bool,
     pub for_discord: bool,
-    /// Keep all 16 bits of PQ precision in HDR PNG and JPEG XL files.
-    pub full_precision: bool,
+    /// Keep all 16 bits of PQ precision in HDR PNG files.
+    pub png_16bit: bool,
+    /// Keep all 16 bits in HDR JPEG XL files, which BandiView needs to show
+    /// them in HDR.
+    pub jxl_16bit: bool,
     /// Brightest highlight of the HDR image in nits; 0 keeps the original.
     pub hdr_peak: f32,
     /// Write the SDR image as JPEG instead of PNG.
@@ -65,7 +68,8 @@ impl Settings {
             avif_speed: AvifOptions::DEFAULT.speed,
             avif_full_color: AvifOptions::DEFAULT.full_color,
             for_discord: false,
-            full_precision: Precision::default() == Precision::Full,
+            png_16bit: PngOptions::default().precision == Precision::Full,
+            jxl_16bit: HdrFormat::ALL[3].precision() == Some(Precision::Full),
             hdr_peak: 0.0,
             sdr_jpeg: false,
             jpeg_quality: SdrFormat::DEFAULT_JPEG_QUALITY,
@@ -86,10 +90,12 @@ impl Default for Settings {
 impl Settings {
     fn options(&self) -> ConvertOptions {
         let set = |v: f32| (v > 0.0).then_some(v);
-        let precision = if self.full_precision {
-            Precision::Full
-        } else {
-            Precision::TenBit
+        let precision = |full: bool| {
+            if full {
+                Precision::Full
+            } else {
+                Precision::TenBit
+            }
         };
         let hdr = match self.hdr_format {
             1 => HdrFormat::Avif(AvifOptions {
@@ -98,9 +104,9 @@ impl Settings {
                 full_color: self.avif_full_color,
             }),
             2 => HdrFormat::UltraHdr,
-            3 => HdrFormat::Jxl(precision),
+            3 => HdrFormat::Jxl(precision(self.jxl_16bit)),
             _ => HdrFormat::Png(PngOptions {
-                precision,
+                precision: precision(self.png_16bit),
                 for_discord: self.for_discord,
             }),
         };
@@ -286,6 +292,12 @@ mod tests {
         assert_eq!(options.sdr, defaults.sdr);
         assert_eq!(options.max_height, defaults.max_height);
         assert_eq!(options.input, defaults.input);
+        // Picking JPEG XL gives the core's JPEG XL, 16-bit.
+        let jxl = Settings {
+            hdr_format: 3,
+            ..Settings::new()
+        };
+        assert_eq!(jxl.options().output.hdr(), Some(HdrFormat::ALL[3]));
     }
 
     #[test]
@@ -293,7 +305,7 @@ mod tests {
         let png = Settings {
             hdr: true,
             sdr: true,
-            full_precision: true,
+            png_16bit: true,
             for_discord: true,
             sdr_jpeg: true,
             jpeg_quality: 70,
@@ -317,13 +329,13 @@ mod tests {
 
         let jxl = Settings {
             hdr_format: 3,
-            full_precision: true,
+            jxl_16bit: false,
             sdr: false,
             ..Settings::new()
         };
         assert_eq!(
             jxl.options().output,
-            Output::Hdr(HdrFormat::Jxl(Precision::Full))
+            Output::Hdr(HdrFormat::Jxl(Precision::TenBit))
         );
 
         let avif = Settings {

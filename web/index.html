@@ -149,7 +149,7 @@
         <input type="number" id="s-input-white" min="40" max="1000" step="1" placeholder="From the file" inputmode="numeric">
         <span class="help">Nits of 1.0 in OpenEXR and Radiance files. Empty uses the file's own.</span></div>
     </div>
-    <label class="check" id="f-precision"><input type="checkbox" id="s-precision"><span>Full 16-bit precision<br><span class="help">Keeps all 16 bits in HDR PNG and JPEG XL files instead of the 10 HDR screens show. About twice the size.</span></span></label>
+    <label class="check" id="f-precision"><input type="checkbox" id="s-precision"><span>Full 16-bit precision<br><span class="help" id="s-precision-help"></span></span></label>
     <label class="check"><input type="checkbox" id="s-discord"><span>Discord-compatible PNG<br><span class="help">Leaves out the chunks Discord turns yellow. Windows Photos then shows the PNG in SDR.</span></span></label>
     <div><button id="s-reset">Restore defaults</button></div>
   </section>

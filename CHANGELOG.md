@@ -2,15 +2,43 @@
 
 ## [Unreleased]
 
+### Upgrading
+
+- A JPEG XL choice saved by 2.9.0 or earlier keeps its 10-bit setting.
+  Turn on **Full 16-bit JPEG XL** in Settings, under **Converting files**
+  (and under **Screenshots** for their own output), for files BandiView
+  shows in HDR.
+
 ### Added
 
 - **Browser version:** the settings now include AVIF quality, encoder
   speed and 4:2:0 color, JPEG quality, SDR peak, render white and full
-  16-bit precision for HDR PNG and JPEG XL, as in the desktop app. Each
-  format's settings show only while that format is chosen.
+  16-bit precision for HDR PNG and JPEG XL, as in the desktop app: off for
+  PNG and on for JPEG XL by default. Each format's settings show only
+  while that format is chosen.
+
+### Changed
+
+- HDR JPEG XL files are 16-bit by default, as BandiView shows 10-bit JPEG
+  XL files washed out, in SDR (#74). They are about twice as large;
+  turning off **Full 16-bit JPEG XL** (on the command line,
+  `--jxl-10bit`) gives the smaller 10-bit files. `--png-16bit` now
+  applies to HDR PNG only. The PNG copied for Discord stays 10-bit.
 
 ### Fixed
 
+- With **Theme** set to Dark or Light, the window's title bar flickered
+  between active and inactive while it had focus, and after closing the
+  window to the tray, **Quit hdrshot** in the tray menu left hdrshot
+  running (#74).
+- A tray Quit could be undone, showing the window again instead, when a
+  question about existing files was open or files were opened at the same
+  moment.
+- HDR JPEG XL files give their `intensity_target` as 10,000 nits, the PQ
+  maximum, as libjxl writes it, instead of the image's brightest pixel,
+  which libjxl-based decoders read as the brightness of PQ's top value.
+- 16-bit JPEG XL files carry the `jxll` box that the JPEG XL standard
+  requires for more than 12 bits per sample.
 - **Browser version:** settings stored by an older or edited page no
   longer stop the page from starting; each one falls back to its default
   on its own. "Download all" makes the .zip without freezing the tab, and
