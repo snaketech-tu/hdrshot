@@ -1,8 +1,9 @@
-//! The HDR viewer: images full screen in true HDR on an HDR display (see
-//! `hdrshot_core::view`). It runs on a thread of its own with its own
-//! window, so this window keeps its CPU renderer; when it closes, the
-//! image shown last is selected here, and shown in the large preview if
-//! that was open.
+//! The HDR viewer: images in true HDR on an HDR display, in a window or
+//! full screen (see `hdrshot_core::view`). On Windows, opening an image
+//! opens it; elsewhere, and if it can't open, the large SDR preview shows
+//! instead. It runs on a thread of its own with its own window, so this
+//! window keeps its CPU renderer; when it closes, the image shown last is
+//! selected here.
 
 use std::sync::mpsc::{Receiver, channel};
 
@@ -12,19 +13,37 @@ use super::{App, Existing, PathBuf};
 use crate::viewer::Source;
 
 /// The tooltip of View in HDR.
-pub(crate) const VIEW_HDR_HINT: &str = "Full screen, in true HDR on an HDR display (F). \
-     Left and Right step through the images, the wheel zooms, T fits highlights brighter \
-     than the display to it, Esc closes.";
+pub(crate) const VIEW_HDR_HINT: &str = "In true HDR on an HDR display (F). Left and Right \
+     step through the images, the wheel zooms, F or a double-click switches full screen, T \
+     fits highlights brighter than the display to it, Esc closes.";
 
 /// The HDR viewer while it is open: where its images came from and what
 /// it says when it closes.
 pub(crate) struct HdrView {
     source: Source,
     preview_open: bool,
-    closed: Receiver<Result<usize, String>>,
+    index: usize,
+    closed: Receiver<Result<view::Viewed, String>>,
 }
 
 impl App {
+    /// Shows the image at `index` of `source`'s images: in the HDR viewer
+    /// where there is one, else in the large preview.
+    pub(crate) fn open_image(&mut self, source: Source, index: usize, ctx: &egui::Context) {
+        if view::AVAILABLE {
+            self.open_hdr_viewer(source, index, ctx);
+        } else {
+            self.open_preview(source, index, ctx);
+        }
+    }
+
+    fn open_preview(&mut self, source: Source, index: usize, ctx: &egui::Context) {
+        match source {
+            Source::Files => self.open_viewer(index, ctx),
+            Source::Gallery => self.open_gallery_viewer(index, ctx),
+        }
+    }
+
     /// Opens the HDR viewer on the image at `index` of `source`'s images.
     pub(crate) fn open_hdr_viewer(&mut self, source: Source, index: usize, ctx: &egui::Context) {
         if self.hdr_view.is_some() {
@@ -42,6 +61,7 @@ impl App {
         let options = ViewOptions {
             input: options.input,
             sdr: options.sdr,
+            full_screen: self.settings.view_full_screen,
         };
         let (send, closed) = channel();
         let ctx = ctx.clone();
@@ -54,6 +74,7 @@ impl App {
         if started.is_ok() {
             self.hdr_view = Some(HdrView {
                 source,
+                index,
                 preview_open: self.viewer.is_some(),
                 closed,
             });
@@ -87,23 +108,23 @@ impl App {
         let Ok(result) = open.closed.try_recv() else {
             return;
         };
-        let (source, preview_open) = (open.source, open.preview_open);
+        let (source, preview_open, opened) = (open.source, open.preview_open, open.index);
         self.hdr_view = None;
         match result {
-            Ok(index) => match source {
-                Source::Files => {
-                    self.selection.set(index);
-                    if preview_open {
-                        self.open_viewer(index, ctx);
-                    }
+            Ok(viewed) => {
+                self.settings.view_full_screen = viewed.full_screen;
+                if source == Source::Files {
+                    self.selection.set(viewed.index);
                 }
-                Source::Gallery => {
-                    if preview_open {
-                        self.open_gallery_viewer(index, ctx);
-                    }
+                if preview_open {
+                    self.open_preview(source, viewed.index, ctx);
                 }
-            },
-            Err(e) => self.show_toast(e, ctx),
+            }
+            // The SDR preview, with why there is no HDR one.
+            Err(e) => {
+                self.open_preview(source, opened, ctx);
+                self.show_toast(e, ctx);
+            }
         }
     }
 }

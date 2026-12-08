@@ -46,26 +46,28 @@ use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, CreateFontW, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CENTER,
     DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW,
     FW_NORMAL, GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
-    MonitorFromWindow, OUT_DEFAULT_PRECIS, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
-    ValidateRect,
+    MonitorFromWindow, OUT_DEFAULT_PRECIS, ScreenToClient, SelectObject, SetBkMode, SetTextColor,
+    TRANSPARENT, ValidateRect,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetThreadDpiAwarenessContext,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos,
-    GetForegroundWindow, GetMessageW, IDC_ARROW, KillTimer, LoadCursorW, LoadIconW, MSG,
-    PostMessageW, PostQuitMessage, RegisterClassExW, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
-    SetForegroundWindow, SetTimer, SetWindowPos, SetWindowTextW, ShowWindow, WM_APP, WM_CLOSE,
-    WM_DISPLAYCHANGE, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_PAINT, WM_QUIT, WM_RBUTTONUP, WM_SIZE, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSEXW,
-    WS_EX_APPWINDOW, WS_POPUP,
+    CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWL_STYLE,
+    GetClientRect, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowRect, HWND_TOP,
+    IDC_ARROW, IsZoomed, KillTimer, LoadCursorW, LoadIconW, MSG, PostMessageW, PostQuitMessage,
+    RegisterClassExW, SW_RESTORE, SW_SHOW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
+    ShowWindow, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_DISPLAYCHANGE, WM_ERASEBKGND, WM_EXITSIZEMOVE,
+    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_PAINT, WM_QUIT, WM_SIZE, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW,
+    WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCSTR, PCWSTR, s, w};
 
-use super::{Action, Camera, Display, Shown, Tone, ViewOptions, ZOOM_STEP};
+use super::{Action, Camera, Display, Shown, Tone, ViewOptions, Viewed, ZOOM_STEP};
 use crate::color::{SCRGB_WHITE_NITS, srgb_decode};
 use crate::{ScRgbImage, input, light_levels, resize, sdr_rgb8};
 
@@ -92,7 +94,7 @@ const DEFAULT_SDR_WHITE: f32 = 2.5;
 const DEFAULT_PEAK: f32 = 12.5;
 
 /// See [`super::show`].
-pub fn show(files: Vec<PathBuf>, start: usize, options: &ViewOptions) -> Result<usize, String> {
+pub fn show(files: Vec<PathBuf>, start: usize, options: &ViewOptions) -> Result<Viewed, String> {
     // SAFETY: sets this thread's DPI awareness, put back below, so the
     // window covers its screen pixel for pixel.
     let before =
@@ -105,13 +107,23 @@ pub fn show(files: Vec<PathBuf>, start: usize, options: &ViewOptions) -> Result<
     result
 }
 
-fn run(files: Vec<PathBuf>, start: usize, options: &ViewOptions) -> Result<usize, String> {
+fn run(files: Vec<PathBuf>, start: usize, options: &ViewOptions) -> Result<Viewed, String> {
     let failed = |e: windows::core::Error| format!("Couldn't open the HDR viewer: {e}");
     let monitor = start_monitor();
-    let screen = monitor_rect(monitor).ok_or_else(|| "Couldn't find the screen".to_owned())?;
+    let (screen, work) =
+        monitor_rects(monitor).ok_or_else(|| "Couldn't find the screen".to_owned())?;
+    let windowed = window_rect_in(work);
+    let rect = if options.full_screen {
+        screen
+    } else {
+        windowed
+    };
     // SAFETY: the window is destroyed before returning.
-    let hwnd = unsafe { create_window(screen) }.map_err(failed)?;
-    let viewer = Viewer::new(hwnd, monitor, files, start, *options);
+    let hwnd = unsafe { create_window(rect, options.full_screen) }.map_err(failed)?;
+    let viewer = Viewer::new(hwnd, monitor, files, start, *options).map(|mut v| {
+        v.windowed = windowed;
+        v
+    });
     let result = match viewer {
         Ok(mut viewer) => {
             viewer.request();
@@ -122,7 +134,10 @@ fn run(files: Vec<PathBuf>, start: usize, options: &ViewOptions) -> Result<usize
                 let _ = SetForegroundWindow(hwnd);
             }
             viewer.pump();
-            Ok(viewer.index)
+            Ok(Viewed {
+                index: viewer.index,
+                full_screen: viewer.full_screen(),
+            })
         }
         Err(e) => Err(failed(e)),
     };
@@ -148,7 +163,8 @@ fn start_monitor() -> HMONITOR {
     }
 }
 
-fn monitor_rect(monitor: HMONITOR) -> Option<RECT> {
+/// The whole screen and the part of it apps use, without the taskbar.
+fn monitor_rects(monitor: HMONITOR) -> Option<(RECT, RECT)> {
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
@@ -156,17 +172,42 @@ fn monitor_rect(monitor: HMONITOR) -> Option<RECT> {
     // SAFETY: `info` has its size set.
     unsafe { GetMonitorInfoW(monitor, &raw mut info) }
         .as_bool()
-        .then_some(info.rcMonitor)
+        .then_some((info.rcMonitor, info.rcWork))
 }
 
-/// Makes the viewer's window over `screen`, not shown yet.
-unsafe fn create_window(screen: RECT) -> windows::core::Result<HWND> {
+/// The window, when not full screen: most of `work`, centred.
+fn window_rect_in(work: RECT) -> RECT {
+    let (w, h) = (work.right - work.left, work.bottom - work.top);
+    let (ww, wh) = (w * 4 / 5, h * 4 / 5);
+    let left = work.left + (w - ww) / 2;
+    let top = work.top + (h - wh) / 2;
+    RECT {
+        left,
+        top,
+        right: left + ww,
+        bottom: top + wh,
+    }
+}
+
+/// The window styles of each mode.
+fn style(full_screen: bool) -> WINDOW_STYLE {
+    if full_screen {
+        WS_POPUP
+    } else {
+        WS_OVERLAPPEDWINDOW
+    }
+}
+
+/// Makes the viewer's window at `rect`, not shown yet.
+unsafe fn create_window(rect: RECT, full_screen: bool) -> windows::core::Result<HWND> {
     // SAFETY: plain Win32 calls with valid arguments.
     unsafe {
         let instance = HINSTANCE(GetModuleHandleW(PCWSTR::null())?.0);
         let class = w!("hdrshot viewer");
         let class_info = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
+            // Double-clicks switch full screen.
+            style: CS_DBLCLKS,
             lpfnWndProc: Some(window_proc),
             hInstance: instance,
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
@@ -182,11 +223,11 @@ unsafe fn create_window(screen: RECT) -> windows::core::Result<HWND> {
             WS_EX_APPWINDOW,
             class,
             w!("hdrshot viewer"),
-            WS_POPUP,
-            screen.left,
-            screen.top,
-            screen.right - screen.left,
-            screen.bottom - screen.top,
+            style(full_screen),
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
             None,
             None,
             Some(instance),
@@ -224,7 +265,9 @@ unsafe extern "system" fn window_proc(
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_CLOSE => post(WM_CLOSED),
-        WM_SIZE => post(WM_RESIZED),
+        // After a drag of the window's edge or title bar too, as what is
+        // posted during it goes to the drag's own loop.
+        WM_SIZE | WM_EXITSIZEMOVE => post(WM_RESIZED),
         WM_DISPLAYCHANGE => post(WM_DISPLAY),
         // SAFETY: the default handling, as for any message.
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
@@ -905,6 +948,17 @@ struct Loaded {
     peak: f32,
 }
 
+/// Whether the viewer is full screen, and how it got so.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Screen {
+    Window,
+    /// Opened full screen.
+    Full,
+    /// Switched to full screen in the viewer: Escape goes back to the
+    /// window.
+    FullSwitched,
+}
+
 /// The viewer's state, on the window's thread.
 struct Viewer {
     hwnd: HWND,
@@ -928,6 +982,9 @@ struct Viewer {
     info_until: Option<Instant>,
     /// The info line's texture and the text it shows.
     strip: Option<(ID3D11ShaderResourceView, (u32, u32), String)>,
+    screen: Screen,
+    /// Where the window goes when full screen is switched off.
+    windowed: RECT,
     /// Where the left button went down and whether it moved since.
     press: Option<((i32, i32), bool)>,
     pointer: (i32, i32),
@@ -961,10 +1018,20 @@ impl Viewer {
             pinned_info: false,
             info_until: None,
             strip: None,
+            screen: if options.full_screen {
+                Screen::Full
+            } else {
+                Screen::Window
+            },
+            windowed: RECT::default(),
             press: None,
             pointer: (0, 0),
             closed: false,
         })
+    }
+
+    fn full_screen(&self) -> bool {
+        self.screen != Screen::Window
     }
 
     /// Handles messages until the viewer closes.
@@ -997,6 +1064,9 @@ impl Viewer {
             i32::from(((msg.lParam.0 >> 16) & 0xffff) as u16 as i16),
         );
         match msg.message {
+            WM_SYSKEYDOWN if msg.wParam.0 == usize::from(VK_RETURN.0) => {
+                self.act(Action::FullScreen);
+            }
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 let Some(action) = super::key_action(msg.wParam.0 as u16) else {
                     return msg.message == WM_KEYDOWN;
@@ -1005,10 +1075,14 @@ impl Viewer {
             }
             WM_MOUSEWHEEL => {
                 let notches = f32::from((msg.wParam.0 >> 16) as u16 as i16) / 120.0;
-                // Wheel positions are on the screen; the window covers it
-                // from its top left.
-                let origin = monitor_rect(self.monitor).map_or((0, 0), |r| (r.left, r.top));
-                let at = ((point.0 - origin.0) as f32, (point.1 - origin.1) as f32);
+                // Wheel positions are on the screen.
+                let mut p = POINT {
+                    x: point.0,
+                    y: point.1,
+                };
+                // SAFETY: converts a point for this window.
+                let _ = unsafe { ScreenToClient(self.hwnd, &raw mut p) };
+                let at = (p.x as f32, p.y as f32);
                 self.zoom(ZOOM_STEP.powf(notches), at);
             }
             WM_LBUTTONDOWN => {
@@ -1019,11 +1093,13 @@ impl Viewer {
             }
             WM_MOUSEMOVE => self.drag(point),
             WM_LBUTTONUP => self.release(),
-            WM_RBUTTONUP | WM_CLOSED => self.closed = true,
+            WM_LBUTTONDBLCLK => self.act(Action::FullScreen),
+            WM_CLOSED => self.closed = true,
             WM_TIMER => self.info_timer(),
             WM_LOADED => self.receive(),
             WM_RESIZED => {
                 let _ = self.gpu.resize(client_size(self.hwnd));
+                self.moved();
                 self.render();
             }
             WM_DISPLAY => self.display_changed(),
@@ -1040,6 +1116,16 @@ impl Viewer {
         };
         match action {
             Action::Close => self.closed = true,
+            Action::Escape => {
+                if self.screen == Screen::FullSwitched {
+                    self.set_full_screen(false);
+                } else {
+                    self.closed = true;
+                }
+            }
+            Action::FullScreen => {
+                self.set_full_screen(!self.full_screen());
+            }
             Action::Previous => self.go(self.index.checked_sub(1)),
             Action::Next => self.go(Some(self.index + 1)),
             Action::First => self.go(Some(0)),
@@ -1100,15 +1186,59 @@ impl Viewer {
         }
     }
 
-    /// A click without dragging closes the viewer when the image fits;
-    /// zoomed in, clicks only drag.
     fn release(&mut self) {
+        self.press = None;
         // SAFETY: ends the capture started on the press.
         let _ = unsafe { ReleaseCapture() };
-        if let Some((_, false)) = self.press.take()
-            && self.camera.zoom.is_none()
-        {
-            self.closed = true;
+    }
+
+    /// Switches between full screen on the window's screen and the
+    /// window as it was.
+    fn set_full_screen(&mut self, on: bool) {
+        if on == self.full_screen() {
+            return;
+        }
+        // SAFETY: changes this window's style and place.
+        unsafe {
+            if on {
+                // Maximized windows come back as they were placed before.
+                if IsZoomed(self.hwnd).as_bool() {
+                    let _ = ShowWindow(self.hwnd, SW_RESTORE);
+                }
+                let _ = GetWindowRect(self.hwnd, &raw mut self.windowed);
+            }
+            let rect = if on {
+                monitor_rects(self.monitor).map_or(self.windowed, |(screen, _)| screen)
+            } else {
+                self.windowed
+            };
+            SetWindowLongPtrW(self.hwnd, GWL_STYLE, (style(on) | WS_VISIBLE).0 as isize);
+            // Switched on here, Escape leaves it rather than closing.
+            self.screen = if on {
+                Screen::FullSwitched
+            } else {
+                Screen::Window
+            };
+            let _ = SetWindowPos(
+                self.hwnd,
+                Some(HWND_TOP),
+                rect.left,
+                rect.top,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+                SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+            );
+        }
+    }
+
+    /// The window moved, maybe to another screen: its HDR state and
+    /// brightness are read again if so.
+    fn moved(&mut self) {
+        // SAFETY: a plain query.
+        let monitor = unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) };
+        if monitor != self.monitor {
+            self.monitor = monitor;
+            self.display_changed();
         }
     }
 
@@ -1202,7 +1332,9 @@ impl Viewer {
     fn display_changed(&mut self) {
         let display = display_of(self.monitor);
         // A new resolution: the window covers the screen again.
-        if let Some(r) = monitor_rect(self.monitor) {
+        if self.full_screen()
+            && let Some((r, _)) = monitor_rects(self.monitor)
+        {
             // SAFETY: moves this window; WM_SIZE resizes the buffers.
             let _ = unsafe {
                 SetWindowPos(

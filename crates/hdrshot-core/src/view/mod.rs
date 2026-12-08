@@ -1,6 +1,6 @@
 //! The HDR viewer: images full screen, in HDR on an HDR display.
 //!
-//! On Windows it is a window of its own, drawn with Direct3D 11 in scRGB
+//! On Windows it is a window of its own, full screen or not, drawn with Direct3D 11 in scRGB
 //! (half floats, linear, 1.0 = 80 nits), the format Windows composes HDR
 //! in. Images are decoded to scRGB anyway, so they are shown with the
 //! brightness the file holds, untouched. With HDR off, or on an SDR
@@ -28,20 +28,31 @@ pub struct ViewOptions {
     pub input: InputOptions,
     /// How images are tone-mapped when the display shows SDR.
     pub sdr: SdrOptions,
+    /// Open full screen rather than in a window. [`Action::FullScreen`]
+    /// switches while it is open.
+    pub full_screen: bool,
+}
+
+/// How the viewer was left when it closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Viewed {
+    /// The index of the image shown last, so the caller can select it.
+    pub index: usize,
+    /// Whether it was full screen, to open it so the next time.
+    pub full_screen: bool,
 }
 
 /// Whether this platform has the HDR viewer.
 pub const AVAILABLE: bool = cfg!(windows);
 
-/// Shows `files` full screen, starting with `files[start]`, until the
-/// user closes the viewer. Blocks; call it on a thread of its own when
-/// the caller has a window to keep running. Returns the index of the
-/// image shown last, so the caller can select it.
+/// Shows `files`, starting with `files[start]`, until the user closes
+/// the viewer. Blocks; call it on a thread of its own when the caller has
+/// a window to keep running.
 #[cfg_attr(
     not(windows),
     allow(clippy::unnecessary_wraps, reason = "Windows can fail")
 )]
-pub fn show(files: Vec<PathBuf>, start: usize, options: &ViewOptions) -> Result<usize, String> {
+pub fn show(files: Vec<PathBuf>, start: usize, options: &ViewOptions) -> Result<Viewed, String> {
     if files.is_empty() {
         return Err("No images to show".to_owned());
     }
@@ -88,7 +99,11 @@ pub fn files_to_show(paths: &[PathBuf]) -> Vec<PathBuf> {
 /// What a key or button does in the viewer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
+    /// Leave full screen if it was switched on in the viewer, else close.
+    Escape,
     Close,
+    /// Switch between full screen and a window.
+    FullScreen,
     Previous,
     Next,
     First,
@@ -108,8 +123,11 @@ pub enum Action {
 /// The action of the key with Windows virtual-key code `key`, if any.
 pub fn key_action(key: u16) -> Option<Action> {
     Some(match key {
-        // Escape, Space, Enter, F (the GUI's own "full screen" key).
-        0x1b | 0x20 | 0x0d | 0x46 => Action::Close,
+        0x1b => Action::Escape,
+        // Space and Enter, as the large preview closes with Space.
+        0x20 | 0x0d => Action::Close,
+        // F and F11. Alt+Enter and a double-click too, handled apart.
+        0x46 | 0x7a => Action::FullScreen,
         // Left, Up, Page Up, Backspace.
         0x25 | 0x26 | 0x21 | 0x08 => Action::Previous,
         // Right, Down, Page Down.
@@ -426,7 +444,7 @@ fn thousands(value: f32) -> String {
 }
 
 /// The hint shown with the info line.
-pub const HINT: &str = "Esc closes  ·  Left/Right: previous/next  ·  wheel: zoom  ·  0 fit  ·  1 100%  ·  I keeps this line";
+pub const HINT: &str = "Esc closes  ·  Left/Right: previous/next  ·  wheel: zoom  ·  0 fit  ·  1 100%  ·  F or double-click: full screen  ·  I keeps this line";
 
 #[cfg(test)]
 mod tests {
@@ -440,7 +458,10 @@ mod tests {
 
     #[test]
     fn keys() {
-        assert_eq!(key_action(0x1b), Some(Action::Close));
+        assert_eq!(key_action(0x1b), Some(Action::Escape));
+        assert_eq!(key_action(0x20), Some(Action::Close));
+        assert_eq!(key_action(0x7a), Some(Action::FullScreen));
+        assert_eq!(key_action(0x46), Some(Action::FullScreen));
         assert_eq!(key_action(0x25), Some(Action::Previous));
         assert_eq!(key_action(0x27), Some(Action::Next));
         assert_eq!(key_action(0x54), Some(Action::RollOff));

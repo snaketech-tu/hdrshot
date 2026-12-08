@@ -72,14 +72,19 @@ struct Args {
     #[arg(long)]
     info: bool,
 
-    /// Show the inputs full screen instead of converting them, in true HDR
+    /// Show the inputs in a window instead of converting them, in true HDR
     /// on an HDR display (Windows). Folders show every image in them,
     /// converted ones too. Left and Right step through the images, the
-    /// wheel zooms, 0 fits, 1 shows 100%, T fits highlights brighter than
+    /// wheel zooms, 0 fits, 1 shows 100%, F, F11, Alt+Enter or a
+    /// double-click switches full screen, T fits highlights brighter than
     /// the display to it, I keeps the info line, Esc closes. With HDR off
     /// the images are tone-mapped as --sdr-white and --sdr-peak say.
     #[arg(long, conflicts_with_all = ["info", "dry_run", "watch", "capture"])]
     view: bool,
+
+    /// With --view, open full screen rather than in a window.
+    #[arg(long, requires = "view")]
+    full_screen: bool,
 
     /// Show what would be saved for each input, with each file's type and
     /// whether it already exists, and what happens to the original, without
@@ -635,6 +640,7 @@ fn view(args: &Args, options: &ConvertOptions) -> ExitCode {
     let view_options = hdrshot_core::view::ViewOptions {
         input: options.input,
         sdr: options.sdr,
+        full_screen: args.full_screen,
     };
     match hdrshot_core::view::show(files, 0, &view_options) {
         Ok(_) => exit_code(missing),

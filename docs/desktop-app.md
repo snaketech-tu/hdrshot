@@ -111,19 +111,22 @@ new file in the watch folder.
 
 ## HDR viewer (Windows)
 
-The large preview is an SDR picture, as the app's window is SDR. **View
-in HDR** shows images full screen in true HDR instead, with the brightness
-the file holds, on the screen the app is on: click the button at the top
-of the large preview, press **F** there or with a file selected, or pick
-**View in HDR** from the right-click menu of a file or screenshot. The
-command line's `hdrshot --view` opens the same viewer.
+On Windows, clicking an image, in the file list or the Screenshots view,
+shows it in true HDR, with the brightness the file holds: press Space
+with a file selected, or pick **View** from the right-click menu, to do
+the same. It opens in a window you can move, resize and maximize; **F**,
+**F11**, **Alt+Enter** or a double-click switches to full screen and
+back. **Settings > Viewing > Open images full screen** makes it open full
+screen, and switching in the viewer changes that setting too. The command
+line's `hdrshot --view` (with `--full-screen`) opens the same viewer.
 
 It draws in scRGB, the format Windows composes HDR in, so nothing is
 tone-mapped on the way: an image as bright as your display can show looks
 as it does in a game or in Windows Photos. SDR images show with their
 white at the brightness set by Windows' **SDR content brightness**
 slider. With HDR off, or on an SDR screen, it shows the same tone-mapped
-picture as the SDR outputs.
+picture as the SDR outputs. Moving the window to another screen reads
+that screen's HDR state and brightness.
 
 | Key | Does |
 | --- | --- |
@@ -131,16 +134,22 @@ picture as the SDR outputs.
 | Home, End | First or last image |
 | Mouse wheel, +, - | Zoom in or out at the pointer |
 | Drag | Move the zoomed image |
-| 0 | Fit the image to the screen (never enlarged) |
+| 0 | Fit the image to the window (never enlarged) |
 | 1 | 100%, pixel for pixel |
+| F, F11, Alt+Enter, double-click | Full screen or a window |
 | T | Fit highlights brighter than the display to it, or show them as in the file (the default) |
 | I | Keep the info line shown: file, size, peak brightness, the display's HDR state and peak, zoom |
-| Esc, Space, Enter, F, a click or a right click | Close |
+| Esc | Back to the window when full screen was switched on in the viewer; otherwise close |
+| Space, Enter | Close |
 
 The info line shows for a moment after each step. A file brighter than
 your display shows as is by default, as Windows Photos shows it: the
 display clips or rolls off what it can't show. **T** rolls those
 highlights off smoothly to the display's peak instead.
+
+On macOS and Linux, and should the viewer fail to open, clicking an image
+shows the large SDR preview instead; on Windows its **View in HDR**
+button tries the HDR viewer again.
 
 ## Where each HDR format shows in HDR
 

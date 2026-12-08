@@ -54,7 +54,8 @@ feature lives when it isn't a saved setting.
 
 | Feature | Command line | Desktop app |
 | --- | --- | --- |
-| Show images full screen in true HDR | `--view` | View in HDR: the button in the large preview, F, or the right-click menu of a file or screenshot |
+| Show images in true HDR | `--view` | Clicking an image, Space, or View in its right-click menu (the large SDR preview where the HDR viewer can't open; its View in HDR button retries) |
+| Open the viewer full screen (F, F11, Alt+Enter or a double-click switch while open) | `--full-screen` | `view_full_screen` |
 | Fit highlights brighter than the display to it | T in the viewer | T in the viewer |
 | SDR picture when HDR is off | `--sdr-white`, `--sdr-peak` | Fine-tuning (for the session) |
 

@@ -78,12 +78,12 @@ On Windows 10 and 11, the desktop app takes the screenshots itself, in the
 
 Most image viewers show HDR files in SDR, or not at all. On Windows 10 and
 11 with HDR on, hdrshot shows every image it reads, from JPEG XR
-screenshots to phone photos and OpenEXR renders, full screen in true HDR,
-with the brightness the file holds. Open it with **View in HDR** in the
-large preview (or press **F**), from the right-click menu, or with
-`hdrshot --view` on the command line. Step through images with the arrow
-keys, zoom with the mouse wheel, and press **T** to fit highlights brighter
-than your display to it. More in
+screenshots to phone photos and OpenEXR renders, in true HDR, with the
+brightness the file holds. Click any image in the app, or run `hdrshot
+--view` on the command line. It opens in a window; **F** or a
+double-click switches to full screen. Step through images with the arrow
+keys, zoom with the mouse wheel, and press **T** to fit highlights
+brighter than your display to it. More in
 [the desktop app guide](https://github.com/snaketech-tu/hdrshot/blob/main/docs/desktop-app.md#hdr-viewer-windows).
 
 ## Features
