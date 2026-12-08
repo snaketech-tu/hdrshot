@@ -37,7 +37,7 @@ pub fn receive_opened_files(events: Events) {
     // Adding a method fails harmlessly if the class already has one.
     unsafe {
         objc2::ffi::class_addMethod(
-            class as *const _ as *mut _,
+            std::ptr::from_ref(class).cast_mut(),
             sel!(application:openURLs:),
             std::mem::transmute::<OpenUrls, Imp>(open_urls),
             c"v@:@@".as_ptr(),
