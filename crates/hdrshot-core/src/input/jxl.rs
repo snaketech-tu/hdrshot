@@ -155,4 +155,15 @@ mod tests {
             image.pixels[0]
         );
     }
+
+    #[test]
+    fn recognizes_hdrshot_output_with_and_without_jxll() {
+        let image = ScRgbImage::new(4, 4, vec![[1.0; 3]; 16]);
+        for precision in [crate::Precision::TenBit, crate::Precision::Full] {
+            let mut bytes = Vec::new();
+            crate::jxl::write_hdr_jxl(&image, None, precision, &mut bytes).unwrap();
+            assert!(made_by_hdrshot(&bytes), "{precision:?}");
+        }
+        assert!(!made_by_hdrshot(PQ_GRADIENT));
+    }
 }
