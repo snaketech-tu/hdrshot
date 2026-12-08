@@ -156,7 +156,9 @@ pub fn open(files: Vec<PathBuf>, start: usize, options: ViewOptions, closed: Clo
             VIEWER.with(|cell| *cell.borrow_mut() = Some(viewer));
             window.makeKeyAndOrderFront(None);
             if full_screen {
-                window.toggleFullScreen(None);
+                // Queued, so it runs once the app is running and active:
+                // AppKit can drop it before then.
+                toggle_full_screen();
             }
             with(Viewer::render);
         }
@@ -579,18 +581,7 @@ impl Viewer {
         layer.setColorspace(space.as_deref());
         layer.setFramebufferOnly(true);
 
-        let strip = CALayer::new();
-        strip.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(0.0, 0.55).CGColor()));
-        let label = CATextLayer::new();
-        label.setFontSize(TEXT_SIZE);
-        // White at SDR white, as macOS shows white in apps.
-        label.setForegroundColor(Some(&NSColor::whiteColor().CGColor()));
-        // SAFETY: constants of the system.
-        unsafe {
-            label.setAlignmentMode(kCAAlignmentCenter);
-            label.setTruncationMode(kCATruncationEnd);
-        }
-        strip.addSublayer(&label);
+        let (strip, label) = info_strip();
         layer.addSublayer(&strip);
 
         let view: Retained<View> = {
@@ -879,6 +870,25 @@ fn close() {
     });
 }
 
+/// The info line's dimmed strip, and its text: two lines, the details
+/// and then the keys.
+fn info_strip() -> (Retained<CALayer>, Retained<CATextLayer>) {
+    let strip = CALayer::new();
+    strip.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(0.0, 0.55).CGColor()));
+    let label = CATextLayer::new();
+    label.setFontSize(TEXT_SIZE);
+    // White at SDR white, as macOS shows white in apps.
+    label.setForegroundColor(Some(&NSColor::whiteColor().CGColor()));
+    // SAFETY: constants of the system.
+    unsafe {
+        label.setAlignmentMode(kCAAlignmentCenter);
+        label.setTruncationMode(kCATruncationEnd);
+    }
+    label.setWrapped(true);
+    strip.addSublayer(&label);
+    (strip, label)
+}
+
 /// Switches full screen, as [`close`] does.
 fn toggle_full_screen() {
     DispatchQueue::main().exec_async(|| {
@@ -888,15 +898,20 @@ fn toggle_full_screen() {
     });
 }
 
-/// What `screen` shows: HDR if it has headroom above SDR white, up to
-/// that peak. SDR white is [`EDR_WHITE`], as the layer is scaled to it.
+/// What `screen` shows: HDR if it can show headroom above SDR white, up
+/// to the headroom it has now, at its current brightness (the most it
+/// could have until macOS gives the window its EDR headroom). SDR white is
+/// [`EDR_WHITE`], as the layer is scaled to it.
 fn display_of(screen: Option<&NSScreen>) -> Display {
-    let headroom = screen.map_or(
-        1.0,
-        NSScreen::maximumPotentialExtendedDynamicRangeColorComponentValue,
-    );
+    let (potential, now) = screen.map_or((1.0, 1.0), |s| {
+        (
+            s.maximumPotentialExtendedDynamicRangeColorComponentValue(),
+            s.maximumExtendedDynamicRangeColorComponentValue(),
+        )
+    });
+    let headroom = if now > 1.0 { now } else { potential };
     Display {
-        hdr: headroom >= MIN_HEADROOM,
+        hdr: potential >= MIN_HEADROOM,
         peak: headroom as f32 * EDR_WHITE,
         sdr_white: EDR_WHITE,
     }

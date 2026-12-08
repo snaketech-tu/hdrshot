@@ -202,19 +202,23 @@ fn hdr_pixels(image: &ScRgbImage) -> Vec<u16> {
     out
 }
 
-/// The tone-mapped SDR picture, as the SDR outputs are made, linear.
+/// The tone-mapped SDR picture, as the SDR outputs are made, linear;
+/// transparent parts over black, as in [`hdr_pixels`].
 fn sdr_pixels(image: &ScRgbImage, levels: &crate::LightLevels, options: &ViewOptions) -> Vec<u16> {
     let rgb = sdr_rgb8(image, levels, &options.sdr);
-    let table: Vec<u16> = (0..=255u8)
-        .map(|v| half::f16::from_f32(srgb_decode(f32::from(v) / 255.0)).to_bits())
+    let table: Vec<f32> = (0..=255u8)
+        .map(|v| srgb_decode(f32::from(v) / 255.0))
         .collect();
+    let alpha = image.alpha.as_deref();
     let mut out = vec![0u16; image.pixels.len() * 4];
     out.par_chunks_mut(4)
         .zip(rgb.par_chunks(3))
-        .for_each(|(o, c)| {
-            o[0] = table[c[0] as usize];
-            o[1] = table[c[1] as usize];
-            o[2] = table[c[2] as usize];
+        .enumerate()
+        .for_each(|(i, (o, c))| {
+            let a = alpha.map_or(1.0, |a| a[i]);
+            for k in 0..3 {
+                o[k] = half::f16::from_f32(table[c[k] as usize] * a).to_bits();
+            }
             o[3] = half::f16::ONE.to_bits();
         });
     out

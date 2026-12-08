@@ -152,9 +152,10 @@ pub const UNAVAILABLE: &str = "The HDR viewer is only available on Windows and m
 /// The images in `paths` to step through: files as given, and the images
 /// in each folder (not in subfolders), by name. Unlike converting, a
 /// folder's PNG, AVIF, JPEG XL and JPEG files are included, as those are
-/// what was made.
+/// what was made. A file given twice, or also through its folder, is
+/// shown once.
 pub fn files_to_show(paths: &[PathBuf]) -> Vec<PathBuf> {
-    let mut files = Vec::new();
+    let mut files: Vec<PathBuf> = Vec::new();
     for path in paths {
         if path.is_dir() {
             let Ok(entries) = std::fs::read_dir(path) else {
@@ -171,6 +172,8 @@ pub fn files_to_show(paths: &[PathBuf]) -> Vec<PathBuf> {
             files.push(path.clone());
         }
     }
+    let mut seen = std::collections::HashSet::new();
+    files.retain(|f| seen.insert(std::fs::canonicalize(f).unwrap_or_else(|_| f.clone())));
     files
 }
 
@@ -915,7 +918,7 @@ mod tests {
         for name in ["b.png", "a.jxr", "notes.txt"] {
             std::fs::write(dir.join(name), b"x").unwrap();
         }
-        let files = files_to_show(&[dir.clone(), PathBuf::from("z.exr")]);
+        let files = files_to_show(&[dir.clone(), dir.join("a.jxr"), PathBuf::from("z.exr")]);
         assert_eq!(
             files,
             vec![dir.join("a.jxr"), dir.join("b.png"), PathBuf::from("z.exr")]

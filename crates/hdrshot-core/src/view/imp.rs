@@ -96,12 +96,18 @@ static OPEN: AtomicBool = AtomicBool::new(false);
 
 /// See [`super::show`].
 pub fn show(files: Vec<PathBuf>, start: usize, options: &ViewOptions) -> Result<Viewed, String> {
+    /// Clears [`OPEN`] when the viewer ends, even by a panic.
+    struct Closed;
+    impl Drop for Closed {
+        fn drop(&mut self) {
+            OPEN.store(false, Ordering::Release);
+        }
+    }
     if OPEN.swap(true, Ordering::AcqRel) {
         return Err("The HDR viewer is already open".to_owned());
     }
-    let result = show_dpi_aware(files, start, options);
-    OPEN.store(false, Ordering::Release);
-    result
+    let _closed = Closed;
+    show_dpi_aware(files, start, options)
 }
 
 fn show_dpi_aware(
@@ -845,8 +851,11 @@ fn text_strip(lines: &[&str], width: u32, dpi: u32) -> Option<(Vec<u8>, u32)> {
             &raw mut bits,
             None,
             0,
-        )
-        .ok()?;
+        );
+        let Ok(bitmap) = bitmap else {
+            let _ = DeleteDC(dc);
+            return None;
+        };
         let old = SelectObject(dc, bitmap.into());
         let font = CreateFontW(
             -(14 * dpi as i32 / 96),
@@ -1320,7 +1329,9 @@ impl Viewer {
         if self.info_visible() {
             self.draw_info(screen);
         }
-        if !self.gpu.present() {
+        if self.gpu.present() {
+            self.lost = 0;
+        } else {
             self.recover();
         }
     }

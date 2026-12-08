@@ -98,10 +98,13 @@ impl App {
     }
 
     /// Converts the screenshot hdrshot just saved at `path` once no batch
-    /// runs, without waiting for others: none come with it.
+    /// runs, without waiting for others: none come with it. Files still
+    /// gathering from Explorer keep their wait, so they stay one batch.
     pub(crate) fn queue_shot(&mut self, path: PathBuf, ctx: &egui::Context) {
+        if self.waiting.is_empty() {
+            self.last_arrival = f64::NEG_INFINITY;
+        }
         self.waiting.push(path);
-        self.last_arrival = f64::NEG_INFINITY;
         ctx.request_repaint();
     }
 

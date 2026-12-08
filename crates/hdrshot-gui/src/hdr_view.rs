@@ -98,7 +98,7 @@ impl App {
     }
 
     /// The file the HDR viewer shows for a row: the image added, or the
-    /// HDR image made from it once that is gone (moved to the Recycle Bin).
+    /// image made from it once that is gone (moved to the Recycle Bin).
     fn file_to_show(&self, path: &std::path::Path) -> PathBuf {
         if path.exists() {
             return path.to_path_buf();
@@ -108,7 +108,7 @@ impl App {
             .iter()
             .find(|e| e.path == path)
             .and_then(|e| match &e.status {
-                super::Status::Done(outputs) => outputs.hdr.clone(),
+                super::Status::Done(outputs) => outputs.hdr.clone().or_else(|| outputs.sdr.clone()),
                 super::Status::Waiting | super::Status::Converting | super::Status::Failed(_) => {
                     None
                 }

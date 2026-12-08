@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-08
+
+### Upgrading
+
+- Settings from 2.8.0 are kept as they are. New: clicking an image opens
+  it in the HDR viewer instead of the large preview (Windows and macOS).
+- Screenshots taken with Windows HDR off are now named `_sdr` instead of
+  `_hdr` (see Changed below).
+
 ### Added
 
 - **HDR viewer** (Windows and macOS): clicking an image now shows it in
@@ -19,10 +28,18 @@
 
 - Screenshots are ready sooner. HDR PNGs are compressed on every CPU core
   instead of one, about six times faster for a game screenshot on a
-  4-core PC and more on PCs with more cores; the files come out the same
-  or slightly smaller. A screenshot is converted from the picture in
-  memory instead of reading back its JPEG XR file, and conversion starts
-  right away instead of after a 0.4 s wait.
+  4-core PC and more on PCs with more cores; the files come out about the
+  same size. A screenshot is converted from the picture in memory instead
+  of reading back its JPEG XR file, and conversion starts right away
+  instead of after a 0.4 s wait.
+- Screenshots taken with HDR off are saved as what the screen showed: an
+  8-bit SDR JPEG XR file, converted to the SDR image only, named `_sdr`
+  instead of `_hdr`, with the screen's exact pixels. Before, they were
+  saved as half floats and converted to an HDR file.
+- The browser version's page has better search and share details and
+  links to GitHub.
+- Dependencies updated, including `windows` 0.101 and `serde_json` for
+  RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
 
 ## [2.8.0] - 2026-12-07
 

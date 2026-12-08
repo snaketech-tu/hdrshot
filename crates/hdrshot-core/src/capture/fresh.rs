@@ -37,6 +37,10 @@ struct Kept {
 
 static KEPT: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
 
+/// Held by tests that keep pictures, as they share [`KEPT`].
+#[cfg(test)]
+pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
+
 /// The file's size and time, if it is there.
 fn stamp(path: &Path) -> Option<(u64, SystemTime)> {
     let meta = std::fs::metadata(path).ok()?;
@@ -181,6 +185,7 @@ mod tests {
 
     #[test]
     fn kept_while_the_file_is_the_one_saved() {
+        let _lock = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let dir = std::env::temp_dir().join(format!("hdrshot-fresh-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("Game 2026-12-08 01-00-00.jxr");

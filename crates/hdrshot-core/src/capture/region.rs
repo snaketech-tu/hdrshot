@@ -267,9 +267,7 @@ pub mod imp {
 
     use super::{Pick, Showing, drag_rect, fill_preview, label_place, pick, size_label, window_at};
     use crate::capture::imp::{app_window, capture_screens, game_of, save, window_rect};
-    use crate::capture::{
-        Area, Frame, Options, Rect, Shot, Taken, check_folder, stitch, window_area,
-    };
+    use crate::capture::{Area, Frame, Options, Rect, Taken, check_folder, stitch, window_area};
 
     /// A screen in the overlay.
     struct Part {
@@ -357,13 +355,7 @@ pub mod imp {
             Some((front, game)) if window == Some(front) => game,
             _ => game_of(window),
         };
-        let hdr = frame.hdr;
-        Some(save(frame, options, &game).map(|path| Shot {
-            path,
-            game,
-            hdr,
-            area,
-        }))
+        Some(save(frame, options, game, area))
     }
 
     /// One screen's overlay: its picture bright and dimmed.
