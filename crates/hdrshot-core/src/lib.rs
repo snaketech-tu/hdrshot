@@ -32,6 +32,8 @@ pub mod jxl;
 pub mod resize;
 pub mod share;
 pub mod ultrahdr;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod view;
 pub mod watch;
 
 pub use avif::{AvifOptions, write_hdr_avif};

@@ -746,6 +746,14 @@ impl Gallery {
         })
     }
 
+    /// The file shown of each screenshot in the grid, in order.
+    pub(crate) fn images(&self) -> Vec<PathBuf> {
+        self.shown
+            .iter()
+            .map(|&i| self.shots[i].image.clone())
+            .collect()
+    }
+
     fn shot(&self, index: usize) -> Option<&Shot> {
         self.shown.get(index).map(|&i| &self.shots[i])
     }
@@ -1162,7 +1170,7 @@ impl App {
 
     fn shot_action(&mut self, action: ShotAction, ctx: &egui::Context) {
         match action {
-            ShotAction::View(place) => self.open_gallery_viewer(place, ctx),
+            ShotAction::View(place) => self.open_image(Source::Gallery, place, ctx),
             ShotAction::Copy(original, outputs, kind) => {
                 self.settings.copy_kind = kind;
                 self.copy_shot(original, outputs, kind, ctx);
@@ -1614,7 +1622,7 @@ fn shot_menu(ui: &mut egui::Ui, shot: &Shot, place: usize) -> Option<ShotAction>
     {
         action = outputs.sdr.map(ShotAction::Open);
     }
-    if ui.button("Preview").clicked() {
+    if ui.button("View").clicked() {
         action = Some(ShotAction::View(place));
     }
     ui.separator();

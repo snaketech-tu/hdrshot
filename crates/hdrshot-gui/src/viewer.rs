@@ -236,15 +236,27 @@ impl App {
     }
 
     /// Escape or Space closes the preview; Left and Right show the
-    /// previous and next image.
+    /// previous and next image; F shows it full screen in HDR.
     pub(crate) fn viewer_shortcuts(&mut self, ctx: &egui::Context) {
         let pressed = |key| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
         if pressed(egui::Key::Escape) || pressed(egui::Key::Space) {
             self.viewer = None;
+        } else if hdrshot_core::view::AVAILABLE && pressed(egui::Key::F) {
+            self.view_shown_in_hdr(ctx);
         } else if pressed(egui::Key::ArrowLeft) || pressed(egui::Key::ArrowUp) {
             self.viewer_step(-1, ctx);
         } else if pressed(egui::Key::ArrowRight) || pressed(egui::Key::ArrowDown) {
             self.viewer_step(1, ctx);
+        }
+    }
+
+    /// Opens the HDR viewer on the image the large preview shows.
+    fn view_shown_in_hdr(&mut self, ctx: &egui::Context) {
+        let (Some(row), _) = self.viewer_place() else {
+            return;
+        };
+        if let Some(source) = self.viewer.as_ref().map(|v| v.source) {
+            self.open_hdr_viewer(source, row, ctx);
         }
     }
 
@@ -258,6 +270,7 @@ impl App {
         let screen = ctx.content_rect();
         let mut close = false;
         let mut step = 0;
+        let mut hdr = false;
         egui::Area::new(egui::Id::unique("viewer"))
             .order(egui::Order::Foreground)
             .fixed_pos(screen.min)
@@ -269,6 +282,7 @@ impl App {
                     .rect_filled(screen, 0.0, Color32::from_rgb(12, 13, 16));
 
                 close |= viewer.header_ui(ui, screen, row, count);
+                hdr = hdrshot_core::view::AVAILABLE && row.is_some() && hdr_button_ui(ui, screen);
 
                 let area = egui::Rect::from_min_max(
                     screen.min + Vec2::new(SIDE, TOP),
@@ -281,6 +295,8 @@ impl App {
             });
         if close {
             self.viewer = None;
+        } else if hdr {
+            self.view_shown_in_hdr(ctx);
         } else if step != 0 {
             self.viewer_step(step, ctx);
         }
@@ -401,6 +417,44 @@ impl Viewer {
                 .on_hover_text(warning);
         }
     }
+}
+
+/// The View in HDR button, left of the close button; whether it was
+/// clicked.
+fn hdr_button_ui(ui: &mut egui::Ui, screen: egui::Rect) -> bool {
+    let font = theme::semibold(13.0);
+    let label = "View in HDR";
+    let text_width = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), LIGHT)
+        .size()
+        .x;
+    let rect = egui::Rect::from_min_size(
+        egui::pos2(
+            screen.right() - 56.0 - text_width - 28.0,
+            screen.top() + TOP / 2.0 - 15.0,
+        ),
+        Vec2::new(text_width + 28.0, 30.0),
+    );
+    let response = ui
+        .allocate_rect(rect, Sense::click())
+        .on_hover_text(crate::hdr_view::VIEW_HDR_HINT)
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let fill = if response.hovered() {
+        Color32::from_white_alpha(40)
+    } else {
+        Color32::from_white_alpha(16)
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 15.0, fill);
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        font,
+        LIGHT,
+    );
+    response.clicked()
 }
 
 /// The previous and next buttons; the step clicked, or 0.

@@ -476,7 +476,7 @@ pub mod imp {
 
     /// SDR white on `monitor` in scRGB, as set with the SDR content
     /// brightness slider in Windows' HDR settings.
-    fn sdr_white(monitor: HMONITOR) -> Option<f32> {
+    pub(crate) fn sdr_white(monitor: HMONITOR) -> Option<f32> {
         // SAFETY: the structs' sizes are passed with them, and the arrays'
         // lengths with the arrays.
         unsafe {
