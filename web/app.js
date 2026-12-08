@@ -31,7 +31,7 @@ const FORMAT_HELP = [
   "Shown in HDR by Windows Photos, Chrome and Edge. Lossless, so the files are large.",
   "About a twentieth of the size of a PNG. Slow here: about 25 seconds for a 4K image.",
   "A JPEG that is SDR in every viewer and HDR in those that read gain maps.",
-  "Lossless. Smaller than the PNG for games and photos, can be larger for desktop screenshots. Shown in HDR by Chrome and viewers with JPEG XL support.",
+  "Lossless and 16-bit, which BandiView needs to show it in HDR, so larger than the PNG. Shown in HDR by Chrome and viewers with JPEG XL support.",
 ];
 
 // Per-visitor conveniences; the page works the same without storage.

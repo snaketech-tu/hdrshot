@@ -536,6 +536,35 @@ fn dry_run_lists_the_files_without_writing() {
 }
 
 #[test]
+fn jpeg_xl_is_16_bit_unless_asked_for_10() {
+    let dir = temp_dir("jxl-bits");
+    let shot = with_shot(&dir, "shot.jxr");
+    let made = dir.join("shot_hdr.jxl");
+    for (extra, sixteen) in [(&[][..], true), (&["--jxl-10bit"][..], false)] {
+        let mut args = vec![
+            std::ffi::OsStr::new("--format"),
+            "jxl".as_ref(),
+            "--overwrite".as_ref(),
+        ];
+        args.extend(extra.iter().map(|a| std::ffi::OsStr::new(*a)));
+        args.push(shot.as_os_str());
+        let out = hdrshot(&args);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        // More than 12 bits per sample need the `jxll` level box.
+        let bytes = std::fs::read(&made).unwrap();
+        let level_box = bytes.windows(4).any(|w| w == b"jxll");
+        assert_eq!(level_box, sixteen, "{extra:?}");
+    }
+    // Each flag only applies to its own format.
+    let out = hdrshot(args!["--format", "jxl", "--png-16bit", "--dry-run", &shot]);
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("--png-16bit has no effect"), "{stderr}");
+    let out = hdrshot(args!["--jxl-10bit", "--dry-run", &shot]);
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("--jxl-10bit has no effect"), "{stderr}");
+}
+
+#[test]
 fn info_says_whether_a_file_is_hdr() {
     let dir = temp_dir("info");
     let shot = with_shot(&dir, "shot.jxr");

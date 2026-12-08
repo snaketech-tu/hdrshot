@@ -87,9 +87,9 @@ brighter than your display to it. More in
 - **Ultra HDR JPEG.** Or as a JPEG with a gain map: every app shows the
   SDR picture, and Chrome, Edge, Android and Instagram brighten it to HDR.
 - **HDR JPEG XL.** The same HDR picture as the PNG in a lossless JPEG XL,
-  shown in HDR by Chrome and viewers with JPEG XL support. Smaller than the
-  PNG for game screenshots and photos; desktop screenshots can come out
-  larger.
+  shown in HDR by Chrome and viewers with JPEG XL support. 16-bit by
+  default, which BandiView needs for HDR, and then larger than the PNG; in
+  10 bits, smaller than the PNG for game screenshots and photos.
 - **SDR PNG or JPEG.** Tone-mapped the way Windows shows the
   screenshot on an SDR screen, with highlights that roll off smoothly and
   colors that keep their hue.

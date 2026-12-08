@@ -876,34 +876,57 @@ fn hdr_detail_rows(ui: &mut egui::Ui, format: &mut HdrFormat) {
                 );
                 ui.end_row();
             }
-            precision_row(ui, &mut png.precision, "Full 16-bit HDR PNG");
+            precision_row(
+                ui,
+                &mut png.precision,
+                "Full 16-bit HDR PNG",
+                PNG_16BIT_HINT,
+                (Precision::Full, "Files about twice as large."),
+            );
         }
         HdrFormat::Jxl(precision) => {
             note(ui, "Lossless, so there is no quality to set.");
-            precision_row(ui, precision, "Full 16-bit JPEG XL");
+            precision_row(
+                ui,
+                precision,
+                "Full 16-bit JPEG XL",
+                JXL_16BIT_HINT,
+                (Precision::TenBit, "BandiView shows these files in SDR."),
+            );
         }
     }
 }
 
-fn precision_row(ui: &mut egui::Ui, precision: &mut Precision, label: &str) {
+const PNG_16BIT_HINT: &str = "Keep all 16 bits of brightness steps instead of 10, the precision \
+     HDR screens show. The files get about twice as large for a difference you won't see; for \
+     editing, the JPEG XR original keeps everything anyway.";
+
+const JXL_16BIT_HINT: &str = "Keep all 16 bits of brightness steps instead of 10, the precision \
+     HDR screens show. BandiView needs them: it shows 10-bit JPEG XL files washed out, in SDR. \
+     Turn this off for files about half the size if your viewers show 10-bit files in HDR, as \
+     Chrome does.";
+
+/// The Full 16-bit checkbox, with `note` below it while the precision is
+/// the one it names.
+fn precision_row(
+    ui: &mut egui::Ui,
+    precision: &mut Precision,
+    label: &str,
+    hint: &str,
+    note: (Precision, &str),
+) {
     ui.label("");
     let mut full = *precision == Precision::Full;
-    theme::explained(
-        ui,
-        "Keep all 16 bits of brightness steps instead of 10, the precision HDR \
-         screens show. The files get about twice as large for a difference you \
-         won't see; for editing, the JPEG XR original keeps everything anyway.",
-        |ui| theme::checkbox(ui, &mut full, label),
-    );
+    theme::explained(ui, hint, |ui| theme::checkbox(ui, &mut full, label));
     *precision = if full {
         Precision::Full
     } else {
         Precision::TenBit
     };
     ui.end_row();
-    if full {
+    if *precision == note.0 {
         ui.label("");
-        ui.label(RichText::new("Files about twice as large.").weak());
+        ui.label(RichText::new(note.1).weak());
         ui.end_row();
     }
 }
@@ -915,8 +938,8 @@ pub(crate) fn hdr_format_choice(ui: &mut egui::Ui, format: &mut HdrFormat) {
         "Lossless PNG. The largest files, shown in HDR almost everywhere.",
         "10-bit AVIF, about a twentieth of the PNG's size. Takes a few seconds per image.",
         "A JPEG with a gain map: SDR in every app, HDR where gain maps are read.",
-        "Lossless JPEG XL. Smaller than the PNG for games and photos; desktop \
-         screenshots can come out larger.",
+        "Lossless JPEG XL. In 16 bits, which BandiView needs for HDR, larger than \
+         the PNG; in 10 bits, smaller than the PNG for games and photos.",
     ];
     let choices: Vec<(usize, &str, &str)> = HdrFormat::ALL
         .iter()

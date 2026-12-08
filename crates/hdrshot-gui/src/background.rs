@@ -79,8 +79,12 @@ impl App {
         }
     }
 
-    /// Shows the window, hidden in the tray or minimized, in front.
+    /// Shows the window, hidden in the tray or minimized, in front. Not once
+    /// Quit was chosen in the tray, which nothing takes back.
     pub(crate) fn show_window(&mut self, ctx: &egui::Context) {
+        if self.visibility == Visibility::Quitting {
+            return;
+        }
         self.visibility = Visibility::Shown;
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));

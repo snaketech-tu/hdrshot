@@ -180,7 +180,8 @@ pub enum Precision {
     /// 10 bits, what HDR10 displays show.
     #[default]
     TenBit,
-    /// All 16 bits: about twice the size for a difference nobody sees.
+    /// All 16 bits: about twice the size for a difference nobody sees, but
+    /// BandiView only shows JPEG XL in HDR with them.
     Full,
 }
 
@@ -215,7 +216,8 @@ pub enum HdrFormat {
     /// SDR JPEG with a gain map: SDR in every viewer, HDR in those that
     /// read gain maps.
     UltraHdr,
-    /// Lossless JPEG XL.
+    /// Lossless JPEG XL, 16-bit by default: BandiView shows 10-bit JPEG XL
+    /// files washed out, in SDR.
     Jxl(Precision),
 }
 
@@ -234,7 +236,7 @@ impl HdrFormat {
         }),
         Self::Avif(AvifOptions::DEFAULT),
         Self::UltraHdr,
-        Self::Jxl(Precision::TenBit),
+        Self::Jxl(Precision::Full),
     ];
 
     /// Whether `self` and `other` are the same format, whatever their
@@ -318,15 +320,12 @@ impl HdrFormat {
     }
 
     /// The settings of an HDR PNG made in place of this format, as for the
-    /// Discord copy.
+    /// Discord copy. A JPEG XL's 16 bits are for BandiView, so its PNG keeps
+    /// 10, which halves the size against Discord's limit.
     pub const fn png(self) -> PngOptions {
         match self {
             Self::Png(png) => png,
-            Self::Jxl(precision) => PngOptions {
-                precision,
-                for_discord: false,
-            },
-            Self::Avif(_) | Self::UltraHdr => PngOptions {
+            Self::Avif(_) | Self::UltraHdr | Self::Jxl(_) => PngOptions {
                 precision: Precision::TenBit,
                 for_discord: false,
             },
@@ -1087,6 +1086,19 @@ mod tests {
             let row = format!("| {} | {} |", format.name(), format.shows_hdr_in());
             assert!(docs.contains(&row), "docs/desktop-app.md lacks: {row}");
         }
+    }
+
+    #[test]
+    fn jpeg_xl_is_16_bit_but_its_discord_png_10() {
+        let jxl = HdrFormat::ALL[3];
+        assert_eq!(jxl.precision(), Some(Precision::Full));
+        assert_eq!(jxl.png().precision, Precision::TenBit);
+        // A PNG keeps its own precision.
+        let png = HdrFormat::Png(PngOptions {
+            precision: Precision::Full,
+            for_discord: false,
+        });
+        assert_eq!(png.png().precision, Precision::Full);
     }
 
     #[test]

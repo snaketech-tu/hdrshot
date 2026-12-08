@@ -8,7 +8,7 @@
 
 use hdrshot_core::{
     AvifOptions, ConvertOptions, HdrFormat, InputFormat, InputOptions, Output, PngOptions,
-    Precision, ScRgbImage, SdrFormat, SdrOptions, convert_image, input, preview_image, sdr_rgb8,
+    ScRgbImage, SdrFormat, SdrOptions, convert_image, input, preview_image, sdr_rgb8,
 };
 use wasm_bindgen::prelude::*;
 
@@ -90,7 +90,7 @@ impl Settings {
                 full_color: self.avif_full_color,
             }),
             2 => HdrFormat::UltraHdr,
-            3 => HdrFormat::Jxl(Precision::TenBit),
+            3 => HdrFormat::ALL[3],
             _ => HdrFormat::Png(PngOptions {
                 for_discord: self.for_discord,
                 ..PngOptions::default()

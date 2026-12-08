@@ -66,6 +66,11 @@ pub trait App {
         false
     }
 
+    /// The title bar theme when forced to light or dark; `None` follows the system.
+    fn title_bar_theme(&self) -> Option<winit::window::Theme> {
+        None
+    }
+
     /// Ctrl+V (Cmd+V on macOS) was pressed, with files copied e.g. in
     /// Explorer or without. egui only passes on pasted text, so the window
     /// reads files itself.
@@ -221,6 +226,11 @@ impl<A: App> Runner<A> {
                 return;
             }
         };
+        // Not as a window attribute: on Windows, `winit` would then never
+        // follow the system theme, also after switching to System.
+        if let Some(theme) = self.app.title_bar_theme() {
+            window.set_theme(Some(theme));
+        }
         egui_winit::apply_viewport_builder_to_window(&self.ctx, &window, &viewport);
         let surface = match softbuffer::Surface::new(&self.softbuffer, window.clone()) {
             Ok(surface) => surface,
@@ -433,6 +443,20 @@ impl<A: App> ApplicationHandler<Repaint> for Runner<A> {
             event => {
                 if let WindowEvent::ModifiersChanged(modifiers) = &event {
                     running.modifiers = modifiers.state();
+                }
+                if matches!(
+                    event,
+                    WindowEvent::Focused(true) | WindowEvent::ThemeChanged(_)
+                ) && let Some(theme) = self.app.title_bar_theme()
+                {
+                    // On Windows, `winit` puts the title bar back to the
+                    // system's theme when any system setting changes, without
+                    // an event if that theme stays the same. `winit`'s
+                    // `set_theme` only sets it again; egui's `SetTheme`
+                    // also sends `WM_NCACTIVATE`, which `winit` reports as
+                    // losing and getting focus, so on focus it flickered
+                    // without end and kept Quit in the tray from working.
+                    running.window.set_theme(Some(theme));
                 }
                 if is_paste(&event, running.modifiers) {
                     self.app.paste(Pasted::read(), &self.ctx);

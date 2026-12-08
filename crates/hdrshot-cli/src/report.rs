@@ -234,7 +234,7 @@ pub fn unused_options(matches: &clap::ArgMatches, used: &[&ConvertOptions]) -> V
     let hdr = || used.iter().filter_map(|o| o.output.hdr());
     let avif = hdr().any(|f| matches!(f, HdrFormat::Avif(_)));
     let png = hdr().any(|f| matches!(f, HdrFormat::Png(_)));
-    let lossless = hdr().any(|f| f.precision().is_some());
+    let jxl = hdr().any(|f| matches!(f, HdrFormat::Jxl(_)));
     let sdr_jpeg = used
         .iter()
         .any(|o| matches!(o.output.sdr(), Some(SdrFormat::Jpeg { .. })));
@@ -250,7 +250,8 @@ pub fn unused_options(matches: &clap::ArgMatches, used: &[&ConvertOptions]) -> V
         ("avif_420", avif, "HDR AVIF"),
         ("jpeg_quality", sdr_jpeg, sdr_jpeg_needs),
         ("for_discord", png, "HDR PNG"),
-        ("png_16bit", lossless, "HDR PNG and JPEG XL"),
+        ("png_16bit", png, "HDR PNG"),
+        ("jxl_10bit", jxl, "HDR JPEG XL"),
     ]
     .into_iter()
     .filter(|&(id, used, _)| !used && matches.value_source(id) == Some(ValueSource::CommandLine))
