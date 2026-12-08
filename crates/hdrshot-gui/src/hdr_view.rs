@@ -1,9 +1,9 @@
 //! The HDR viewer: images in true HDR on an HDR display, in a window or
-//! full screen (see `hdrshot_core::view`). On Windows, opening an image
-//! opens it; elsewhere, and if it can't open, the large SDR preview shows
-//! instead. It runs on a thread of its own with its own window, so this
-//! window keeps its CPU renderer; when it closes, the image shown last is
-//! selected here.
+//! full screen (see `hdrshot_core::view`). On Windows and macOS, opening
+//! an image opens it; elsewhere, and if it can't open, the large SDR
+//! preview shows instead. It has a window of its own (on Windows on a
+//! thread of its own), so this window keeps its CPU renderer; when it
+//! closes, the image shown last is selected here.
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
@@ -84,27 +84,17 @@ impl App {
         };
         let (send, closed) = channel();
         let repaint = ctx.clone();
-        let started = std::thread::Builder::new()
-            .name("hdr viewer".to_owned())
-            .spawn(move || {
-                let _ = send.send(view::show(files, index, &options));
-                repaint.request_repaint();
-            });
-        match started {
-            Ok(_) => {
-                self.hdr_view = Some(HdrView {
-                    source,
-                    preview_open: self.viewer.is_some(),
-                    keys,
-                    index,
-                    closed,
-                });
-            }
-            Err(e) => {
-                self.open_preview(source, index, ctx);
-                self.show_toast(format!("Couldn't open the HDR viewer: {e}"), ctx);
-            }
-        }
+        self.hdr_view = Some(HdrView {
+            source,
+            preview_open: self.viewer.is_some(),
+            keys,
+            index,
+            closed,
+        });
+        view::open(files, index, options, move |result| {
+            let _ = send.send(result);
+            repaint.request_repaint();
+        });
     }
 
     /// The file the HDR viewer shows for a row: the image added, or the

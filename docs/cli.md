@@ -41,7 +41,7 @@ hdrshot --watch Captures/ --copy         # convert each new screenshot, copy it
 hdrshot --json Captures/ > results.jsonl # one JSON line per input, for scripts
 hdrshot --dry-run --both Captures/       # list the files it would write, write nothing
 hdrshot --info shot_hdr.png              # is this file HDR? how bright? where does it show HDR?
-hdrshot --view Captures/                 # show the images in true HDR (Windows)
+hdrshot --view Captures/                 # show the images in true HDR (Windows, macOS)
 hdrshot --view --full-screen shot.jxr    # the same, full screen
 hdrshot --diagnostics                    # details for a bug report
 hdrshot --capture --delay 3 --copy       # HDR screenshot of the window in front in 3 s
@@ -174,7 +174,7 @@ line before its conversion:
 | `-q, --quiet` | Print only errors. Cannot be combined with `--json` |
 | `--json` | Print one JSON object per input file instead of text |
 | `--info` | Say what each input is instead of converting it: format, size, whether it is HDR and how (PQ, HLG, gain map), its peak brightness, where its format shows in HDR, and anything that makes viewers show it in SDR, such as a PNG without `cICP`. Works on any image hdrshot reads or writes; with `--json`, one object per file |
-| `--view` | Show the inputs in a window in true HDR on an HDR display instead of converting them (Windows). Folders show every image in them, converted ones too. Keys as in the [desktop app's viewer](desktop-app.md#hdr-viewer-windows); with HDR off, the picture is tone-mapped as `--sdr-white` and `--sdr-peak` say |
+| `--view` | Show the inputs in a window in true HDR on an HDR display instead of converting them (Windows and macOS). Folders show every image in them, converted ones too. Keys as in the [desktop app's viewer](desktop-app.md#hdr-viewer-windows-and-macos); with HDR off, the picture is tone-mapped as `--sdr-white` and `--sdr-peak` say |
 | `--full-screen` | With `--view`, open full screen rather than in a window |
 | `--diagnostics` | Print the details a bug report needs and exit: the version, the system, each screen's HDR state and the options given |
 | `-h, --help` | Print the help |

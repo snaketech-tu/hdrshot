@@ -11,6 +11,17 @@ use super::{
 /// How many folders saved into before the save menu offers.
 const RECENT_DIRS: usize = 3;
 
+/// What Settings > Viewing > Open images full screen does.
+const VIEWING_EXPLAINED: &str = if cfg!(target_os = "macos") {
+    "Clicking an image shows it in true HDR on an HDR display. Off: in a window you can move \
+     and resize. On: full screen. F, Control-Command-F or a double-click switches while it is \
+     open, and that choice is kept for the next time."
+} else {
+    "Clicking an image shows it in true HDR on an HDR display. Off: in a window you can move \
+     and resize. On: full screen. F, F11, Alt+Enter or a double-click switches while it is \
+     open, and that choice is kept for the next time."
+};
+
 /// Height limits offered for the output, `None` keeping the source size.
 const HEIGHTS: [Option<u32>; 5] = [None, Some(2160), Some(1440), Some(1080), Some(720)];
 
@@ -230,20 +241,13 @@ impl App {
     /// How the HDR viewer opens: a row of a two-column grid.
     fn viewing_rows(&mut self, ui: &mut egui::Ui) {
         theme::row_label(ui, "HDR viewer");
-        theme::explained(
-            ui,
-            "Clicking an image shows it in true HDR on an HDR display. Off: in a \
-             window you can move and resize. On: full screen. F, F11, Alt+Enter \
-             or a double-click switches while it is open, and that choice is kept \
-             for the next time.",
-            |ui| {
-                theme::checkbox(
-                    ui,
-                    &mut self.settings.view_full_screen,
-                    "Open images full screen",
-                )
-            },
-        );
+        theme::explained(ui, VIEWING_EXPLAINED, |ui| {
+            theme::checkbox(
+                ui,
+                &mut self.settings.view_full_screen,
+                "Open images full screen",
+            )
+        });
         ui.end_row();
     }
 

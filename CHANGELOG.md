@@ -4,15 +4,16 @@
 
 ### Added
 
-- **HDR viewer** (Windows): clicking an image now shows it in true HDR on
-  an HDR display, with the brightness the file holds, instead of the SDR
-  large preview. It opens in a window; F, F11, Alt+Enter or a
-  double-click switches to full screen, and **Settings > Viewing > Open
-  images full screen** makes that the default. Arrow keys step through
-  the images, the wheel zooms, 0 fits, 1 shows 100%, T fits highlights
-  brighter than the display to it, Esc closes. With HDR off it shows the
-  tone-mapped SDR picture. On the command line: `--view` and
-  `--full-screen`.
+- **HDR viewer** (Windows and macOS): clicking an image now shows it in
+  true HDR on an HDR display, with the brightness the file holds, instead
+  of the SDR large preview. It opens in a window; F or a double-click
+  (also F11 and Alt+Enter on Windows, Control-Command-F on a Mac)
+  switches to full screen, and **Settings > Viewing > Open images full
+  screen** makes that the default. Arrow keys step through the images,
+  the wheel zooms, 0 fits, 1 shows 100%, T fits highlights brighter than
+  the display to it, Esc closes. On a Mac, pinch zooms and two fingers
+  move a zoomed image. With HDR off it shows the tone-mapped SDR picture.
+  On the command line: `--view` and `--full-screen`.
 
 ### Changed
 
