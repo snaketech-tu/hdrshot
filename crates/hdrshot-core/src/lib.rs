@@ -25,6 +25,7 @@ pub mod decode;
 pub mod diagnostics;
 pub mod encode;
 pub mod icc;
+mod idat;
 pub mod input;
 pub mod inspect;
 pub mod jxl;
@@ -807,7 +808,7 @@ pub fn preview(
     max_width: u32,
     max_height: u32,
 ) -> Result<Preview> {
-    let image = input::decode_to_show(&std::fs::read(input)?, options)?;
+    let image = input::read_to_show(input, options)?;
     Ok(preview_image(&image, max_width, max_height))
 }
 
@@ -960,14 +961,12 @@ fn convert(
         return Ok((outputs, None));
     }
 
-    let bytes = std::fs::read(input)?;
     let modified = if options.keep_date {
         std::fs::metadata(input)?.modified().ok()
     } else {
         None
     };
-    let image = input::decode(&bytes, &options.input)?;
-    drop(bytes);
+    let image = input::read_image(input, &options.input)?;
     if !image.hdr {
         outputs.sdr_input = true;
         if outputs.hdr.take().is_some() && options.output.sdr().is_none() {

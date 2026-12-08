@@ -275,6 +275,38 @@ pub fn decode_file(path: &Path, options: &InputOptions) -> Result<ScRgbImage> {
     decode(&std::fs::read(path)?, options)
 }
 
+/// Reads and decodes an image file as [`decode_file`] does, or for a
+/// screenshot hdrshot just saved, takes its picture from memory (see
+/// [`crate::capture::fresh`]).
+pub fn read_image(path: &Path, options: &InputOptions) -> Result<ScRgbImage> {
+    match fresh(path) {
+        Some(image) => Ok(image),
+        None => decode_file(path, options),
+    }
+}
+
+/// Reads and decodes an image file to show it, as [`decode_to_show`]
+/// does, or for a screenshot hdrshot just saved, takes its picture from
+/// memory.
+pub fn read_to_show(path: &Path, options: &InputOptions) -> Result<ScRgbImage> {
+    match fresh(path) {
+        Some(image) => Ok(image),
+        None => decode_to_show(&std::fs::read(path)?, options),
+    }
+}
+
+/// The picture of a screenshot hdrshot just saved at `path`, if it still
+/// has it; never in the browser version, which takes none.
+fn fresh(path: &Path) -> Option<ScRgbImage> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return crate::capture::fresh::image(path);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = path;
+        None
+    }
+}
+
 /// The width and height an image file's header gives, for formats whose
 /// header is in `bytes`.
 pub(crate) fn header_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {

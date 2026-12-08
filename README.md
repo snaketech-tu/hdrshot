@@ -9,20 +9,11 @@ you already have, and shows them in true HDR.**
 
 [![Release](https://img.shields.io/github/v/release/snaketech-tu/hdrshot?style=flat-square&color=0e7fc0)](https://github.com/snaketech-tu/hdrshot/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/snaketech-tu/hdrshot/total?style=flat-square&color=0e7fc0&cacheSeconds=3600)](https://github.com/snaketech-tu/hdrshot/releases)
-[![CI](https://img.shields.io/github/actions/workflow/status/snaketech-tu/hdrshot/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/snaketech-tu/hdrshot/actions/workflows/ci.yml)
-[![crates.io](https://img.shields.io/crates/v/hdrshot?style=flat-square&color=0e7fc0)](https://crates.io/crates/hdrshot)
 [![License](https://img.shields.io/github/license/snaketech-tu/hdrshot?style=flat-square&cacheSeconds=3600)](https://github.com/snaketech-tu/hdrshot/blob/main/LICENSE)
-![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-555?style=flat-square)
 
-[**Download**](https://github.com/snaketech-tu/hdrshot/releases/latest) ·
-[HDR screenshots](#hdr-screenshots) ·
-[HDR viewer](#hdr-viewer) ·
-[Try it in your browser](https://snaketech-tu.github.io/hdrshot/) ·
-[Desktop app](#desktop-app) ·
-[Command line](#command-line) ·
-[How it works](#how-it-works)
+[**Download**](#download) · [Try it in your browser](https://snaketech-tu.github.io/hdrshot/) · [Documentation](https://github.com/snaketech-tu/hdrshot/tree/main/docs)
 
-<img src="https://raw.githubusercontent.com/snaketech-tu/hdrshot/main/docs/images/app.png" width="560" alt="The hdrshot desktop app after converting a batch of screenshots">
+<img src="https://raw.githubusercontent.com/snaketech-tu/hdrshot/main/docs/images/app.png" width="560" alt="The hdrshot desktop app after converting a batch of game screenshots">
 
 </div>
 
@@ -136,8 +127,7 @@ brighter than your display to it. More in
 ## Download
 
 The desktop app and the `hdrshot` command-line tool are separate downloads.
-These links always point to the
-[latest release](https://github.com/snaketech-tu/hdrshot/releases/latest).
+These links always point to the latest release.
 
 | Platform | Desktop app | Command line |
 | --- | --- | --- |
@@ -176,7 +166,7 @@ cp -r icons/hicolor ~/.local/share/icons/
 
 ### With Scoop
 
-On Windows, [Scoop](https://scoop.sh) installs both tools and keeps them up
+On Windows, Scoop installs both tools and keeps them up
 to date:
 
 ```sh
@@ -191,8 +181,8 @@ replacing the files itself.
 
 ### With Cargo
 
-With [Rust](https://rustup.rs) 1.99 or newer installed, both tools can also be built from
-[crates.io](https://crates.io/crates/hdrshot):
+With Rust 1.99 or newer installed, both tools can also be built from
+crates.io:
 
 ```sh
 cargo install hdrshot        # command-line tool
@@ -233,7 +223,7 @@ The desktop app is faster and does more:
 All settings are also on the **Settings** page, opened with the button at
 the top right; Esc or the back button returns to the list.
 
-The app can also take HDR screenshots (see [above](#hdr-screenshots)),
+The app can also take HDR screenshots (see HDR screenshots above),
 copy images for Discord, watch a folder for new screenshots, run in the
 tray, convert from the right-click menu, replace originals with the
 converted files and more. All options are described in
@@ -295,15 +285,11 @@ app offers a smaller copy when the PNG is larger.
 
 Windows HDR screenshots store linear scRGB: BT.709 primaries, where 1.0 is
 80 nits, values above 1.0 are highlights and negative values are colors
-outside BT.709. Decoding uses [`jxr`](https://crates.io/crates/jxr), a pure
+outside BT.709. Decoding uses `jxr`, a pure
 Rust JPEG XR decoder, so no C toolchain is needed.
 
 The details, including AVIF, Ultra HDR JPEG and every input format, are in
 [How hdrshot works](https://github.com/snaketech-tu/hdrshot/blob/main/docs/how-it-works.md).
-
-## Building from source
-
-See [CONTRIBUTING.md](https://github.com/snaketech-tu/hdrshot/blob/main/CONTRIBUTING.md).
 
 ## Feedback
 
@@ -312,60 +298,15 @@ To report a problem or ask for a feature,
 In the desktop app, **Report a problem** in Settings opens one and copies
 the details it needs; on the command line, `hdrshot --diagnostics` prints
 them. Questions and ideas are welcome in
-[Discussions](https://github.com/snaketech-tu/hdrshot/discussions). To report a
-security problem privately, see
-[SECURITY.md](https://github.com/snaketech-tu/hdrshot/blob/main/SECURITY.md).
+[Discussions](https://github.com/snaketech-tu/hdrshot/discussions). Security
+problems can be reported privately as described in `SECURITY.md`, and
+building from source in `CONTRIBUTING.md`.
 
 ## Credits
 
-hdrshot uses these open source projects, among others. Thanks to their
-authors and contributors.
-
-**Image formats**
-
-- [jxr](https://github.com/frames-sg/jxr): JPEG XR decoding
-- [exrs](https://github.com/johannesvollmer/exrs): OpenEXR decoding
-- [jxl-oxide](https://github.com/tirr-c/jxl-oxide): JPEG XL decoding
-- [heic-decoder](https://github.com/Multipad-cyber/heic-decoder-rust): HEIC decoding
-- [rav1d](https://github.com/memorysafety/rav1d), the Rust port of
-  [dav1d](https://code.videolan.org/videolan/dav1d): AV1 decoding for AVIF input
-- [rav1e](https://github.com/xiph/rav1e): AV1 encoding for AVIF output
-- [zune-jpegxl](https://github.com/etemesi254/zune-image): JPEG XL encoding
-- [avif-serialize](https://github.com/kornelski/avif-serialize): AVIF container writing
-- [png](https://github.com/image-rs/image-png) and
-  [image](https://github.com/image-rs/image): PNG and Radiance HDR files
-- [zune-jpeg](https://github.com/etemesi254/zune-image) and
-  [jpeg-encoder](https://github.com/vstroebel/jpeg-encoder): JPEG decoding and encoding
-- [moxcms](https://github.com/awxkee/moxcms): color management for JPEG XL
-
-**Desktop app**
-
-- [egui](https://github.com/emilk/egui): user interface
-- [egui_software_backend](https://github.com/DGriffin91/egui_software_backend)
-  by DGriffin91: the CPU renderer, included in this repository in adapted form
-- [winit](https://github.com/rust-windowing/winit) and
-  [softbuffer](https://github.com/rust-windowing/softbuffer): window and drawing
-- [rfd](https://github.com/PolyMeilex/rfd): file dialogs
-- [arboard](https://github.com/1Password/arboard): clipboard
-- [notify](https://github.com/notify-rs/notify): watch folder
-- [trash](https://github.com/ArturKovacs/trash): Recycle Bin support
-- [ureq](https://github.com/algesten/ureq) and
-  [rustls](https://github.com/rustls/rustls): update check
-- [interprocess](https://github.com/kotauskas/interprocess): single instance
-- [serde](https://github.com/serde-rs/serde) and
-  [ron](https://github.com/ron-rs/ron): settings
-- The [Inter](https://rsms.me/inter/) typeface by Rasmus Andersson, under the
-  [SIL Open Font License 1.1](https://github.com/snaketech-tu/hdrshot/blob/main/crates/hdrshot-gui/assets/fonts/Inter-LICENSE.txt)
-
-**Command line and browser version**
-
-- [clap](https://github.com/clap-rs/clap): command-line options
-- [rayon](https://github.com/rayon-rs/rayon): parallel conversion
-- [wasm-bindgen](https://github.com/wasm-bindgen/wasm-bindgen) and
-  [Binaryen](https://github.com/WebAssembly/binaryen): the WebAssembly build
-
-The full list of dependencies is in
-[Cargo.lock](https://github.com/snaketech-tu/hdrshot/blob/main/Cargo.lock).
+hdrshot is built on many open source projects, such as
+jxr, rav1e, rav1d, jxl-oxide and egui. Thanks to their authors and
+contributors. The full list is in [docs/credits.md](https://github.com/snaketech-tu/hdrshot/blob/main/docs/credits.md).
 
 ## License
 

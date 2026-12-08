@@ -14,6 +14,7 @@
 use std::path::PathBuf;
 
 pub mod controller;
+pub mod fresh;
 pub mod history;
 pub mod region;
 pub mod sound;
@@ -992,11 +993,12 @@ pub mod imp {
             let frame = capture_all()?;
             check_not_black(&frame)?;
             let game = game_of(window);
-            let path = save(&frame, options, &game)?;
+            let hdr = frame.hdr;
+            let path = save(frame, options, &game)?;
             return Ok(Shot {
                 path,
                 game,
-                hdr: frame.hdr,
+                hdr,
                 area: Area::All,
             });
         }
@@ -1014,11 +1016,12 @@ pub mod imp {
             None => (screen, Area::Screen),
         };
         let game = game_of(window);
-        let path = save(&frame, options, &game)?;
+        let hdr = frame.hdr;
+        let path = save(frame, options, &game)?;
         Ok(Shot {
             path,
             game,
-            hdr: frame.hdr,
+            hdr,
             area,
         })
     }
@@ -1028,8 +1031,9 @@ pub mod imp {
     /// made if need be. Returns the file's path.
     /// The shutter sounds once the folder is there, before the file is
     /// encoded, so it comes right away but not for a capture that can't
-    /// be kept.
-    pub fn save(frame: &Frame, options: &Options, game: &str) -> Result<PathBuf, String> {
+    /// be kept. The frame is then kept in memory for converting the
+    /// screenshot (see `fresh`).
+    pub fn save(frame: Frame, options: &Options, game: &str) -> Result<PathBuf, String> {
         // SAFETY: fills a plain struct.
         let now = unsafe { GetLocalTime() };
         let folder = &shot_folder(options, game, (now.wYear, now.wMonth));
@@ -1059,7 +1063,7 @@ pub mod imp {
         // SAFETY: COM was initialized on this thread by `take` or the
         // caller; a second call is harmless.
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        let written = save_jxr(frame, &partial);
+        let written = save_jxr(&frame, &partial);
         if let Err(e) = written {
             let _ = std::fs::remove_file(&partial);
             return Err(format!("Couldn't save the screenshot: {}", e.message()));
@@ -1068,6 +1072,7 @@ pub mod imp {
             let _ = std::fs::remove_file(&partial);
             format!("Couldn't save the screenshot: {e}")
         })?;
+        super::fresh::keep(&path, frame);
         Ok(path)
     }
 
@@ -1726,6 +1731,53 @@ pub mod imp {
                 assert!((p[0] - v).abs() < 1e-3, "{p:?} at {i}");
                 assert!((p[1] - 1.0).abs() < 1e-3 && (p[2] - 0.5).abs() < 1e-3);
             }
+        }
+
+        /// The picture kept in memory for converting a screenshot just
+        /// taken is exactly what its JPEG XR file decodes to, for any
+        /// colors a screen shows: negative ones outside sRGB, tiny ones and
+        /// highlights.
+        #[test]
+        fn kept_picture_is_the_saved_file() {
+            // SAFETY: initializes COM for this test thread.
+            let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            let mut seed = 7u32;
+            let mut half = || loop {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                let bits = (seed >> 16) as u16;
+                // Finite half floats up to 65504.
+                if (bits >> 10) & 0x1f != 0x1f {
+                    return bits;
+                }
+            };
+            let (width, height) = (97, 61);
+            let pixels = (0..width * height)
+                .map(|_| [half(), half(), half(), HALF_ONE])
+                .collect();
+            let frame = Frame {
+                width,
+                height,
+                pixels,
+                left: 0,
+                top: 0,
+                hdr: true,
+            };
+            let dir = std::env::temp_dir().join(format!("hdrshot-kept-{}", std::process::id()));
+            let options = Options {
+                folder: dir.clone(),
+                ..Default::default()
+            };
+            let path = save(frame, &options, "Kept").unwrap();
+            let decoded = crate::decode::decode(&std::fs::read(&path).unwrap()).unwrap();
+            let kept = crate::capture::fresh::image(&path).unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!((kept.width, kept.height), (decoded.width, decoded.height));
+            assert_eq!(kept.alpha, decoded.alpha);
+            assert_eq!(kept.hdr, decoded.hdr);
+            let bits = |p: &[[f32; 3]]| -> Vec<[u32; 3]> {
+                p.iter().map(|c| c.map(f32::to_bits)).collect()
+            };
+            assert_eq!(bits(&kept.pixels), bits(&decoded.pixels));
         }
     }
 }

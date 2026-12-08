@@ -97,6 +97,14 @@ impl App {
         self.last_arrival = ctx.input(|i| i.time);
     }
 
+    /// Converts the screenshot hdrshot just saved at `path` once no batch
+    /// runs, without waiting for others: none come with it.
+    pub(crate) fn queue_shot(&mut self, path: PathBuf, ctx: &egui::Context) {
+        self.waiting.push(path);
+        self.last_arrival = f64::NEG_INFINITY;
+        ctx.request_repaint();
+    }
+
     /// Adds new images from the watch folder or from "Convert with hdrshot"
     /// and converts them once no batch is running, as a batch of their
     /// own. Files arriving close together, as Explorer starts one launch

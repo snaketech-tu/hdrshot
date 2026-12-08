@@ -136,9 +136,7 @@ fn prepare_timed(path: &Path, options: &ViewOptions, display: &Display) -> Resul
 }
 
 fn prepare(path: &Path, options: &ViewOptions, display: &Display) -> Result<Pixels, String> {
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let image = input::decode_to_show(&bytes, &options.input).map_err(|e| e.to_string())?;
-    drop(bytes);
+    let image = input::read_to_show(path, &options.input).map_err(|e| e.to_string())?;
     // The SDR picture needs the full light levels; HDR only the peak.
     let levels = if display.hdr {
         crate::LightLevels {
