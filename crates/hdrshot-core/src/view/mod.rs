@@ -105,6 +105,55 @@ pub fn files_to_show(paths: &[PathBuf]) -> Vec<PathBuf> {
     files
 }
 
+/// The images the viewer keeps around the one shown: it, the next and
+/// the previous, in the order they are wanted.
+#[cfg_attr(not(windows), allow(dead_code, reason = "used by the Windows viewer"))]
+pub(crate) fn neighbours(index: usize, count: usize) -> Vec<usize> {
+    let mut indices = vec![index];
+    if index + 1 < count {
+        indices.push(index + 1);
+    }
+    if let Some(previous) = index.checked_sub(1) {
+        indices.push(previous);
+    }
+    indices
+}
+
+/// The loader's book of what to decode. The viewer asks for the images it
+/// lacks, and says which ones it let go of since it last asked; images
+/// sent are not made twice unless let go of, even when a request is
+/// skipped for a newer one or crosses an image on its way to the viewer.
+#[cfg_attr(not(windows), allow(dead_code, reason = "used by the Windows viewer"))]
+#[derive(Debug, Default)]
+pub(crate) struct Requests {
+    generation: u32,
+    wanted: Vec<usize>,
+    sent: Vec<usize>,
+}
+
+#[cfg_attr(not(windows), allow(dead_code, reason = "used by the Windows viewer"))]
+impl Requests {
+    /// Takes in a request. A new generation (the display switched between
+    /// HDR and SDR) makes everything again.
+    pub(crate) fn take(&mut self, generation: u32, wanted: &[usize], dropped: &[usize]) {
+        if generation != self.generation {
+            self.generation = generation;
+            self.sent.clear();
+        }
+        self.sent.retain(|i| !dropped.contains(i));
+        wanted.clone_into(&mut self.wanted);
+    }
+
+    /// The image to make next, if any.
+    pub(crate) fn next(&self) -> Option<usize> {
+        self.wanted.iter().copied().find(|i| !self.sent.contains(i))
+    }
+
+    pub(crate) fn sent(&mut self, index: usize) {
+        self.sent.push(index);
+    }
+}
+
 /// What a key or button does in the viewer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -476,6 +525,98 @@ mod tests {
         assert_eq!(key_action(0x54), Some(Action::RollOff));
         assert_eq!(key_action(0x31), Some(Action::Actual));
         assert_eq!(key_action(0x41), None);
+    }
+
+    /// The viewer's side of [`Requests`], as `imp` does it: it keeps the
+    /// neighbours of the image shown, asks for those it lacks and reports
+    /// what it let go of.
+    struct Viewer {
+        held: Vec<usize>,
+        dropped: Vec<usize>,
+    }
+
+    impl Viewer {
+        fn request(&mut self, index: usize, count: usize) -> (Vec<usize>, Vec<usize>) {
+            let mut wanted = neighbours(index, count);
+            let held = &mut self.held;
+            self.dropped
+                .extend(held.iter().filter(|i| !wanted.contains(i)));
+            held.retain(|i| wanted.contains(i));
+            wanted.retain(|i| !held.contains(i));
+            (wanted, std::mem::take(&mut self.dropped))
+        }
+
+        fn receive(&mut self, index: usize, shown: usize) {
+            if index.abs_diff(shown) > 1 {
+                self.dropped.push(index);
+            } else {
+                self.held.push(index);
+            }
+        }
+    }
+
+    #[test]
+    fn neighbours_in_order() {
+        assert_eq!(neighbours(0, 1), vec![0]);
+        assert_eq!(neighbours(0, 3), vec![0, 1]);
+        assert_eq!(neighbours(2, 3), vec![2, 1]);
+        assert_eq!(neighbours(1, 3), vec![1, 2, 0]);
+    }
+
+    /// Going 5, 6, 7 (the last) and back to 5, with the loader seeing
+    /// only the last request, still makes 5 again: it was let go of.
+    #[test]
+    fn skipped_requests_still_remake_dropped_images() {
+        let count = 8;
+        let mut viewer = Viewer {
+            held: Vec::new(),
+            dropped: Vec::new(),
+        };
+        let mut book = Requests::default();
+        let (w, d) = viewer.request(5, count);
+        book.take(0, &w, &d);
+        while let Some(i) = book.next() {
+            book.sent(i);
+            viewer.receive(i, 5);
+        }
+        assert_eq!(viewer.held, vec![5, 6, 4]);
+        // Three requests the loader takes in at once, the newest last.
+        let requests = [
+            viewer.request(6, count),
+            viewer.request(7, count),
+            viewer.request(6, count),
+        ];
+        for (w, d) in &requests {
+            book.take(0, w, d);
+        }
+        let back = viewer.request(5, count);
+        book.take(0, &back.0, &back.1);
+        let mut made = Vec::new();
+        while let Some(i) = book.next() {
+            book.sent(i);
+            made.push(i);
+            viewer.receive(i, 5);
+        }
+        assert!(made.contains(&4), "{made:?}");
+        let mut held = viewer.held.clone();
+        held.sort_unstable();
+        assert_eq!(held, vec![4, 5, 6]);
+    }
+
+    /// An image on its way to the viewer when the next request leaves
+    /// it out of what is lacking isn't made twice.
+    #[test]
+    fn images_on_the_way_are_not_made_twice() {
+        let mut book = Requests::default();
+        book.take(0, &[3], &[]);
+        assert_eq!(book.next(), Some(3));
+        book.sent(3);
+        // The viewer hasn't received 3 yet, so asks for it again.
+        book.take(0, &[3, 4, 2], &[]);
+        assert_eq!(book.next(), Some(4));
+        // A new display state makes everything again.
+        book.take(1, &[3], &[]);
+        assert_eq!(book.next(), Some(3));
     }
 
     #[test]

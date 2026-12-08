@@ -8,7 +8,8 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -37,10 +38,10 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, DXGI_MWA_NO_ALT_ENTER, DXGI_PRESENT, DXGI_SCALING_STRETCH,
-    DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_DISCARD,
-    DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter, IDXGIDevice, IDXGIFactory1, IDXGIFactory2,
-    IDXGIOutput6, IDXGISwapChain1, IDXGISwapChain3,
+    CreateDXGIFactory1, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_MWA_NO_ALT_ENTER,
+    DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG,
+    DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter, IDXGIDevice,
+    IDXGIFactory1, IDXGIFactory2, IDXGIOutput6, IDXGISwapChain1, IDXGISwapChain3,
 };
 use windows::Win32::Graphics::Gdi::{
     ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CLIP_DEFAULT_PRECIS,
@@ -57,14 +58,14 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWL_STYLE,
-    GetClientRect, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowRect, HWND_TOP,
-    IDC_ARROW, IsZoomed, KillTimer, LoadCursorW, LoadIconW, MSG, PostMessageW, PostQuitMessage,
-    RegisterClassExW, SW_RESTORE, SW_SHOW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
-    ShowWindow, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_DISPLAYCHANGE, WM_ERASEBKGND, WM_EXITSIZEMOVE,
-    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_PAINT, WM_QUIT, WM_SIZE, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW,
-    WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
+    GetClientRect, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW,
+    GetWindowRect, HWND_TOP, IDC_ARROW, IsZoomed, KillTimer, LoadCursorW, LoadIconW, MSG,
+    PostMessageW, PostQuitMessage, RegisterClassExW, SW_RESTORE, SW_SHOW, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
+    SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_DISPLAYCHANGE,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_PAINT, WM_QUIT, WM_SIZE, WM_SYSKEYDOWN,
+    WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCSTR, PCWSTR, s, w};
 
@@ -94,8 +95,25 @@ const DEFAULT_SDR_WHITE: f32 = 2.5;
 /// Peak when the display doesn't say, in scRGB: 1,000 nits.
 const DEFAULT_PEAK: f32 = 12.5;
 
+/// Whether a viewer is open in this process: they share the GPU objects
+/// (see [`Shared`]), whose drawing context serves one thread at a time.
+static OPEN: AtomicBool = AtomicBool::new(false);
+
 /// See [`super::show`].
 pub fn show(files: Vec<PathBuf>, start: usize, options: &ViewOptions) -> Result<Viewed, String> {
+    if OPEN.swap(true, Ordering::AcqRel) {
+        return Err("The HDR viewer is already open".to_owned());
+    }
+    let result = show_dpi_aware(files, start, options);
+    OPEN.store(false, Ordering::Release);
+    result
+}
+
+fn show_dpi_aware(
+    files: Vec<PathBuf>,
+    start: usize,
+    options: &ViewOptions,
+) -> Result<Viewed, String> {
     // SAFETY: sets this thread's DPI awareness, put back below, so the
     // window covers its screen pixel for pixel.
     let before =
@@ -268,7 +286,28 @@ unsafe extern "system" fn window_proc(
         WM_CLOSE => post(WM_CLOSED),
         // After a drag of the window's edge or title bar too, as what is
         // posted during it goes to the drag's own loop.
-        WM_SIZE | WM_EXITSIZEMOVE => post(WM_RESIZED),
+        WM_SIZE | WM_MOVE | WM_EXITSIZEMOVE => post(WM_RESIZED),
+        // On a screen with another scale, the window takes the size Windows
+        // suggests; full screen, it keeps covering its screen.
+        WM_DPICHANGED => {
+            // SAFETY: Windows passes the suggested place with the message.
+            unsafe {
+                let style = WINDOW_STYLE(GetWindowLongPtrW(hwnd, GWL_STYLE) as u32);
+                let suggested = &*(lparam.0 as *const RECT);
+                if !style.contains(WS_POPUP) {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        None,
+                        suggested.left,
+                        suggested.top,
+                        suggested.right - suggested.left,
+                        suggested.bottom - suggested.top,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+            }
+            LRESULT(0)
+        }
         WM_DISPLAYCHANGE => post(WM_DISPLAY),
         // SAFETY: the default handling, as for any message.
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
@@ -288,20 +327,45 @@ struct Pixels {
     height: u32,
     /// RGBA half floats, linear, alpha 1.
     rgba: Vec<u16>,
-    shown: Shown,
-    /// Multiplier and brightest pixel (after it), in scRGB, for the shader.
-    scale: f32,
-    peak: f32,
+    /// What the image is; see [`Look`].
+    look: Look,
     /// How long reading and decoding it took.
     took: Duration,
 }
 
+/// What decides how bright an image shows, applied when drawing so a
+/// change of screen or SDR white needs no new decode.
+#[derive(Clone, Copy)]
+struct Look {
+    /// Whether the image is HDR.
+    hdr: bool,
+    /// The image's own SDR white in nits, for gain map photos.
+    white: Option<f32>,
+    /// Its brightest channel, in scRGB, as decoded.
+    max: f32,
+}
+
+impl Look {
+    /// The multiplier for its pixels on `display`, which the texture was
+    /// made for: HDR pixels are scaled there, SDR ones are final.
+    fn scale(&self, display: &Display) -> f32 {
+        if display.hdr {
+            super::hdr_scale(self.hdr, self.white, display)
+        } else {
+            1.0
+        }
+    }
+}
+
 /// What the loader is asked for: these images, in this order, made for
-/// a display that shows HDR or not.
+/// a display that shows HDR or not. `dropped` are images the viewer let
+/// go of since its last request, so the loader makes them again if they
+/// are wanted again; the others it sent are not made twice.
 struct Wanted {
     generation: u32,
     display: Display,
     indices: Vec<usize>,
+    dropped: Vec<usize>,
 }
 
 /// Starts the thread that decodes images; it ends when `Sender` is
@@ -316,33 +380,36 @@ fn start_loader(
     let window = hwnd.0 as isize;
     std::thread::spawn(move || {
         let mut wanted: Option<Wanted> = None;
-        let mut made: Vec<(u32, usize)> = Vec::new();
+        let mut book = super::Requests::default();
         loop {
-            // The newest list, waiting for one when all is made.
-            let next = wanted.as_ref().and_then(|w| {
-                w.indices
-                    .iter()
-                    .find(|&&i| !made.contains(&(w.generation, i)))
-                    .copied()
-            });
-            let Some(index) = next else {
+            // Every request counts, for what it dropped; the newest says
+            // what is wanted.
+            loop {
+                match wanted_rx.try_recv() {
+                    Ok(w) => {
+                        book.take(w.generation, &w.indices, &w.dropped);
+                        wanted = Some(w);
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => return,
+                }
+            }
+            let (Some(index), Some(w)) = (book.next(), &wanted) else {
                 match wanted_rx.recv() {
-                    Ok(w) => wanted = Some(w),
+                    Ok(w) => {
+                        book.take(w.generation, &w.indices, &w.dropped);
+                        wanted = Some(w);
+                    }
                     Err(_) => return,
                 }
                 continue;
             };
-            while let Ok(w) = wanted_rx.try_recv() {
-                wanted = Some(w);
-            }
-            let Some(w) = &wanted else { continue };
-            if !w.indices.contains(&index) {
-                continue;
-            }
             let generation = w.generation;
-            let result = prepare_timed(&files[index], &options, &w.display);
-            made.retain(|&(g, i)| g == generation && w.indices.contains(&i));
-            made.push((generation, index));
+            book.sent(index);
+            let Some(file) = files.get(index) else {
+                continue;
+            };
+            let result = prepare_timed(file, &options, &w.display);
             let prepared = Prepared {
                 index,
                 generation,
@@ -397,14 +464,11 @@ fn prepare(
         light_levels(&image)
     };
     let image = fit_texture(image);
-    let scale = super::hdr_scale(image.hdr, image.sdr_white, display);
-    let shown = Shown {
-        width: image.width,
-        height: image.height,
+    let look = Look {
         hdr: image.hdr,
-        peak_nits: levels.max * scale,
+        white: image.sdr_white,
+        max: levels.max / SCRGB_WHITE_NITS,
     };
-    let peak = levels.max / SCRGB_WHITE_NITS * scale;
     let rgba = if display.hdr {
         hdr_pixels(&image)
     } else {
@@ -414,9 +478,7 @@ fn prepare(
         width: image.width,
         height: image.height,
         rgba,
-        shown,
-        scale: if display.hdr { scale } else { 1.0 },
-        peak,
+        look,
         took: Duration::ZERO,
     })
 }
@@ -516,6 +578,8 @@ struct Gpu {
     context: ID3D11DeviceContext,
     swap_chain: IDXGISwapChain1,
     target: Option<ID3D11RenderTargetView>,
+    /// The swap chain's size.
+    size: (u32, u32),
     vertex: ID3D11VertexShader,
     image_shader: ID3D11PixelShader,
     text_shader: ID3D11PixelShader,
@@ -722,6 +786,7 @@ impl Gpu {
             context,
             swap_chain,
             target: None,
+            size,
             vertex,
             image_shader,
             text_shader,
@@ -747,6 +812,10 @@ impl Gpu {
     }
 
     fn resize(&mut self, size: (u32, u32)) -> windows::core::Result<()> {
+        if size == self.size && self.target.is_some() {
+            return Ok(());
+        }
+        self.size = size;
         self.target = None;
         // SAFETY: no view of the buffers is left.
         unsafe {
@@ -879,9 +948,12 @@ impl Gpu {
         }
     }
 
-    fn present(&self) {
+    /// Shows the frame drawn; false if the GPU was reset or removed, as
+    /// by a driver update, and everything must be made again.
+    fn present(&self) -> bool {
         // SAFETY: presents the frame drawn.
-        let _ = unsafe { self.swap_chain.Present(1, DXGI_PRESENT(0)) };
+        let result = unsafe { self.swap_chain.Present(1, DXGI_PRESENT(0)) };
+        result != DXGI_ERROR_DEVICE_REMOVED && result != DXGI_ERROR_DEVICE_RESET
     }
 }
 
@@ -1054,9 +1126,7 @@ fn text_strip(lines: &[&str], width: u32, dpi: u32) -> Option<(Vec<u8>, u32)> {
 struct Loaded {
     view: ID3D11ShaderResourceView,
     size: (u32, u32),
-    shown: Shown,
-    scale: f32,
-    peak: f32,
+    look: Look,
     took: Duration,
 }
 
@@ -1088,6 +1158,10 @@ struct Viewer {
     /// or why they can't be shown. The loader makes each once, so they
     /// are kept while they stay neighbours.
     loaded: HashMap<usize, Result<Loaded, String>>,
+    /// Images let go of since the last request; see [`Wanted::dropped`].
+    dropped: Vec<usize>,
+    /// How often in a row the GPU was lost; see [`Viewer::recover`].
+    lost: u32,
     camera: Camera,
     roll_off: bool,
     pinned_info: bool,
@@ -1118,6 +1192,7 @@ impl Viewer {
             generation: 0,
             display,
             indices: vec![index],
+            dropped: Vec::new(),
         });
         let gpu = Gpu::new(hwnd, client_size(hwnd))?;
         Ok(Self {
@@ -1131,6 +1206,8 @@ impl Viewer {
             wanted,
             done,
             loaded: HashMap::new(),
+            dropped: Vec::new(),
+            lost: 0,
             camera: Camera::default(),
             roll_off: false,
             pinned_info: false,
@@ -1264,6 +1341,7 @@ impl Viewer {
             Action::RollOff => {
                 self.roll_off = !self.roll_off;
                 self.flash_info();
+                self.render();
             }
             Action::Info => {
                 self.pinned_info = !self.pinned_info;
@@ -1374,18 +1452,21 @@ impl Viewer {
     /// Asks the loader for the image shown and its neighbours, and shows
     /// the image if it is ready.
     fn request(&mut self) {
-        let mut indices = vec![self.index];
-        if self.index + 1 < self.files.len() {
-            indices.push(self.index + 1);
-        }
-        if let Some(previous) = self.index.checked_sub(1) {
-            indices.push(previous);
-        }
+        let mut indices = super::neighbours(self.index, self.files.len());
+        let dropped: Vec<usize> = self
+            .loaded
+            .keys()
+            .copied()
+            .filter(|i| !indices.contains(i))
+            .collect();
         self.loaded.retain(|i, _| indices.contains(i));
+        self.dropped.extend(dropped);
+        indices.retain(|i| !self.loaded.contains_key(i));
         let _ = self.wanted.send(Wanted {
             generation: self.generation,
             display: self.display,
             indices,
+            dropped: std::mem::take(&mut self.dropped),
         });
         self.set_title();
         self.flash_info();
@@ -1417,6 +1498,11 @@ impl Viewer {
             if prepared.generation != self.generation {
                 continue;
             }
+            // One the viewer has stepped away from meanwhile is let go.
+            if prepared.index.abs_diff(self.index) > 1 {
+                self.dropped.push(prepared.index);
+                continue;
+            }
             let loaded = prepared.result.and_then(|pixels| self.upload(pixels));
             current |= prepared.index == self.index;
             self.loaded.insert(prepared.index, loaded);
@@ -1439,9 +1525,7 @@ impl Viewer {
         Ok(Loaded {
             view,
             size: (pixels.width, pixels.height),
-            shown: pixels.shown,
-            scale: pixels.scale,
-            peak: pixels.peak,
+            look: pixels.look,
             took: pixels.took,
         })
     }
@@ -1468,8 +1552,10 @@ impl Viewer {
             };
         }
         if display.hdr != self.display.hdr {
+            // Everything is made again, for the new state.
             self.generation += 1;
             self.loaded.clear();
+            self.dropped.clear();
         }
         self.display = display;
         self.request();
@@ -1488,7 +1574,6 @@ impl Viewer {
                 None,
             )
         };
-        self.render();
     }
 
     fn info_timer(&mut self) {
@@ -1525,10 +1610,16 @@ impl Viewer {
             return (format!("Loading {name}…"), super::HINT.to_owned());
         };
         let zoom = self.camera.scale(image.size, screen);
+        let shown = Shown {
+            width: image.size.0,
+            height: image.size.1,
+            hdr: image.look.hdr,
+            peak_nits: image.look.max * image.look.scale(&self.display) * SCRGB_WHITE_NITS,
+        };
         let line = super::info_line(
             path,
             place,
-            Some(&image.shown),
+            Some(&shown),
             &self.display,
             self.roll_off,
             zoom,
@@ -1543,7 +1634,8 @@ impl Viewer {
         self.gpu.begin(screen);
         if let Some(image) = self.image() {
             let rect = self.camera.rect(image.size, screen);
-            let tone = Tone::new(image.scale, image.peak, &self.display, self.roll_off);
+            let scale = image.look.scale(&self.display);
+            let tone = Tone::new(scale, image.look.max * scale, &self.display, self.roll_off);
             let params = Params {
                 dest: clip_rect(rect, screen),
                 tone: [tone.scale, tone.knee, tone.source_peak, tone.target_peak],
@@ -1561,7 +1653,30 @@ impl Viewer {
         if self.info_visible() {
             self.draw_info(screen);
         }
-        self.gpu.present();
+        if !self.gpu.present() {
+            self.recover();
+        }
+    }
+
+    /// Makes the GPU objects again after the GPU was reset, and the images
+    /// with them. Closes the viewer if that fails twice in a row.
+    fn recover(&mut self) {
+        self.lost += 1;
+        let gpu = (self.lost <= 2)
+            .then(|| Gpu::new(self.hwnd, client_size(self.hwnd)).ok())
+            .flatten();
+        let Some(gpu) = gpu else {
+            self.closed = true;
+            return;
+        };
+        self.gpu = gpu;
+        self.strip = None;
+        self.generation += 1;
+        self.loaded.clear();
+        self.dropped.clear();
+        self.request();
+        // SAFETY: posts to this window; drawn by the loop.
+        let _ = unsafe { PostMessageW(Some(self.hwnd), WM_REDRAW, WPARAM(0), LPARAM(0)) };
     }
 
     fn draw_info(&mut self, screen: (u32, u32)) {

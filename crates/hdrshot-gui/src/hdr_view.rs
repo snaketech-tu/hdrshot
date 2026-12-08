@@ -5,7 +5,7 @@
 //! window keeps its CPU renderer; when it closes, the image shown last is
 //! selected here.
 
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use hdrshot_core::view::{self, ViewOptions};
 
@@ -34,6 +34,9 @@ pub(crate) fn warm_up(hidden: bool) {
 pub(crate) struct HdrView {
     source: Source,
     preview_open: bool,
+    /// Each image's row or screenshot, by its path in the list, as the
+    /// list may change while the viewer is open.
+    keys: Vec<PathBuf>,
     index: usize,
     closed: Receiver<Result<view::Viewed, String>>,
 }
@@ -59,15 +62,19 @@ impl App {
     /// Opens the HDR viewer on the image at `index` of `source`'s images.
     pub(crate) fn open_hdr_viewer(&mut self, source: Source, index: usize, ctx: &egui::Context) {
         if self.hdr_view.is_some() {
+            self.show_toast("The HDR viewer is already open".to_owned(), ctx);
             return;
         }
-        let files = match source {
+        let (keys, files): (Vec<PathBuf>, Vec<PathBuf>) = match source {
             Source::Files => self
                 .files
                 .iter()
-                .map(|e| self.file_to_show(&e.path))
-                .collect(),
-            Source::Gallery => self.gallery.images(),
+                .map(|e| (e.path.clone(), self.file_to_show(&e.path)))
+                .unzip(),
+            Source::Gallery => {
+                let images = self.gallery.images();
+                (images.clone(), images)
+            }
         };
         let options = self.convert_options(Existing::Skip);
         let options = ViewOptions {
@@ -76,20 +83,27 @@ impl App {
             full_screen: self.settings.view_full_screen,
         };
         let (send, closed) = channel();
-        let ctx = ctx.clone();
+        let repaint = ctx.clone();
         let started = std::thread::Builder::new()
             .name("hdr viewer".to_owned())
             .spawn(move || {
                 let _ = send.send(view::show(files, index, &options));
-                ctx.request_repaint();
+                repaint.request_repaint();
             });
-        if started.is_ok() {
-            self.hdr_view = Some(HdrView {
-                source,
-                index,
-                preview_open: self.viewer.is_some(),
-                closed,
-            });
+        match started {
+            Ok(_) => {
+                self.hdr_view = Some(HdrView {
+                    source,
+                    preview_open: self.viewer.is_some(),
+                    keys,
+                    index,
+                    closed,
+                });
+            }
+            Err(e) => {
+                self.open_preview(source, index, ctx);
+                self.show_toast(format!("Couldn't open the HDR viewer: {e}"), ctx);
+            }
         }
     }
 
@@ -117,24 +131,40 @@ impl App {
         let Some(open) = &self.hdr_view else {
             return;
         };
-        let Ok(result) = open.closed.try_recv() else {
+        let result = match open.closed.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return,
+            // Its thread ended without a word: it panicked.
+            Err(TryRecvError::Disconnected) => {
+                Err("The HDR viewer stopped unexpectedly".to_owned())
+            }
+        };
+        let Some(open) = self.hdr_view.take() else {
             return;
         };
-        let (source, preview_open, opened) = (open.source, open.preview_open, open.index);
-        self.hdr_view = None;
+        let last = result.as_ref().map_or(open.index, |viewed| viewed.index);
+        // Where that image is now; the lists can change meanwhile.
+        let place = open.keys.get(last).and_then(|key| match open.source {
+            Source::Files => self.files.iter().position(|e| e.path == *key),
+            Source::Gallery => self.gallery.position(key),
+        });
         match result {
             Ok(viewed) => {
                 self.settings.view_full_screen = viewed.full_screen;
-                if source == Source::Files {
-                    self.selection.set(viewed.index);
-                }
-                if preview_open {
-                    self.open_preview(source, viewed.index, ctx);
+                if let Some(place) = place {
+                    if open.source == Source::Files {
+                        self.selection.set(place);
+                    }
+                    if open.preview_open {
+                        self.open_preview(open.source, place, ctx);
+                    }
                 }
             }
             // The SDR preview, with why there is no HDR one.
             Err(e) => {
-                self.open_preview(source, opened, ctx);
+                if let Some(place) = place {
+                    self.open_preview(open.source, place, ctx);
+                }
                 self.show_toast(e, ctx);
             }
         }
