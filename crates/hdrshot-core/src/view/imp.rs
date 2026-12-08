@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use rayon::prelude::*;
@@ -291,6 +292,8 @@ struct Pixels {
     /// Multiplier and brightest pixel (after it), in scRGB, for the shader.
     scale: f32,
     peak: f32,
+    /// How long reading and decoding it took.
+    took: Duration,
 }
 
 /// What the loader is asked for: these images, in this order, made for
@@ -337,7 +340,7 @@ fn start_loader(
                 continue;
             }
             let generation = w.generation;
-            let result = prepare(&files[index], &options, &w.display);
+            let result = prepare_timed(&files[index], &options, &w.display);
             made.retain(|&(g, i)| g == generation && w.indices.contains(&i));
             made.push((generation, index));
             let prepared = Prepared {
@@ -363,6 +366,18 @@ fn start_loader(
 }
 
 /// Decodes `path` and makes the pixels the viewer draws on `display`.
+fn prepare_timed(
+    path: &std::path::Path,
+    options: &ViewOptions,
+    display: &Display,
+) -> Result<Pixels, String> {
+    let start = Instant::now();
+    prepare(path, options, display).map(|mut p| {
+        p.took = start.elapsed();
+        p
+    })
+}
+
 fn prepare(
     path: &std::path::Path,
     options: &ViewOptions,
@@ -371,7 +386,16 @@ fn prepare(
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let image = input::decode_to_show(&bytes, &options.input).map_err(|e| e.to_string())?;
     drop(bytes);
-    let levels = light_levels(&image);
+    // The SDR picture needs the full light levels; HDR only the peak.
+    let levels = if display.hdr {
+        crate::LightLevels {
+            max: brightest(&image),
+            average: 0.0,
+            p999: 0.0,
+        }
+    } else {
+        light_levels(&image)
+    };
     let image = fit_texture(image);
     let scale = super::hdr_scale(image.hdr, image.sdr_white, display);
     let shown = Shown {
@@ -393,7 +417,18 @@ fn prepare(
         shown,
         scale: if display.hdr { scale } else { 1.0 },
         peak,
+        took: Duration::ZERO,
     })
+}
+
+/// The brightest channel of any pixel, in nits.
+fn brightest(image: &ScRgbImage) -> f32 {
+    image
+        .pixels
+        .par_iter()
+        .map(|p| p[0].max(p[1]).max(p[2]))
+        .reduce(|| 0.0, f32::max)
+        * SCRGB_WHITE_NITS
 }
 
 /// `image`, made smaller if the GPU can't take it whole.
@@ -594,10 +629,47 @@ fn sampler(
     out.ok_or_else(windows::core::Error::empty)
 }
 
-impl Gpu {
-    fn new(hwnd: HWND, size: (u32, u32)) -> windows::core::Result<Self> {
+/// The GPU objects that outlive a viewer: making them loads the graphics
+/// driver and compiles the shaders, which takes a while the first time, so
+/// [`warm_up`] makes them ahead and each viewer reuses them.
+#[derive(Clone)]
+struct Shared {
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+    vertex: ID3D11VertexShader,
+    image_shader: ID3D11PixelShader,
+    text_shader: ID3D11PixelShader,
+    smooth: ID3D11SamplerState,
+    sharp: ID3D11SamplerState,
+    blend: ID3D11BlendState,
+    params: ID3D11Buffer,
+}
+
+static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
+
+/// The shared GPU objects, made on first use and again if the GPU was
+/// reset or removed (a driver update, say).
+fn shared() -> windows::core::Result<Shared> {
+    let mut slot = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(shared) = slot.as_ref()
+        // SAFETY: a plain query on a live device.
+        && unsafe { shared.device.GetDeviceRemovedReason() }.is_ok()
+    {
+        return Ok(shared.clone());
+    }
+    let shared = Shared::new()?;
+    *slot = Some(shared.clone());
+    Ok(shared)
+}
+
+/// See [`super::warm_up`].
+pub fn warm_up() {
+    let _ = shared();
+}
+
+impl Shared {
+    fn new() -> windows::core::Result<Self> {
         let (device, context) = create_device()?;
-        let swap_chain = create_swap_chain(&device, hwnd, size)?;
         let vs = compile(s!("vs"), s!("vs_4_0"))?;
         let ps_image = compile(s!("image"), s!("ps_4_0"))?;
         let ps_text = compile(s!("label"), s!("ps_4_0"))?;
@@ -617,18 +689,46 @@ impl Gpu {
             device.CreateBuffer(&raw const desc, None, Some(&raw mut params))?;
         }
         let none = windows::core::Error::empty;
-        let mut gpu = Self {
+        Ok(Self {
             smooth: sampler(&device, D3D11_FILTER_MIN_MAG_MIP_LINEAR)?,
             sharp: sampler(&device, D3D11_FILTER_MIN_MAG_POINT_MIP_LINEAR)?,
             blend: blend_state(&device)?,
             device,
             context,
-            swap_chain,
-            target: None,
             vertex: vertex.ok_or_else(none)?,
             image_shader: image_shader.ok_or_else(none)?,
             text_shader: text_shader.ok_or_else(none)?,
             params: params.ok_or_else(none)?,
+        })
+    }
+}
+
+impl Gpu {
+    fn new(hwnd: HWND, size: (u32, u32)) -> windows::core::Result<Self> {
+        let Shared {
+            device,
+            context,
+            vertex,
+            image_shader,
+            text_shader,
+            smooth,
+            sharp,
+            blend,
+            params,
+        } = shared()?;
+        let swap_chain = create_swap_chain(&device, hwnd, size)?;
+        let mut gpu = Self {
+            device,
+            context,
+            swap_chain,
+            target: None,
+            vertex,
+            image_shader,
+            text_shader,
+            smooth,
+            sharp,
+            blend,
+            params,
         };
         gpu.make_target()?;
         Ok(gpu)
@@ -782,6 +882,17 @@ impl Gpu {
     fn present(&self) {
         // SAFETY: presents the frame drawn.
         let _ = unsafe { self.swap_chain.Present(1, DXGI_PRESENT(0)) };
+    }
+}
+
+impl Drop for Gpu {
+    /// The shared context lets go of this viewer's swap chain and images.
+    fn drop(&mut self) {
+        // SAFETY: resets the context's bindings; nothing draws meanwhile.
+        unsafe {
+            self.context.ClearState();
+            self.context.Flush();
+        }
     }
 }
 
@@ -946,6 +1057,7 @@ struct Loaded {
     shown: Shown,
     scale: f32,
     peak: f32,
+    took: Duration,
 }
 
 /// Whether the viewer is full screen, and how it got so.
@@ -999,16 +1111,22 @@ impl Viewer {
         index: usize,
         options: ViewOptions,
     ) -> windows::core::Result<Self> {
-        let size = client_size(hwnd);
-        let gpu = Gpu::new(hwnd, size)?;
+        // Decoding starts first, while the GPU gets ready.
+        let display = display_of(monitor);
         let (wanted, done) = start_loader(hwnd, files.clone(), options);
+        let _ = wanted.send(Wanted {
+            generation: 0,
+            display,
+            indices: vec![index],
+        });
+        let gpu = Gpu::new(hwnd, client_size(hwnd))?;
         Ok(Self {
             hwnd,
             monitor,
             gpu,
             files,
             index,
-            display: display_of(monitor),
+            display,
             generation: 0,
             wanted,
             done,
@@ -1324,6 +1442,7 @@ impl Viewer {
             shown: pixels.shown,
             scale: pixels.scale,
             peak: pixels.peak,
+            took: pixels.took,
         })
     }
 
@@ -1414,6 +1533,7 @@ impl Viewer {
             self.roll_off,
             zoom,
         );
+        let line = format!("{line}  ·  decoded in {:.2} s", image.took.as_secs_f32());
         (line, super::HINT.to_owned())
     }
 

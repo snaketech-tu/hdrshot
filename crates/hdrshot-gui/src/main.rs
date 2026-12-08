@@ -284,6 +284,7 @@ impl App {
         macos::receive_opened_files(events.clone());
         theme::apply(ctx);
         theme::sync_motion(ctx);
+        hdr_view::warm_up(hidden);
         let logo = {
             let icon = icon();
             ctx.load_texture(

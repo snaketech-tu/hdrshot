@@ -68,6 +68,15 @@ pub fn show(files: Vec<PathBuf>, start: usize, options: &ViewOptions) -> Result<
     }
 }
 
+/// Gets the viewer ready ahead of time, so it opens faster: loads the
+/// graphics driver and compiles the viewer's shaders. Takes a moment;
+/// call it on a thread of its own, e.g. when an app starts. Does nothing
+/// where there is no viewer.
+pub fn warm_up() {
+    #[cfg(windows)]
+    imp::warm_up();
+}
+
 /// Why [`show`] fails on platforms other than Windows.
 pub const UNAVAILABLE: &str = "The HDR viewer is only available on Windows for now";
 

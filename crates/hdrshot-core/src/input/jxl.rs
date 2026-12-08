@@ -3,6 +3,7 @@
 use std::io::Cursor;
 
 use jxl_oxide::{EnumColourEncoding, JxlImage, RenderingIntent};
+use rayon::prelude::*;
 
 use super::{InputOptions, to_scrgb};
 use crate::color::{Primaries, SCRGB_WHITE_NITS, pq_decode};
@@ -55,12 +56,12 @@ pub(super) fn decode(bytes: &[u8], options: InputOptions) -> Result<ScRgbImage> 
     };
     let (pixels, primaries, scale, hdr) = if hdr_signal {
         let pixels = samples
-            .chunks_exact(channels)
+            .par_chunks_exact(channels)
             .map(|p| color(p).map(pq_decode))
             .collect();
         (pixels, Primaries::BT2020, 1.0 / SCRGB_WHITE_NITS, true)
     } else {
-        let pixels = samples.chunks_exact(channels).map(color).collect();
+        let pixels = samples.par_chunks_exact(channels).map(color).collect();
         let scale = if float {
             // The default intensity target (255) only says "SDR", so it
             // doesn't count as the file's own white.
@@ -72,7 +73,7 @@ pub(super) fn decode(bytes: &[u8], options: InputOptions) -> Result<ScRgbImage> 
     };
     let alpha = (channels % 2 == 0).then(|| {
         samples
-            .chunks_exact(channels)
+            .par_chunks_exact(channels)
             .map(|p| p[channels - 1].clamp(0.0, 1.0))
             .collect()
     });

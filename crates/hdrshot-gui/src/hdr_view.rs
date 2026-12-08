@@ -17,6 +17,18 @@ pub(crate) const VIEW_HDR_HINT: &str = "In true HDR on an HDR display (F). Left 
      step through the images, the wheel zooms, F or a double-click switches full screen, T \
      fits highlights brighter than the display to it, Esc closes.";
 
+/// Gets the HDR viewer ready on a thread of its own: it opens faster with
+/// the graphics driver loaded and its shaders compiled. Not for a start in
+/// the tray (`hidden`), where it would only take memory until an image is
+/// opened.
+pub(crate) fn warm_up(hidden: bool) {
+    if view::AVAILABLE && !hidden {
+        let _ = std::thread::Builder::new()
+            .name("viewer warm-up".to_owned())
+            .spawn(view::warm_up);
+    }
+}
+
 /// The HDR viewer while it is open: where its images came from and what
 /// it says when it closes.
 pub(crate) struct HdrView {
