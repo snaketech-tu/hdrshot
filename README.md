@@ -13,7 +13,7 @@ you already have, and shows them in true HDR.**
 
 [**Download**](#download) · [Try it in your browser](https://snaketech-tu.github.io/hdrshot/) · [Documentation](https://github.com/snaketech-tu/hdrshot/tree/main/docs)
 
-<img src="https://raw.githubusercontent.com/snaketech-tu/hdrshot/main/docs/images/app.png" width="560" alt="The hdrshot desktop app after converting a batch of game screenshots">
+<img src="https://raw.githubusercontent.com/snaketech-tu/hdrshot/main/docs/images/app.png" width="720" alt="The hdrshot desktop app after converting a batch of game screenshots">
 
 </div>
 
