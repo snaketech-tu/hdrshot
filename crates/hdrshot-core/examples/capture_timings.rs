@@ -36,6 +36,15 @@ fn main() {
     };
     let t = Instant::now();
     let path = imp::save(&frame, &options, "Timings").unwrap();
+    // A file given second, such as a real game screenshot, is converted instead.
+    let path = match std::env::args().nth(2) {
+        Some(file) => {
+            let copy = dir.join("given.jxr");
+            std::fs::copy(file, &copy).unwrap();
+            copy
+        }
+        None => path,
+    };
     let size = std::fs::metadata(&path).unwrap().len();
     println!(
         "save JPEG XR (WIC)    {:>6} ms  {} MB",

@@ -275,6 +275,16 @@ pub fn decode_file(path: &Path, options: &InputOptions) -> Result<ScRgbImage> {
     decode(&std::fs::read(path)?, options)
 }
 
+/// Reads and decodes an image file as [`decode_file`] does, or for a
+/// screenshot hdrshot just saved, takes its picture from memory (see
+/// [`crate::capture::fresh`]).
+pub fn read_image(path: &Path, options: &InputOptions) -> Result<ScRgbImage> {
+    match crate::capture::fresh::image(path) {
+        Some(image) => Ok(image),
+        None => decode_file(path, options),
+    }
+}
+
 /// The width and height an image file's header gives, for formats whose
 /// header is in `bytes`.
 pub(crate) fn header_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {

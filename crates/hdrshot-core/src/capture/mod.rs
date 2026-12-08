@@ -14,6 +14,7 @@
 use std::path::PathBuf;
 
 pub mod controller;
+pub mod fresh;
 pub mod history;
 pub mod region;
 pub mod sound;
@@ -1068,6 +1069,7 @@ pub mod imp {
             let _ = std::fs::remove_file(&partial);
             format!("Couldn't save the screenshot: {e}")
         })?;
+        super::fresh::keep(&path, frame.clone());
         Ok(path)
     }
 

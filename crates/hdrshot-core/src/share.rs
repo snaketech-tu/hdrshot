@@ -52,7 +52,7 @@ pub fn clipboard_file(name: &str, png: &[u8], hdr: bool) -> std::io::Result<Path
 /// since Discord shows AVIF too bright, Ultra HDR JPEGs in SDR only and
 /// JPEG XL not at all.
 pub fn discord_png(input: &Path, options: &ConvertOptions) -> Result<Vec<u8>> {
-    let mut image = input::decode_file(input, &options.input)?;
+    let mut image = input::read_image(input, &options.input)?;
     if let Some(max) = options.max_height.filter(|&max| max < image.height) {
         let (width, height) = resize::fit_height(image.width, image.height, max);
         image = resize::resize(&image, width, height);
@@ -91,7 +91,7 @@ fn smaller_png_at(
     limit: u64,
     heights: &[u32],
 ) -> Result<Option<Smaller>> {
-    let image = input::decode_file(input, &options.input)?;
+    let image = input::read_image(input, &options.input)?;
     let height = options
         .max_height
         .map_or(image.height, |max| image.height.min(max));

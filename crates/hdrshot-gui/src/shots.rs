@@ -391,7 +391,7 @@ impl App {
             .watching()
             .is_some_and(|w| w.folder.holds(&shot.path));
         if !watched {
-            self.queue_convert(shot.path, ctx);
+            self.queue_shot(shot.path, ctx);
         }
     }
 
