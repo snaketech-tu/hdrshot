@@ -2,7 +2,8 @@
 //! Converts real `.jxr` files when `HDRSHOT_SAMPLES` points at a folder of them.
 //! Sample captures are large, so they aren't kept in the repository.
 
-use hdrshot_core::{ConvertOptions, convert_file, decode, dimensions};
+use hdrshot_core::decode::{decode, dimensions};
+use hdrshot_core::{ConvertOptions, convert_file};
 
 #[test]
 fn convert_sample_folder() {

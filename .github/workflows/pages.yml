@@ -13,7 +13,7 @@ on:
     types: [completed]
   workflow_dispatch:
   pull_request:
-    paths: [".github/workflows/pages.yml", "web/build.sh"]
+    paths: [".github/workflows/pages.yml", "web/**", "crates/hdrshot-web/**"]
 
 permissions:
   contents: read
@@ -26,6 +26,11 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   BINARYEN: version_133
+  BINARYEN_SHA256: 2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489
+  # The wasm-bindgen CLI must be the version of the crate in Cargo.lock;
+  # updating that crate means updating these two.
+  WASM_BINDGEN: 0.2.130
+  WASM_BINDGEN_SHA256: 9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f
 
 jobs:
   build:
@@ -42,14 +47,20 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - name: Install wasm-bindgen and wasm-opt
-        # The wasm-bindgen CLI must be the version of the crate in Cargo.lock.
+        # Both downloads are checked against the hashes above before use.
         run: |
           version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/[^0-9.]/, ""); print }' Cargo.lock)
+          test "$version" = "$WASM_BINDGEN" ||
+            { echo "Cargo.lock has wasm-bindgen $version; update WASM_BINDGEN and its hash in pages.yml"; exit 1; }
           bindgen="wasm-bindgen-$version-x86_64-unknown-linux-musl"
-          curl -sSfL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$bindgen.tar.gz" |
-            tar -xz -C "$RUNNER_TEMP"
-          curl -sSfL "https://github.com/WebAssembly/binaryen/releases/download/$BINARYEN/binaryen-$BINARYEN-x86_64-linux.tar.gz" |
-            tar -xz -C "$RUNNER_TEMP"
+          curl -sSfL -o "$RUNNER_TEMP/bindgen.tar.gz"             "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$bindgen.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/binaryen.tar.gz"             "https://github.com/WebAssembly/binaryen/releases/download/$BINARYEN/binaryen-$BINARYEN-x86_64-linux.tar.gz"
+          sha256sum -c <<EOF
+          $WASM_BINDGEN_SHA256  $RUNNER_TEMP/bindgen.tar.gz
+          $BINARYEN_SHA256  $RUNNER_TEMP/binaryen.tar.gz
+          EOF
+          tar -xzf "$RUNNER_TEMP/bindgen.tar.gz" -C "$RUNNER_TEMP"
+          tar -xzf "$RUNNER_TEMP/binaryen.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/$bindgen" >> "$GITHUB_PATH"
           echo "$RUNNER_TEMP/binaryen-$BINARYEN/bin" >> "$GITHUB_PATH"
       - run: web/build.sh

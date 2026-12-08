@@ -34,11 +34,38 @@ pub mod share;
 pub mod ultrahdr;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod view;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod watch;
 
 pub use avif::{AvifOptions, write_hdr_avif};
 use color::SCRGB_WHITE_NITS;
-pub use decode::{ScRgbImage, decode, dimensions};
+pub use decode::ScRgbImage;
+
+/// Decodes a JPEG XR file. Despite its place at the crate root it reads
+/// JPEG XR only; [`input::decode`] reads every supported format.
+///
+/// # Errors
+/// As [`decode::decode`].
+#[deprecated(
+    since = "2.10.0",
+    note = "reads JPEG XR only; use `input::decode`, or `decode::decode` for JPEG XR"
+)]
+pub fn decode(bytes: &[u8]) -> Result<ScRgbImage> {
+    decode::decode(bytes)
+}
+
+/// The size of a JPEG XR file. Despite its place at the crate root it
+/// reads JPEG XR only; [`input::dimensions`] reads every supported format.
+///
+/// # Errors
+/// As [`decode::dimensions`].
+#[deprecated(
+    since = "2.10.0",
+    note = "reads JPEG XR only; use `input::dimensions`, or `decode::dimensions` for JPEG XR"
+)]
+pub fn dimensions(path: &Path) -> Result<(u32, u32)> {
+    decode::dimensions(path)
+}
 pub use encode::{
     LightLevels, for_discord, light_levels, sdr_rgb8, write_hdr_png, write_sdr_jpeg, write_sdr_png,
 };

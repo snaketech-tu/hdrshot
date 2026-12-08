@@ -331,7 +331,9 @@ mod imp {
             .replace('\\', "\\\\\\\\")
             .replace('"', "\\\\\"")
             .replace('`', "\\\\`")
-            .replace('$', "\\\\$");
+            .replace('$', "\\\\$")
+            // A literal `%` is `%%`, or it reads as a field code like `%F`.
+            .replace('%', "%%");
         // The icon goes where desktops look up `Icon=hdrshot`.
         if let Some(data) = data_home() {
             let icons = data.join("icons/hicolor/256x256/apps");
