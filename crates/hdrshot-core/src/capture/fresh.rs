@@ -3,11 +3,12 @@
 //! decode the JPEG XR file just written: that took longer than capturing.
 //! A picture is used only while its file is the one saved, the same size
 //! and time; JPEG XR keeps the half floats losslessly, so both give the
-//! same image.
+//! same image. Pictures are let go of a minute after saving, so that
+//! hdrshot, waiting in the tray, doesn't hold on to them.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use rayon::prelude::*;
 
@@ -19,11 +20,17 @@ use crate::decode::ScRgbImage;
 #[cfg_attr(not(windows), allow(dead_code, reason = "used by the Windows capture"))]
 const KEEP: usize = 2;
 
+/// How long a picture is kept: long enough to convert, preview and copy a
+/// screenshot, even behind a batch; after that its file is read instead.
+const KEEP_FOR: Duration = Duration::from_secs(60);
+
 struct Kept {
     /// As [`crate::capture::lexical`] spells it.
     path: PathBuf,
     /// The file's size and time when saved.
     stamp: (u64, SystemTime),
+    /// When it was kept.
+    at: Instant,
     frame: Arc<Frame>,
 }
 
@@ -35,11 +42,18 @@ fn stamp(path: &Path) -> Option<(u64, SystemTime)> {
     Some((meta.len(), meta.modified().ok()?))
 }
 
-/// Keeps `frame`, just saved to `path`, as the newest screenshot's.
+/// Lets go of the pictures kept for [`KEEP_FOR`] or longer by `now`.
+fn expire(kept: &mut Vec<Kept>, now: Instant) {
+    kept.retain(|k| now.saturating_duration_since(k.at) < KEEP_FOR);
+}
+
+/// Keeps `frame`, just saved to `path`, as the newest screenshot's, for
+/// [`KEEP_FOR`].
 #[cfg_attr(not(windows), allow(dead_code, reason = "used by the Windows capture"))]
 pub(crate) fn keep(path: &Path, frame: Frame) {
     let Some(stamp) = stamp(path) else { return };
     let path = crate::capture::lexical(path);
+    let at = Instant::now();
     let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
     kept.retain(|k| k.path != path);
     if kept.len() >= KEEP {
@@ -48,8 +62,19 @@ pub(crate) fn keep(path: &Path, frame: Frame) {
     kept.push(Kept {
         path,
         stamp,
+        at,
         frame: Arc::new(frame),
     });
+    drop(kept);
+    // Nothing may ask for it again, so a timer lets go of it. Should the
+    // thread not start, the next screenshot replaces it.
+    let _ = std::thread::Builder::new()
+        .name("hdrshot-fresh".into())
+        .spawn(|| {
+            std::thread::sleep(KEEP_FOR);
+            let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+            expire(&mut kept, Instant::now());
+        });
 }
 
 /// The picture of the screenshot saved to `path`, if it is one of the
@@ -57,7 +82,8 @@ pub(crate) fn keep(path: &Path, frame: Frame) {
 pub fn image(path: &Path) -> Option<ScRgbImage> {
     let frame = {
         let lexical = crate::capture::lexical(path);
-        let kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+        expire(&mut kept, Instant::now());
         let found = kept.iter().find(|k| k.path == lexical)?;
         (stamp(path)? == found.stamp).then(|| found.frame.clone())?
     };
@@ -119,6 +145,10 @@ mod tests {
         std::fs::write(&path, b"saved").unwrap();
         keep(&path, frame(0));
         assert!(super::image(&others[0]).is_none());
+        // Let go of after a while.
+        assert!(super::image(&path).is_some());
+        expire(&mut KEPT.lock().unwrap(), Instant::now() + KEEP_FOR);
+        assert!(super::image(&path).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

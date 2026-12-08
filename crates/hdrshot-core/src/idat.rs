@@ -46,27 +46,31 @@ fn zlib_stream(data: &[u8], row_len: usize, bpp: usize) -> Result<Vec<u8>> {
     let rows = data.len() / row_len;
     let strip_rows = (STRIP_BYTES / row_len).max(1);
     let strips = rows.div_ceil(strip_rows).max(1);
-    let parts: Vec<(Vec<u8>, Vec<u8>)> = (0..strips)
+    // Each strip's filtered rows are checksummed and let go of as soon as
+    // they are compressed, so only the compressed strips are kept.
+    let parts: Vec<(u32, usize, Vec<u8>)> = (0..strips)
         .into_par_iter()
         .map(|s| {
             let first = s * strip_rows;
             let last = (first + strip_rows).min(rows);
             let filtered = filter_rows(data, row_len, bpp, first..last);
             let packed = deflate(&filtered, s + 1 == strips)?;
-            Ok((filtered, packed))
+            let mut adler = Adler32::default();
+            adler.update(&filtered);
+            Ok((adler.finish(), filtered.len(), packed))
         })
         .collect::<Result<_>>()?;
-    let mut adler = Adler32::default();
-    let size: usize = parts.iter().map(|(_, p)| p.len()).sum();
+    let size: usize = parts.iter().map(|(_, _, p)| p.len()).sum();
     let mut out = Vec::with_capacity(size + 6);
     // zlib header: deflate with a 32 KiB window, default level, no
     // dictionary; the check bits make it a multiple of 31.
     out.extend_from_slice(&[0x78, 0x9c]);
-    for (filtered, packed) in &parts {
-        adler.update(filtered);
+    let mut adler = Adler32::default().finish();
+    for (checksum, len, packed) in &parts {
+        adler = Adler32::combine(adler, *checksum, *len);
         out.extend_from_slice(packed);
     }
-    out.extend_from_slice(&adler.finish().to_be_bytes());
+    out.extend_from_slice(&adler.to_be_bytes());
     Ok(out)
 }
 
@@ -233,6 +237,22 @@ impl Adler32 {
     fn finish(&self) -> u32 {
         (self.b << 16) | self.a
     }
+
+    /// The checksum of two pieces of data one after the other, given the
+    /// checksum of each and the length of the second, as zlib's
+    /// `adler32_combine` works it out.
+    fn combine(first: u32, second: u32, second_len: usize) -> u32 {
+        let m = u64::from(Self::MOD);
+        let rem = second_len as u64 % m;
+        let (a1, b1) = (u64::from(first & 0xffff), u64::from(first >> 16));
+        let (a2, b2) = (u64::from(second & 0xffff), u64::from(second >> 16));
+        // The second's sums started from a = 1 and b = 0 instead of from
+        // the first's: each of its bytes adds a1 - 1 more to a, and b gains
+        // that for every byte.
+        let a = (a1 + a2 + m - 1) % m;
+        let b = (b1 + b2 + rem * a1 + m - rem) % m;
+        ((b << 16) | a) as u32
+    }
 }
 
 #[cfg(test)]
@@ -321,5 +341,20 @@ mod tests {
         parts.update(&vec![0xff; 40_000]);
         parts.update(&vec![0xff; 60_000]);
         assert_eq!(long.finish(), parts.finish());
+    }
+
+    #[test]
+    fn checksums_combine_as_one() {
+        let data: Vec<u8> = (0..200_000u32).map(|i| (i * 7 + i / 13) as u8).collect();
+        let mut whole = Adler32::default();
+        whole.update(&data);
+        for split in [0, 1, 5552, 65_521, 100_000, 200_000] {
+            let (head, tail) = data.split_at(split);
+            let (mut a, mut b) = (Adler32::default(), Adler32::default());
+            a.update(head);
+            b.update(tail);
+            let combined = Adler32::combine(a.finish(), b.finish(), tail.len());
+            assert_eq!(combined, whole.finish(), "split at {split}");
+        }
     }
 }

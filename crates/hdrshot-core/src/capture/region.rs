@@ -349,18 +349,19 @@ pub mod imp {
                 .any(|&(screen, hdr)| hdr && screen.intersect(bounds).is_some());
             cut
         });
-        let (frame, area) = match &cut {
+        let (frame, area) = match cut {
             Some(cut) => (cut, area),
-            None => (&frame, Area::Screen),
+            None => (frame, Area::Screen),
         };
         let game = match front_game {
             Some((front, game)) if window == Some(front) => game,
             _ => game_of(window),
         };
+        let hdr = frame.hdr;
         Some(save(frame, options, &game).map(|path| Shot {
             path,
             game,
-            hdr: frame.hdr,
+            hdr,
             area,
         }))
     }

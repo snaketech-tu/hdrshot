@@ -993,11 +993,12 @@ pub mod imp {
             let frame = capture_all()?;
             check_not_black(&frame)?;
             let game = game_of(window);
-            let path = save(&frame, options, &game)?;
+            let hdr = frame.hdr;
+            let path = save(frame, options, &game)?;
             return Ok(Shot {
                 path,
                 game,
-                hdr: frame.hdr,
+                hdr,
                 area: Area::All,
             });
         }
@@ -1015,11 +1016,12 @@ pub mod imp {
             None => (screen, Area::Screen),
         };
         let game = game_of(window);
-        let path = save(&frame, options, &game)?;
+        let hdr = frame.hdr;
+        let path = save(frame, options, &game)?;
         Ok(Shot {
             path,
             game,
-            hdr: frame.hdr,
+            hdr,
             area,
         })
     }
@@ -1029,8 +1031,9 @@ pub mod imp {
     /// made if need be. Returns the file's path.
     /// The shutter sounds once the folder is there, before the file is
     /// encoded, so it comes right away but not for a capture that can't
-    /// be kept.
-    pub fn save(frame: &Frame, options: &Options, game: &str) -> Result<PathBuf, String> {
+    /// be kept. The frame is then kept in memory for converting the
+    /// screenshot (see `fresh`).
+    pub fn save(frame: Frame, options: &Options, game: &str) -> Result<PathBuf, String> {
         // SAFETY: fills a plain struct.
         let now = unsafe { GetLocalTime() };
         let folder = &shot_folder(options, game, (now.wYear, now.wMonth));
@@ -1060,7 +1063,7 @@ pub mod imp {
         // SAFETY: COM was initialized on this thread by `take` or the
         // caller; a second call is harmless.
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        let written = save_jxr(frame, &partial);
+        let written = save_jxr(&frame, &partial);
         if let Err(e) = written {
             let _ = std::fs::remove_file(&partial);
             return Err(format!("Couldn't save the screenshot: {}", e.message()));
@@ -1069,7 +1072,7 @@ pub mod imp {
             let _ = std::fs::remove_file(&partial);
             format!("Couldn't save the screenshot: {e}")
         })?;
-        super::fresh::keep(&path, frame.clone());
+        super::fresh::keep(&path, frame);
         Ok(path)
     }
 
