@@ -9,6 +9,19 @@
   (and under **Screenshots** for their own output), for files BandiView
   shows in HDR.
 
+### Security
+
+- **Updates** are only downloaded over HTTPS from GitHub, also after
+  redirects, are refused when the release has no `SHA256SUMS.txt` to check
+  them against, and stop at 150 MB. On Linux they are unpacked in a
+  private folder instead of a shared one in `/tmp`. Without permission to
+  replace itself (e.g. in Program Files), the app says so.
+- On Linux and macOS, the socket that hands files to the running app is
+  only open to your own account, and so are the temporary copies made for
+  Discord and the clipboard on Linux. A starting app can no longer hold up
+  the one already running, and checking whether the old version has quit
+  after an update no longer brings its window up.
+
 ### Changed
 
 - HDR JPEG XL files are 16-bit by default, as BandiView shows 10-bit JPEG
@@ -31,6 +44,17 @@
   which libjxl-based decoders read as the brightness of PQ's top value.
 - 16-bit JPEG XL files carry the `jxll` box that the JPEG XL standard
   requires for more than 12 bits per sample.
+- Settings are saved to a temporary file first, so a crash while saving
+  can no longer leave them empty.
+- The Discord copies made while converting keep the last 32 outputs
+  instead of growing for as long as the app runs in the tray.
+- On Linux, an app path containing `%` no longer breaks the menu entry.
+
+### Library
+
+- `hdrshot_core::decode` and `hdrshot_core::dimensions` at the crate root
+  are deprecated: they read JPEG XR only. Use `input::decode` and
+  `input::dimensions` for every format, or `decode::decode` for JPEG XR.
 
 ## [2.9.0] - 2026-12-08
 

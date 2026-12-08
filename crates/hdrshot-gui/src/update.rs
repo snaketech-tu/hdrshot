@@ -105,10 +105,42 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
+/// Maximum bytes read for `SHA256SUMS.txt` (1 MiB).
+const MAX_CHECKSUMS_BYTES: u64 = 1024 * 1024;
+/// Maximum bytes downloaded for a release asset (150 MiB).
+const MAX_DOWNLOAD_BYTES: u64 = 150 * 1024 * 1024;
+/// Allowed HTTPS hosts for GitHub API, release pages, and CDN redirects.
+const ALLOWED_HOSTS: [&str; 4] = [
+    "api.github.com",
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+];
+
+/// Returns true only for `https://` URLs targeting an allowed GitHub host,
+/// rejecting userinfo (`@`), non-443 ports, and lookalike suffixes.
+fn is_allowed_github_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let host = authority
+        .strip_suffix(":443")
+        .unwrap_or(authority)
+        .to_ascii_lowercase();
+    ALLOWED_HOSTS.contains(&host.as_str())
+}
+
 /// GETs `url`, following redirects. ureq follows them itself, but fails
 /// on GitHub's redirect from a release download to its storage (the
 /// redirect's chunked body is read as broken), so it's done here.
 fn get(url: &str, accept: &str) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    if !is_allowed_github_url(url) {
+        return Err(ureq::Error::RedirectFailed);
+    }
     let agent = agent();
     let mut url = url.to_owned();
     for _ in 0..5 {
@@ -120,7 +152,7 @@ fn get(url: &str, accept: &str) -> Result<ureq::http::Response<ureq::Body>, ureq
             .headers()
             .get("location")
             .and_then(|l| l.to_str().ok())
-            .filter(|l| l.starts_with("https://"))
+            .filter(|l| is_allowed_github_url(l))
             .ok_or(ureq::Error::RedirectFailed)?
             .clone_into(&mut url);
     }
@@ -201,9 +233,19 @@ fn install_here(download: &Download) -> io::Result<Installed> {
     fetch(download, &new)?;
     // A running executable can't be overwritten, but it can be renamed.
     let _ = std::fs::remove_file(&old);
-    std::fs::rename(&exe, &old)?;
+    if let Err(e) = std::fs::rename(&exe, &old) {
+        let _ = std::fs::remove_file(&new);
+        if e.kind() == io::ErrorKind::PermissionDenied {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "hdrshot doesn't have permission to update itself in this folder",
+            ));
+        }
+        return Err(e);
+    }
     if let Err(e) = std::fs::rename(&new, &exe) {
         let _ = std::fs::rename(&old, &exe);
+        let _ = std::fs::remove_file(&new);
         return Err(e);
     }
     Ok(Installed::Restart(exe))
@@ -226,14 +268,27 @@ fn install_here(download: &Download) -> io::Result<Installed> {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 fn install_here(download: &Download) -> io::Result<Installed> {
+    use std::os::unix::fs::DirBuilderExt;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
     let exe = std::env::current_exe()?;
-    let work = std::env::temp_dir().join(format!("hdrshot-update-{}", std::process::id()));
-    std::fs::create_dir_all(&work)?;
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::home_dir().map(|h| h.join(".cache")))
+        .unwrap_or_else(std::env::temp_dir);
+    std::fs::create_dir_all(&base)?;
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let work = base.join(format!("hdrshot-update-{}-{nonce}", std::process::id()));
+    std::fs::DirBuilder::new().mode(0o700).create(&work)?;
     let result = (|| {
         let archive = work.join(&download.name);
         fetch(download, &archive)?;
         let status = Command::new("tar")
-            .arg("-xzf")
+            .args(["--no-same-owner", "--no-same-permissions", "-xzf"])
             .arg(&archive)
             .arg("-C")
             .arg(&work)
@@ -276,30 +331,42 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// Downloads `download` to the file `to` and, when the release lists
-/// checksums, makes sure the file matches its entry.
+/// Downloads `download` to the file `to` and verifies its SHA-256 checksum
+/// against `SHA256SUMS.txt` (failing closed if no checksums file is present).
 fn fetch(download: &Download, to: &Path) -> io::Result<()> {
     let result = (|| {
-        let expected = match &download.checksums {
-            Some(url) => {
-                let list = get(url, "application/octet-stream")
-                    .and_then(|mut response| response.body_mut().read_to_string())
-                    .map_err(io::Error::other)?;
-                Some(listed_sum(&list, &download.name).ok_or_else(|| {
-                    io::Error::other(format!("{} is missing from {CHECKSUMS}", download.name))
-                })?)
-            }
-            None => None,
-        };
+        let checksum_url = download.checksums.as_deref().ok_or_else(|| {
+            io::Error::other(format!(
+                "this release has no {CHECKSUMS} file to verify the download"
+            ))
+        })?;
+        let mut checksum_response =
+            get(checksum_url, "application/octet-stream").map_err(io::Error::other)?;
+        let mut list = String::new();
+        let read = checksum_response
+            .body_mut()
+            .as_reader()
+            .take(MAX_CHECKSUMS_BYTES + 1)
+            .read_to_string(&mut list)?;
+        if read as u64 > MAX_CHECKSUMS_BYTES {
+            return Err(io::Error::other(format!("{CHECKSUMS} is too large")));
+        }
+        let expected = listed_sum(&list, &download.name).ok_or_else(|| {
+            io::Error::other(format!("{} is missing from {CHECKSUMS}", download.name))
+        })?;
         let mut response =
             get(&download.url, "application/octet-stream").map_err(io::Error::other)?;
         let mut file = File::create(to)?;
-        io::copy(&mut response.body_mut().as_reader(), &mut file)?;
+        let written = io::copy(
+            &mut response.body_mut().as_reader().take(MAX_DOWNLOAD_BYTES + 1),
+            &mut file,
+        )?;
+        if written > MAX_DOWNLOAD_BYTES {
+            return Err(io::Error::other("the download exceeded the size limit"));
+        }
         file.sync_all()?;
         drop(file);
-        if let Some(expected) = expected
-            && expected != sha256(to)?
-        {
+        if expected != sha256(to)? {
             return Err(io::Error::other(format!(
                 "the download doesn't match its checksum in {CHECKSUMS}"
             )));
@@ -446,6 +513,30 @@ fn plain(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_https_github_urls_are_fetched() {
+        for ok in [
+            "https://api.github.com/repos/a/b/releases",
+            "https://github.com/a/b/releases/download/v1/x.zip",
+            "https://objects.githubusercontent.com/x?y=z",
+            "https://release-assets.githubusercontent.com:443/x",
+            "https://GitHub.com/a",
+        ] {
+            assert!(is_allowed_github_url(ok), "{ok}");
+        }
+        for bad in [
+            "http://github.com/a",
+            "https://github.com.evil.example/a",
+            "https://evilgithub.com/a",
+            "https://github.com@evil.example/a",
+            "https://github.com:8443/a",
+            "https://",
+            "file:///etc/passwd",
+        ] {
+            assert!(!is_allowed_github_url(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn package_managers() {

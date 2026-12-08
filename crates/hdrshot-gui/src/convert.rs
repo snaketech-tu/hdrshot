@@ -227,10 +227,15 @@ impl From<String> for Copied {
 
 /// Folder for the Discord PNGs of AVIF, Ultra HDR and JPEG XL outputs made
 /// while converting, so that copying the last file of a batch is instant.
-/// Emptied when the app starts.
+/// Emptied when the app starts, and kept to [`DISCORD_KEPT`] outputs.
 fn discord_dir() -> PathBuf {
-    std::env::temp_dir().join("hdrshot-discord")
+    share::private_temp_dir("hdrshot-discord")
 }
+
+/// How many outputs' Discord PNGs are kept, so a long session in the tray
+/// doesn't fill the temp folder. A copy pasted after its PNG was dropped
+/// still works: copying makes it again.
+const DISCORD_KEPT: usize = 32;
 
 /// Where the Discord PNG of the HDR output `hdr` is kept: named like it,
 /// in a subfolder per output path so outputs of the same name don't mix.
@@ -262,11 +267,31 @@ pub fn copy_makes_png(outputs: &Outputs) -> bool {
 }
 
 fn save_discord_png(hdr: &Path, png: &[u8]) {
+    prune_discord_dir();
     let path = discord_path(hdr);
     if let Some(dir) = path.parent()
+        && share::create_private_dir(&discord_dir()).is_ok()
         && std::fs::create_dir_all(dir).is_ok()
     {
         let _ = std::fs::write(&path, png);
+    }
+}
+
+/// Deletes the oldest Discord PNGs, making room for one more.
+fn prune_discord_dir() {
+    let Ok(entries) = std::fs::read_dir(discord_dir()) else {
+        return;
+    };
+    let mut kept: Vec<_> = entries
+        .flatten()
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    if kept.len() < DISCORD_KEPT {
+        return;
+    }
+    kept.sort_unstable_by_key(|(modified, _)| *modified);
+    for (_, path) in &kept[..=kept.len() - DISCORD_KEPT] {
+        let _ = std::fs::remove_dir_all(path);
     }
 }
 
