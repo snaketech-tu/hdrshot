@@ -25,6 +25,7 @@ pub mod decode;
 pub mod diagnostics;
 pub mod encode;
 pub mod icc;
+mod idat;
 pub mod input;
 pub mod inspect;
 pub mod jxl;

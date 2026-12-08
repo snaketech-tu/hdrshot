@@ -20,6 +20,7 @@ half = "2.7.1"
 heic-decoder = "0.1.1"
 jxr = "0.5"
 notify = "9"
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 png = "0.18"
 rav1e = { version = "0.8", default-features = false, features = ["threading"] }
 rayon = "1.12.0"
