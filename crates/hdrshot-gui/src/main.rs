@@ -382,7 +382,7 @@ impl App {
 
     /// Whether the window is closed, with hdrshot in the tray.
     fn in_tray(&self) -> bool {
-        self.visibility != Visibility::Shown
+        self.visibility == Visibility::InTray
     }
 
     fn running(&self) -> bool {
@@ -501,11 +501,6 @@ impl App {
                 self.opens_hdr_files = assoc::is_default();
             }
             theme::sync_motion(ctx);
-            // Windows puts the title bar back to the system's theme when
-            // any system setting changes.
-            if self.settings.theme != ThemeChoice::System {
-                self.settings.theme.apply(ctx);
-            }
         }
         // Not the files being dragged out, dropped back onto the window.
         let dropped: Vec<PathBuf> = ui.input(|i| {
@@ -630,6 +625,14 @@ impl window::App for App {
 
     fn wants_quit(&self) -> bool {
         self.visibility == Visibility::Quitting
+    }
+
+    fn title_bar_theme(&self) -> Option<winit::window::Theme> {
+        match self.settings.theme {
+            ThemeChoice::System => None,
+            ThemeChoice::Light => Some(winit::window::Theme::Light),
+            ThemeChoice::Dark => Some(winit::window::Theme::Dark),
+        }
     }
 
     fn taskbar_progress(&self) -> Option<f32> {

@@ -66,6 +66,11 @@ pub trait App {
         false
     }
 
+    /// The title bar theme when forced to light or dark; `None` follows the system.
+    fn title_bar_theme(&self) -> Option<winit::window::Theme> {
+        None
+    }
+
     /// Ctrl+V (Cmd+V on macOS) was pressed, with files copied e.g. in
     /// Explorer or without. egui only passes on pasted text, so the window
     /// reads files itself.
@@ -212,6 +217,9 @@ impl<A: App> Runner<A> {
             egui_winit::create_winit_window_attributes(&self.ctx, viewport.clone());
         if let Some(position) = position {
             attributes = attributes.with_position(position);
+        }
+        if let Some(theme) = self.app.title_bar_theme() {
+            attributes = attributes.with_theme(Some(theme));
         }
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
@@ -433,6 +441,17 @@ impl<A: App> ApplicationHandler<Repaint> for Runner<A> {
             event => {
                 if let WindowEvent::ModifiersChanged(modifiers) = &event {
                     running.modifiers = modifiers.state();
+                }
+                if matches!(event, WindowEvent::ThemeChanged(_))
+                    && let Some(theme) = self.app.title_bar_theme()
+                {
+                    // On Windows `winit`'s `set_theme` doesn't update its
+                    // stored `preferred_theme`, so `WM_SETTINGCHANGE` can
+                    // reset the title bar to the system theme after switching
+                    // from System. Reapply directly on `ThemeChanged` instead
+                    // of via `ViewportCommand::SetTheme` on focus, which sends
+                    // `WM_NCACTIVATE` and causes an infinite focus-flicker loop.
+                    running.window.set_theme(Some(theme));
                 }
                 if is_paste(&event, running.modifiers) {
                     self.app.paste(Pasted::read(), &self.ctx);

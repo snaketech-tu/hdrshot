@@ -188,7 +188,8 @@ pub enum HdrFormat {
     /// SDR JPEG with a gain map: SDR in every viewer, HDR in those that
     /// read gain maps.
     UltraHdr,
-    /// Lossless JPEG XL.
+    /// Lossless JPEG XL, 16-bit by default: BandiView shows 10-bit JPEG XL
+    /// files washed out, in SDR.
     Jxl(Precision),
 }
 
@@ -207,7 +208,7 @@ impl HdrFormat {
         }),
         Self::Avif(AvifOptions::DEFAULT),
         Self::UltraHdr,
-        Self::Jxl(Precision::TenBit),
+        Self::Jxl(Precision::Full),
     ];
 
     /// Whether `self` and `other` are the same format, whatever their
