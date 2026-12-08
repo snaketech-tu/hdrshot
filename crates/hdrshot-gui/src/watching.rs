@@ -20,7 +20,8 @@ const GATHER_SECONDS: f64 = 0.4;
 pub(crate) enum Watch {
     #[default]
     Off,
-    On(Watching),
+    /// Boxed: `Watching` is large, and `Off` and `Paused` hold nothing.
+    On(Box<Watching>),
     /// Paused from the header or the tray, until resumed or hdrshot
     /// restarts.
     Paused,
@@ -78,11 +79,11 @@ impl App {
         }) {
             Ok(watch) => {
                 let folder = hdrshot_core::capture::Folder::new(&dir);
-                self.watch = Watch::On(Watching {
+                self.watch = Watch::On(Box::new(Watching {
                     dir,
                     folder,
                     _watch: watch,
-                });
+                }));
             }
             Err(e) => {
                 self.settings.watch = false;

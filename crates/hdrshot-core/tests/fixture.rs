@@ -5,9 +5,10 @@
 
 use std::path::{Path, PathBuf};
 
+use hdrshot_core::decode::decode;
 use hdrshot_core::{
     ConvertOptions, HdrFormat, InputOptions, Output, Outputs, ScRgbImage, SdrFormat, SdrOptions,
-    convert_file, decode, for_discord, preview, sdr_rgb8,
+    convert_file, for_discord, preview, sdr_rgb8,
 };
 
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/hdr64.jxr");

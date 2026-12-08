@@ -30,8 +30,9 @@ on:
         description: "Tag to release, e.g. v1.0.0 (created on the selected branch if missing)"
         required: true
 
+# Only the release job writes; it asks for that itself.
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -57,6 +58,10 @@ jobs:
         with:
           targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
+      # Nothing is published from a commit whose tests fail on this OS.
+      - name: Test
+        run: cargo test --workspace --locked
+
       - name: Build (Windows)
         if: runner.os == 'Windows'
         shell: bash
@@ -64,7 +69,7 @@ jobs:
         env:
           RUSTFLAGS: -C target-feature=+crt-static
         run: |
-          cargo build --release --locked --workspace
+          cargo build --release --locked --workspace --exclude hdrshot-web
           mkdir out
           # Windows users expect hdrshot.exe to be the app.
           cp target/release/hdrshot-gui.exe out/hdrshot.exe
@@ -74,7 +79,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           for target in aarch64-apple-darwin x86_64-apple-darwin; do
-            cargo build --release --locked --workspace --target "$target"
+            cargo build --release --locked --workspace --exclude hdrshot-web --target "$target"
           done
           cli=hdrshot-cli-macos
           gui="$RUNNER_TEMP/gui"
@@ -243,7 +248,7 @@ jobs:
       - name: Build (Linux)
         if: runner.os == 'Linux'
         run: |
-          cargo build --release --locked --workspace
+          cargo build --release --locked --workspace --exclude hdrshot-web
           cli=hdrshot-cli-linux-x64
           gui=hdrshot-gui-linux-x64
           mkdir out "$cli" "$gui"
@@ -300,7 +305,8 @@ jobs:
         if: github.event_name != 'pull_request'
         with:
           subject-path: dist/*
-      - uses: softprops/action-gh-release@v3
+      # Third-party actions are pinned to a commit, as a tag can be moved.
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         if: github.event_name != 'pull_request'
         with:
           tag_name: ${{ env.TAG }}
@@ -358,7 +364,7 @@ jobs:
           - identifier: SnakeTech.hdrshot.CLI
             installer: hdrshot-cli\.exe$
     steps:
-      - uses: vedantmgoyal9/winget-releaser@v2
+      - uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # v2
         if: env.WINGET_TOKEN != ''
         with:
           identifier: ${{ matrix.identifier }}

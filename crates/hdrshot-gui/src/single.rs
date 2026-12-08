@@ -6,13 +6,19 @@
 //! Later ones send it their file paths, one per line, and exit.
 
 use crate::events::{AppEvent, Events};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read as _, Write};
 use std::path::PathBuf;
 
 use crate::startup::TRAY_FLAG;
-use interprocess::local_socket::{
-    GenericNamespaced, ListenerOptions, Name, Stream, ToNsName, prelude::*,
-};
+use interprocess::local_socket::{ListenerOptions, Name, Stream, prelude::*};
+
+/// The most a later instance may send: thousands of paths, but not enough
+/// to run the app out of memory.
+const MAX_MESSAGE: u64 = 1024 * 1024;
+
+/// Sent by [`wait_for_exit`], which only asks whether the old instance is
+/// still there; without it, the empty message would bring its window up.
+const PROBE_FLAG: &str = "--probe";
 
 pub enum Claim {
     /// No other instance runs; this one now receives the files of later
@@ -38,6 +44,8 @@ pub enum Launch {
     Convert,
     /// With [`TRAY_FLAG`], at sign-in, to run in the tray.
     Tray,
+    /// With [`PROBE_FLAG`], from [`wait_for_exit`].
+    Probe,
 }
 
 /// Hands `files` to a running instance if there is one, or else becomes the
@@ -67,24 +75,34 @@ impl Listener {
     /// [`CONVERT_FLAG`], from a background thread. An empty list means the app was started again without
     /// files; either way the window should come to the front. A start in
     /// the tray, with [`TRAY_FLAG`], changes nothing.
+    ///
+    /// Each connection is read on its own thread, so a client that
+    /// connects and never writes can't hold up the next launch.
     pub fn serve(self, events: Events) {
         std::thread::spawn(move || {
             for stream in self.0.incoming().flatten() {
-                let lines = BufReader::new(stream).lines().map_while(Result::ok);
-                let (launch, files) = parse(lines);
-                let sent = match launch {
-                    Launch::Tray => continue,
-                    Launch::Convert => {
-                        let all = files.into_iter().all(|f| events.send(AppEvent::Convert(f)));
-                        all && events.send(AppEvent::Opened(Vec::new()))
-                    }
-                    Launch::Open => events.send(AppEvent::Opened(files)),
-                };
-                if !sent {
-                    break;
-                }
+                let events = events.clone();
+                std::thread::spawn(move || answer(stream, &events));
             }
         });
+    }
+}
+
+/// Reads one later instance's message and passes it on.
+fn answer(stream: Stream, events: &Events) {
+    let lines = BufReader::new(stream.take(MAX_MESSAGE))
+        .lines()
+        .map_while(Result::ok);
+    match parse(lines) {
+        (Launch::Tray | Launch::Probe, _) => {}
+        (Launch::Convert, files) => {
+            if files.into_iter().all(|f| events.send(AppEvent::Convert(f))) {
+                events.send(AppEvent::Opened(Vec::new()));
+            }
+        }
+        (Launch::Open, files) => {
+            events.send(AppEvent::Opened(files));
+        }
     }
 }
 
@@ -93,7 +111,7 @@ impl Listener {
 pub fn wait_for_exit(timeout: std::time::Duration) {
     let Some(name) = name() else { return };
     let start = std::time::Instant::now();
-    while start.elapsed() < timeout && Stream::connect(name.borrow()).is_ok() {
+    while start.elapsed() < timeout && send(&name, &[], Launch::Probe) {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
 }
@@ -115,6 +133,7 @@ fn message(files: &[PathBuf], launch: Launch) -> String {
         Launch::Open => {}
         Launch::Convert => message.push_str(CONVERT_FLAG),
         Launch::Tray => message.push_str(TRAY_FLAG),
+        Launch::Probe => message.push_str(PROBE_FLAG),
     }
     if launch != Launch::Open {
         message.push('\n');
@@ -135,6 +154,7 @@ fn parse(lines: impl Iterator<Item = String>) -> (Launch, Vec<PathBuf>) {
     let launch = match lines.peek().map(String::as_str) {
         Some(CONVERT_FLAG) => Launch::Convert,
         Some(TRAY_FLAG) => Launch::Tray,
+        Some(PROBE_FLAG) => Launch::Probe,
         _ => Launch::Open,
     };
     if launch != Launch::Open {
@@ -143,9 +163,33 @@ fn parse(lines: impl Iterator<Item = String>) -> (Launch, Vec<PathBuf>) {
     (launch, lines.map(PathBuf::from).collect())
 }
 
-/// One name per user, since named pipes and Linux's abstract sockets are
-/// shared by everyone on the machine.
+/// One socket per user, in a folder only that user can open, rather than
+/// an abstract socket, which anyone on the machine could connect to.
+#[cfg(unix)]
 fn name() -> Option<Name<'static>> {
+    use hdrshot_core::share::{create_private_dir, private_temp_dir};
+    use interprocess::local_socket::{GenericFilePath, ToFsName as _};
+
+    let user: String = std::env::var("USER")
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .collect();
+    let dir = private_temp_dir(&format!("hdrshot-ipc-{user}"));
+    // Fails when someone else owns a folder of that name: no socket then.
+    create_private_dir(&dir).ok()?;
+    dir.join("instance.sock")
+        .to_fs_name::<GenericFilePath>()
+        .ok()
+        .map(Name::into_owned)
+}
+
+/// One pipe name per user, since named pipes are shared by everyone on
+/// the machine.
+#[cfg(windows)]
+fn name() -> Option<Name<'static>> {
+    use interprocess::local_socket::{GenericNamespaced, ToNsName as _};
+
     let user = std::env::var("USERNAME")
         .or_else(|_| std::env::var("USER"))
         .unwrap_or_default();
@@ -178,6 +222,7 @@ mod tests {
             (Launch::Convert, files)
         );
         assert_eq!(round_trip(&[], Launch::Tray), (Launch::Tray, vec![]));
+        assert_eq!(round_trip(&[], Launch::Probe), (Launch::Probe, vec![]));
         // Started again without files: the window comes to the front.
         assert_eq!(message(&[], Launch::Open), "");
         assert_eq!(round_trip(&[], Launch::Open), (Launch::Open, vec![]));

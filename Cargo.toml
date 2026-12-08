@@ -20,6 +20,11 @@ categories = ["multimedia::images", "command-line-utilities"]
 [profile.release]
 lto = "thin"
 codegen-units = 1
+strip = "symbols"
+
+# The app draws every frame on the CPU, which is sluggish unoptimized.
+[profile.dev.package.hdrshot-egui-backend]
+opt-level = 3
 
 # The AV1 decoder behind AVIF input is far too slow unoptimized or with its
 # debug checks, even for the small test images.

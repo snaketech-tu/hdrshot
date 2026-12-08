@@ -4,7 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
-use hdrshot_core::{ConvertOptions, HdrFormat, Output, SdrFormat, convert_file, decode, resize};
+use hdrshot_core::decode::decode;
+use hdrshot_core::{ConvertOptions, HdrFormat, Output, SdrFormat, convert_file, resize};
 
 const ALPHA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/alpha32.jxr");
 const SDR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/sdr32.jxr");

@@ -35,9 +35,10 @@ fn hdr_png(options: &ConvertOptions) -> crate::PngOptions {
 /// as `name`, and returns its path. An HDR PNG loses its `cICP` chunk
 /// first (see [`crate::for_discord`]).
 pub fn clipboard_file(name: &str, png: &[u8], hdr: bool) -> std::io::Result<PathBuf> {
-    let dir = std::env::temp_dir().join("hdrshot-clipboard");
+    let name = file_name_only(name)?;
+    let dir = private_temp_dir("hdrshot-clipboard");
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir)?;
+    create_private_dir(&dir)?;
     let path = dir.join(name);
     if hdr {
         std::fs::write(&path, crate::for_discord(png))?;
@@ -45,6 +46,48 @@ pub fn clipboard_file(name: &str, png: &[u8], hdr: bool) -> std::io::Result<Path
         std::fs::write(&path, png)?;
     }
     Ok(path)
+}
+
+/// The last component of `name`, so `../x.png` can't leave the folder.
+fn file_name_only(name: &str) -> std::io::Result<&std::ffi::OsStr> {
+    Path::new(name)
+        .file_name()
+        .ok_or_else(|| std::io::Error::other(format!("{name:?} isn't a file name")))
+}
+
+/// A folder named `name` for temporary files only this user may read.
+///
+/// The system temp folder is already per user on Windows and macOS. On
+/// other Unixes `/tmp` is shared, so the folder goes in the user's
+/// `$XDG_RUNTIME_DIR` (private by spec) or, without one, their cache folder.
+#[must_use]
+pub fn private_temp_dir(name: &str) -> PathBuf {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let base = std::env::var_os("XDG_RUNTIME_DIR")
+            .or_else(|| std::env::var_os("XDG_CACHE_HOME"))
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::home_dir().map(|h| h.join(".cache")));
+        if let Some(base) = base {
+            return base.join(name);
+        }
+    }
+    std::env::temp_dir().join(name)
+}
+
+/// Creates `dir` (and its parents), readable only by this user on Unix.
+///
+/// # Errors
+/// When the folder can't be made, or, on Unix, belongs to someone else.
+pub fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
 }
 
 /// The HDR PNG of `input` as [`clipboard_file`] writes it, at the size
@@ -133,7 +176,15 @@ pub fn megabytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::decode;
+
+    #[test]
+    fn clipboard_names_stay_in_their_folder() {
+        assert_eq!(file_name_only("../../escape.png").unwrap(), "escape.png");
+        assert_eq!(file_name_only("dir/shot.png").unwrap(), "shot.png");
+        assert!(file_name_only("..").is_err());
+        assert!(file_name_only("").is_err());
+    }
+    use crate::decode::decode;
 
     const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/hdr64.jxr");
 
