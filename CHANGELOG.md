@@ -58,7 +58,8 @@
   refuses more than 65,535 files instead of making a broken one. The
   Discord note describes the files as they were made, not the current
   setting. Images are no longer read twice for their thumbnail, and a few
-  leaks of memory and download links are fixed.
+  leaks of memory and download links are fixed. The PNG format is no
+  longer labeled 16-bit, which it is only with full 16-bit precision on.
 - Settings are saved to a temporary file first, so a crash while saving
   can no longer leave them empty.
 - The Discord copies made while converting keep the last 32 outputs
