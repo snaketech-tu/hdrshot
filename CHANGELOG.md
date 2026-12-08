@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- **HDR viewer** (Windows): clicking an image now shows it in true HDR on
+  an HDR display, with the brightness the file holds, instead of the SDR
+  large preview. It opens in a window; F, F11, Alt+Enter or a
+  double-click switches to full screen, and **Settings > Viewing > Open
+  images full screen** makes that the default. Arrow keys step through
+  the images, the wheel zooms, 0 fits, 1 shows 100%, T fits highlights
+  brighter than the display to it, Esc closes. With HDR off it shows the
+  tone-mapped SDR picture. On the command line: `--view` and
+  `--full-screen`.
+
 ## [2.8.0] - 2026-12-07
 
 ### Upgrading

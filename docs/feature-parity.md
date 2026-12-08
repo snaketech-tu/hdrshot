@@ -50,6 +50,15 @@ feature lives when it isn't a saved setting.
 | Show the result in its folder | `--reveal` | Show in folder (row menu), `after_shot` |
 | Watch folder | `--watch` | `watch`, `watch_dir` |
 
+## Viewing in HDR (Windows)
+
+| Feature | Command line | Desktop app |
+| --- | --- | --- |
+| Show images in true HDR | `--view` | Clicking an image, Space, or View in its right-click menu (the large SDR preview where the HDR viewer can't open; its View in HDR button retries) |
+| Open the viewer full screen (F, F11, Alt+Enter or a double-click switch while open) | `--full-screen` | `view_full_screen` |
+| Fit highlights brighter than the display to it | T in the viewer | T in the viewer |
+| SDR picture when HDR is off | `--sdr-white`, `--sdr-peak` | Fine-tuning (for the session) |
+
 ## Screenshots (Windows)
 
 | Feature | Command line | Desktop app |

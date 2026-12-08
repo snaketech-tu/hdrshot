@@ -260,7 +260,7 @@ impl App {
         if pressed(egui::Key::Space)
             && let Some(row) = self.selection.anchor()
         {
-            self.open_viewer(row, ctx);
+            self.open_image(crate::viewer::Source::Files, row, ctx);
         }
         if pressed(egui::Key::ArrowDown) {
             self.selection.step(true, self.files.len());
@@ -503,7 +503,7 @@ impl App {
                     self.selection.set(i);
                 }
             }
-            RowAction::View(i) => self.open_viewer(i, ctx),
+            RowAction::View(i) => self.open_image(crate::viewer::Source::Files, i, ctx),
             RowAction::Open(path) => self.open_file(&path, ctx),
             RowAction::ShowInFolder(path) => self.show_file_in_folder(&path, ctx),
             RowAction::Copy(i, kind) => {
@@ -847,7 +847,11 @@ pub(crate) fn thumb_ui(ui: &mut egui::Ui, thumb: &Thumb, shown: Option<&Shown>) 
                 None => show(ui, &shown.auto),
             }
             ui.weak("SDR preview; the HDR image keeps the full brightness.");
-            ui.weak("Click for a larger one.");
+            ui.weak(if hdrshot_core::view::AVAILABLE {
+                "Click to view it in HDR."
+            } else {
+                "Click for a larger one."
+            });
         });
     }
     response
@@ -949,7 +953,7 @@ fn one_row_menu(ui: &mut egui::Ui, i: usize, entry: &Entry, running: bool) -> Op
     {
         action = sdr.clone().map(RowAction::CopyFile);
     }
-    if matches!(entry.thumb, Thumb::Ready { .. }) && ui.button("Preview").clicked() {
+    if matches!(entry.thumb, Thumb::Ready { .. }) && ui.button("View").clicked() {
         action = Some(RowAction::View(i));
     }
     ui.separator();

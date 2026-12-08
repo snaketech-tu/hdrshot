@@ -72,6 +72,20 @@ struct Args {
     #[arg(long)]
     info: bool,
 
+    /// Show the inputs in a window instead of converting them, in true HDR
+    /// on an HDR display (Windows). Folders show every image in them,
+    /// converted ones too. Left and Right step through the images, the
+    /// wheel zooms, 0 fits, 1 shows 100%, F, F11, Alt+Enter or a
+    /// double-click switches full screen, T fits highlights brighter than
+    /// the display to it, I keeps the info line, Esc closes. With HDR off
+    /// the images are tone-mapped as --sdr-white and --sdr-peak say.
+    #[arg(long, conflicts_with_all = ["info", "dry_run", "watch", "capture"])]
+    view: bool,
+
+    /// With --view, open full screen rather than in a window.
+    #[arg(long, requires = "view")]
+    full_screen: bool,
+
     /// Show what would be saved for each input, with each file's type and
     /// whether it already exists, and what happens to the original, without
     /// writing anything. Screenshots, --watch and --copy are skipped.
@@ -581,6 +595,9 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     capture::sound::set_shutter(args.shutter_sound);
+    if args.view {
+        return view(&args, &options);
+    }
     let (files, missing) = inputs(&args);
     if args.chatty() {
         let used = used_outputs(&args, &files, &options, &shots);
@@ -605,6 +622,33 @@ fn main() -> ExitCode {
         return run.keep_running();
     }
     exit_code(failed)
+}
+
+/// `--view`: shows the inputs full screen until the viewer closes.
+fn view(args: &Args, options: &ConvertOptions) -> ExitCode {
+    let mut missing = false;
+    for input in args.inputs.iter().filter(|i| !i.exists()) {
+        report::error(args, input, "file not found");
+        missing = true;
+    }
+    let given: Vec<PathBuf> = args.inputs.iter().filter(|i| i.exists()).cloned().collect();
+    let files = hdrshot_core::view::files_to_show(&given);
+    if files.is_empty() {
+        eprintln!("No images to show");
+        return ExitCode::from(1);
+    }
+    let view_options = hdrshot_core::view::ViewOptions {
+        input: options.input,
+        sdr: options.sdr,
+        full_screen: args.full_screen,
+    };
+    match hdrshot_core::view::show(files, 0, &view_options) {
+        Ok(_) => exit_code(missing),
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::from(1)
+        }
+    }
 }
 
 /// Why the options can't work together, if they can't.

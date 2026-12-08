@@ -9,6 +9,7 @@ mod dragout;
 mod events;
 mod files;
 mod gallery;
+mod hdr_view;
 mod icons;
 mod jobs;
 #[cfg(target_os = "macos")]
@@ -196,6 +197,8 @@ struct App {
     removed: Option<Removed>,
     /// The large preview, while open.
     viewer: Option<Viewer>,
+    /// The HDR viewer, while open.
+    hdr_view: Option<hdr_view::HdrView>,
     previews: Previews,
     shown: Option<Shown>,
     /// A batch waiting for the user to say what to do with PNGs that
@@ -281,6 +284,7 @@ impl App {
         macos::receive_opened_files(events.clone());
         theme::apply(ctx);
         theme::sync_motion(ctx);
+        hdr_view::warm_up(hidden);
         let logo = {
             let icon = icon();
             ctx.load_texture(
@@ -312,6 +316,7 @@ impl App {
             selection: Selection::default(),
             removed: None,
             viewer: None,
+            hdr_view: None,
             previews: Previews::new(ctx.clone()),
             shown: None,
             asking: None,
@@ -530,6 +535,7 @@ impl window::App for App {
         self.sync_screenshots(&ctx);
         self.sync_newest_made();
         self.receive_watched(&ctx);
+        self.receive_hdr_view(&ctx);
         self.sync_tray(&ctx);
         self.sync_gallery(&ctx);
         for (path, thumb) in self.previews.finished(&ctx) {

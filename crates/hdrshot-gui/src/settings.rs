@@ -202,6 +202,12 @@ impl App {
             theme::section(ui, "Watch folder");
             theme::card(ui, |ui| self.watch_ui(ui));
         });
+        if hdrshot_core::view::AVAILABLE {
+            theme::section(ui, "Viewing");
+            theme::card(ui, |ui| {
+                settings_grid(ui, "viewing", |ui| self.viewing_rows(ui));
+            });
+        }
         theme::section(ui, "App");
         theme::card(ui, |ui| {
             settings_grid(ui, "general", |ui| self.general_rows(ui));
@@ -219,6 +225,26 @@ impl App {
             theme::subsection(ui, "Fine-tuning");
             theme::card(ui, |ui| self.tuning_ui(ui));
         });
+    }
+
+    /// How the HDR viewer opens: a row of a two-column grid.
+    fn viewing_rows(&mut self, ui: &mut egui::Ui) {
+        theme::row_label(ui, "HDR viewer");
+        theme::explained(
+            ui,
+            "Clicking an image shows it in true HDR on an HDR display. Off: in a \
+             window you can move and resize. On: full screen. F, F11, Alt+Enter \
+             or a double-click switches while it is open, and that choice is kept \
+             for the next time.",
+            |ui| {
+                theme::checkbox(
+                    ui,
+                    &mut self.settings.view_full_screen,
+                    "Open images full screen",
+                )
+            },
+        );
+        ui.end_row();
     }
 
     /// The theme, the weekly update check and the default app: rows of a
@@ -1089,6 +1115,9 @@ pub(crate) struct Settings {
     /// Keep screenshots' JPEG XR files once converted, in an `originals`
     /// subfolder; otherwise they are deleted once converted.
     pub(crate) keep_originals: bool,
+    /// Open the HDR viewer full screen rather than in a window; switching
+    /// in the viewer changes it too.
+    pub(crate) view_full_screen: bool,
     /// Seconds to wait before taking a screenshot, 0 for none.
     pub(crate) screenshot_delay: u8,
     /// The buttons on a game controller that take a screenshot (Windows).
@@ -1254,6 +1283,7 @@ impl Default for Settings {
             screenshot_game_folders: true,
             screenshot_month_folders: false,
             keep_originals: false,
+            view_full_screen: false,
             screenshot_delay: 0,
             controller_shortcut: screenshot::Buttons::DEFAULT,
             view: View::Files,
