@@ -1012,15 +1012,7 @@ pub mod imp {
         if options.area == Area::All {
             let frame = capture_all()?;
             check_not_black(&frame)?;
-            let game = game_of(window);
-            let hdr = frame.hdr;
-            let path = save(frame, options, &game)?;
-            return Ok(Shot {
-                path,
-                game,
-                hdr,
-                area: Area::All,
-            });
+            return save(frame, options, game_of(window), Area::All);
         }
         let screen = capture(monitor)?;
         // Judged on the whole screen: a window that really is black, as a
@@ -1035,33 +1027,26 @@ pub mod imp {
             Some(frame) => (frame, Area::Window),
             None => (screen, Area::Screen),
         };
-        let game = game_of(window);
-        let hdr = frame.hdr;
-        let path = save(frame, options, &game)?;
-        Ok(Shot {
-            path,
-            game,
-            hdr,
-            area,
-        })
+        save(frame, options, game_of(window), area)
     }
 
     /// Saves `frame` as a JPEG XR file named after `game` and the time, in
     /// the folder the options give for them (see `shot_folder`), which is
-    /// made if need be. Returns the file's path.
+    /// made if need be. Returns the shot, with `hdr` as the file was
+    /// written (see the fallback below).
     /// The shutter sounds once the folder is there, before the file is
     /// encoded, so it comes right away but not for a capture that can't
     /// be kept. The frame is then kept in memory for converting the
     /// screenshot (see `fresh`).
-    pub fn save(frame: Frame, options: &Options, game: &str) -> Result<PathBuf, String> {
+    pub fn save(frame: Frame, options: &Options, game: String, area: Area) -> Result<Shot, String> {
         // SAFETY: fills a plain struct.
         let now = unsafe { GetLocalTime() };
-        let folder = &shot_folder(options, game, (now.wYear, now.wMonth));
+        let folder = &shot_folder(options, &game, (now.wYear, now.wMonth));
         std::fs::create_dir_all(folder)
             .map_err(|e| format!("Can't make {}: {e}", folder.display()))?;
         crate::capture::sound::shutter();
         let stem = file_stem(
-            game,
+            &game,
             [
                 now.wYear,
                 now.wMonth,
@@ -1100,8 +1085,14 @@ pub mod imp {
             let _ = std::fs::remove_file(&partial);
             format!("Couldn't save the screenshot: {e}")
         })?;
+        let hdr = frame.hdr;
         super::fresh::keep(&path, frame);
-        Ok(path)
+        Ok(Shot {
+            path,
+            game,
+            hdr,
+            area,
+        })
     }
 
     /// `window`'s top-level window, if it is an app's window a screenshot
@@ -1691,7 +1682,7 @@ pub mod imp {
             encode.Initialize(options.as_ref())?;
             encode.SetSize(frame.width as u32, frame.height as u32)?;
             // A screen with HDR off shows 8-bit SDR: saved as that, so
-            // the file is an SDR picture, as Game Bar's are then.
+            // the file is an SDR picture. (Game Bar saves a PNG then.)
             let (wanted, sdr): (GUID, Vec<u8>) = if frame.hdr {
                 (GUID_WICPixelFormat64bppRGBAHalf, Vec::new())
             } else {
@@ -1780,6 +1771,9 @@ pub mod imp {
         /// the kept picture is that SDR picture too.
         #[test]
         fn kept_picture_is_the_saved_file() {
+            let _lock = crate::capture::fresh::TEST_LOCK
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             kept_picture_matches(true);
             kept_picture_matches(false);
         }
@@ -1814,7 +1808,9 @@ pub mod imp {
                 folder: dir.clone(),
                 ..Default::default()
             };
-            let path = save(frame, &options, "Kept").unwrap();
+            let path = save(frame, &options, "Kept".to_owned(), Area::Screen)
+                .unwrap()
+                .path;
             let decoded = crate::decode::decode(&std::fs::read(&path).unwrap()).unwrap();
             let kept = crate::capture::fresh::image(&path).unwrap();
             let _ = std::fs::remove_dir_all(&dir);

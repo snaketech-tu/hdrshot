@@ -79,7 +79,9 @@ struct Args {
     /// full screen, T fits highlights brighter than
     /// the display to it, I keeps the info line, Esc closes. With HDR off
     /// the images are tone-mapped as --sdr-white and --sdr-peak say.
-    #[arg(long, conflicts_with_all = ["info", "dry_run", "watch", "capture"])]
+    #[arg(long, conflicts_with_all = [
+        "info", "dry_run", "watch", "capture", "shortcuts", "recursive",
+    ])]
     view: bool,
 
     /// With --view, open full screen rather than in a window.
