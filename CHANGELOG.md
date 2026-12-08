@@ -9,6 +9,14 @@
   (and under **Screenshots** for their own output), for files BandiView
   shows in HDR.
 
+### Added
+
+- **Browser version:** the settings now include AVIF quality, encoder
+  speed and 4:2:0 color, JPEG quality, SDR peak, render white and full
+  16-bit precision for HDR PNG and JPEG XL, as in the desktop app: off for
+  PNG and on for JPEG XL by default. Each format's settings show only
+  while that format is chosen.
+
 ### Security
 
 - **Updates** are only downloaded over HTTPS from GitHub, also after
@@ -44,6 +52,14 @@
   which libjxl-based decoders read as the brightness of PQ's top value.
 - 16-bit JPEG XL files carry the `jxll` box that the JPEG XL standard
   requires for more than 12 bits per sample.
+- **Browser version:** settings stored by an older or edited page no
+  longer stop the page from starting; each one falls back to its default
+  on its own. "Download all" makes the .zip without freezing the tab, and
+  refuses more than 65,535 files instead of making a broken one. The
+  Discord note describes the files as they were made, not the current
+  setting. Images are no longer read twice for their thumbnail, and a few
+  leaks of memory and download links are fixed. The PNG format is no
+  longer labeled 16-bit, which it is only with full 16-bit precision on.
 - Settings are saved to a temporary file first, so a crash while saving
   can no longer leave them empty.
 - The Discord copies made while converting keep the last 32 outputs

@@ -20,7 +20,7 @@ if command -v wasm-opt > /dev/null; then
     --enable-sign-ext --enable-mutable-globals --enable-reference-types \
     --enable-multivalue -o "$out/pkg/hdrshot_web_bg.wasm" "$out/pkg/hdrshot_web_bg.wasm"
 fi
-cp web/index.html web/style.css web/app.js web/worker.js web/zip.js "$out/"
+cp web/index.html web/style.css web/app.js web/worker.js web/zip.js web/zip-worker.js "$out/"
 cp crates/hdrshot-gui/assets/fonts/Inter-Regular.ttf \
   crates/hdrshot-gui/assets/fonts/Inter-SemiBold.ttf \
   crates/hdrshot-gui/assets/fonts/Inter-LICENSE.txt "$out/fonts/"
