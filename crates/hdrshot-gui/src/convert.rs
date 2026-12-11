@@ -303,16 +303,26 @@ pub fn clean_up() {
 /// A copied PNG over Discord's upload limit.
 #[derive(Clone)]
 pub struct TooBig {
-    /// What a smaller copy is made from: the original, or the saved file
-    /// once the original is gone.
-    pub input: PathBuf,
     /// The image the copy is of, which says whose options it is made
     /// with: a screenshot's own, even once its JPEG XR is gone.
     pub original: PathBuf,
+    /// The file saved from `original`, if it was converted.
+    pub saved: Option<PathBuf>,
     /// The copied PNG's file name.
     pub name: String,
     pub hdr: bool,
     pub size: u64,
+}
+
+impl TooBig {
+    /// What a smaller copy is made from: the original, or the saved file
+    /// once the original is gone. Asked when the smaller copy is made, as
+    /// a screenshot's JPEG XR goes right after its batch copies it.
+    fn made_from(&self) -> &Path {
+        self.saved
+            .as_deref()
+            .map_or(&self.original, |saved| source(&self.original, saved))
+    }
 }
 
 /// The file of `outputs`, made from `input`, that Copy for Discord and
@@ -370,8 +380,7 @@ pub fn copy(
     match discord_file(input, outputs, options) {
         Ok((copy, hdr)) => {
             let saved = (outputs.hdr.as_deref()).or(outputs.sdr.as_deref());
-            let from = saved.map_or(input, |saved| source(input, saved));
-            copy_file(clipboard, input, from, copy, hdr)
+            copy_file(clipboard, input, saved, copy, hdr)
         }
         Err(e) => Copied::from(format!("Could not copy to the clipboard: {e}")),
     }
@@ -424,17 +433,17 @@ pub fn copy_original(
                 .map_err(|e| e.to_string())
         });
     match made {
-        Ok(copy) => copy_file(clipboard, input, input, copy, true),
+        Ok(copy) => copy_file(clipboard, input, None, copy, true),
         Err(e) => Copied::from(format!("Could not copy to the clipboard: {e}")),
     }
 }
 
-/// Put `copy` of `original`, made from `input`, on the clipboard, saying
-/// if it is over Discord's limit.
+/// Put `copy` of `original`, whose saved file is `saved` if it was
+/// converted, on the clipboard, saying if it is over Discord's limit.
 fn copy_file(
     clipboard: &SharedClipboard,
     original: &Path,
-    input: &Path,
+    saved: Option<&Path>,
     copy: PathBuf,
     hdr: bool,
 ) -> Copied {
@@ -455,8 +464,8 @@ fn copy_file(
                 share::megabytes(share::DISCORD_LIMIT)
             ),
             too_big: Some(TooBig {
-                input: input.to_path_buf(),
                 original: original.to_path_buf(),
+                saved: saved.map(Path::to_path_buf),
                 name,
                 hdr,
                 size,
@@ -487,12 +496,12 @@ pub fn copy_smaller(
     options: &ConvertOptions,
 ) -> String {
     let fail = |e: &dyn std::fmt::Display| format!("Could not make a smaller copy: {e}");
-    let smaller =
-        match share::smaller_png(&too_big.input, options, too_big.hdr, share::DISCORD_LIMIT) {
-            Ok(Some(smaller)) => smaller,
-            Ok(None) => return "Even a 720p copy is larger than 10 MB".into(),
-            Err(e) => return fail(&e),
-        };
+    let from = too_big.made_from();
+    let smaller = match share::smaller_png(from, options, too_big.hdr, share::DISCORD_LIMIT) {
+        Ok(Some(smaller)) => smaller,
+        Ok(None) => return "Even a 720p copy is larger than 10 MB".into(),
+        Err(e) => return fail(&e),
+    };
     let path = match share::clipboard_file(&too_big.name, &smaller.png, false) {
         Ok(path) => path,
         Err(e) => return fail(&e),
@@ -545,13 +554,24 @@ mod tests {
         let outputs = hdrshot_core::convert_file(&input, &options).unwrap();
         let saved = outputs.hdr.clone().unwrap();
         assert_eq!(source(&input, &saved), input);
+        // Copied too large for Discord while the JPEG XR is still there, as
+        // a screenshot's batch copies it right before the JPEG XR goes.
+        let too_big = TooBig {
+            original: input.clone(),
+            saved: Some(saved.clone()),
+            name: "shot_hdr_discord.png".to_owned(),
+            hdr: true,
+            size: share::DISCORD_LIMIT + 1,
+        };
+        assert_eq!(too_big.made_from(), input);
         // As after a screenshot: the JPEG XR goes, the JPEG XL stays.
         std::fs::remove_file(&input).unwrap();
         assert_eq!(source(&input, &saved), saved);
         let (png, hdr) = discord_file(&input, &outputs, &options).unwrap();
         assert!(hdr && png.is_file());
-        // A smaller copy can be made from it too.
-        assert!(share::smaller_png(&saved, &options, true, 1).is_ok());
+        // The smaller copy, asked for afterwards, is made from it too.
+        assert_eq!(too_big.made_from(), saved);
+        assert!(share::smaller_png(too_big.made_from(), &options, true, 1).is_ok());
         let _ = std::fs::remove_file(&png);
         std::fs::remove_dir_all(&dir).unwrap();
     }
