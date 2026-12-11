@@ -438,6 +438,11 @@ impl<A: App> ApplicationHandler<Repaint> for Runner<A> {
                 let place = place(&running.window);
                 running.window.set_visible(false);
                 self.app.on_hide(place);
+                // A redraw asked for while the window showed never comes
+                // now: Windows sends no WM_PAINT to a hidden window. egui
+                // takes that frame as still coming and passes on no later
+                // request, so the tray menu and later launches went unheard.
+                self.wake();
             }
             WindowEvent::CloseRequested => self.quit(event_loop),
             event => {
