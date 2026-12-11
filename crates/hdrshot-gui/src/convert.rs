@@ -9,7 +9,7 @@ use std::thread;
 
 use hdrshot_core::{ConvertOptions, Outputs, share};
 
-use crate::settings::CopyKind;
+use crate::settings::{CopyKind, OverLimit};
 
 pub enum Event {
     Started(usize),
@@ -116,13 +116,14 @@ impl Job {
     /// Convert `files` one after another (the core already uses every CPU
     /// core per image). Each event carries the file's index in `files`.
     /// With `clipboard`, the last image written is copied to it, as its
-    /// [`CopyKind`] says. Unless [`Originals::Keep`], the originals whose
-    /// outputs were all written go at the end, unless the batch was
-    /// stopped.
+    /// [`CopyKind`] says, and made smaller right away if it is too large
+    /// for Discord and its [`OverLimit`] says so. Unless
+    /// [`Originals::Keep`], the originals whose outputs were all written go
+    /// at the end, unless the batch was stopped.
     pub fn start(
         files: Vec<(usize, PathBuf)>,
         options: ConvertOptions,
-        clipboard: Option<(SharedClipboard, CopyKind)>,
+        clipboard: Option<(SharedClipboard, CopyKind, OverLimit)>,
         originals: Originals,
         ctx: egui::Context,
     ) -> Self {
@@ -139,7 +140,7 @@ impl Job {
             // Files whose outputs were all written, for `originals`.
             let mut complete = Vec::new();
             let count = files.len();
-            let for_discord = matches!(clipboard, Some((_, CopyKind::Discord)));
+            let for_discord = matches!(clipboard, Some((_, CopyKind::Discord, _)));
             for (n, (index, path)) in files.into_iter().enumerate() {
                 if stop.load(Ordering::Relaxed) {
                     break;
@@ -169,11 +170,19 @@ impl Job {
                     Event::Finished(index, result.map_err(|e| e.to_string())),
                 );
             }
-            let copied = clipboard
-                .zip(last)
-                .map(|((clipboard, kind), (input, outputs))| {
-                    copy_as(kind, &clipboard, &input, &outputs, &options)
-                });
+            let copied = clipboard.zip(last).map(|(clipboard, (input, outputs))| {
+                let (clipboard, kind, over_limit) = clipboard;
+                let copied = copy_as(kind, &clipboard, &input, &outputs, &options);
+                // Here rather than once the batch is over, so its note, a
+                // notification when the window is in the tray, can say what
+                // was copied.
+                match copied.too_big {
+                    Some(too_big) if over_limit == OverLimit::Smaller => {
+                        Copied::from(copy_smaller(&clipboard, &too_big, &options))
+                    }
+                    _ => copied,
+                }
+            });
             // After the copy, which may still read the last original.
             if !stop.load(Ordering::Relaxed) {
                 for (index, path) in complete {
