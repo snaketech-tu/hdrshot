@@ -46,7 +46,7 @@ feature lives when it isn't a saved setting.
 | Keep the capture date | `--no-keep-date` | `keep_date` |
 | Replace originals (Recycle Bin) | `--trash-originals` | `trash_originals` |
 | Copy for Discord | `--copy` | `copy_to_clipboard`, Copy for Discord button |
-| Copy a smaller version | `--copy-small` | Copy a smaller version button |
+| Copy a smaller version | `--copy-small` | Copy a smaller version button, `over_limit` (Over 10 MB: Copy smaller; Keep full size is plain `--copy`) |
 | Copy the saved file as it is | `--copy-file` | `copy_kind` (Copy gives), the arrow next to a Copy button, Copy HDR image and Copy SDR image (right-click menu) |
 | Show the result in its folder | `--reveal` | Show in folder (row menu), `after_shot` |
 | Watch folder | `--watch` | `watch`, `watch_dir` |

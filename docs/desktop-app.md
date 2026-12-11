@@ -193,7 +193,10 @@ preview's file details say whether a file carries HDR.
   [Sharing on Discord](../README.md#sharing-on-discord)). When the copy is larger than
   Discord's 10 MB upload limit, the app offers **Copy a smaller version**,
   which copies it at 1440p, or 1080p or 720p if needed, so it fits. The
-  saved PNGs stay at full size. The button shows when you hover a row, and
+  saved PNGs stay at full size. Tick **Remember my choice** on that card,
+  and later copies over the limit are made smaller, or kept at full size
+  (with Nitro), without asking. **Over 10 MB** under Settings changes it:
+  **Ask**, **Copy smaller** or **Keep full size**. The button shows when you hover a row, and
   stays on the image converted last. With AVIF, Ultra HDR JPEG or JPEG XL as
   the HDR format, the copy is an HDR PNG made for Discord. For the last image of a
   batch the app makes it while converting; for the others, **Copy for

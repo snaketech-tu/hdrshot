@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Remember my choice** on the card for a copy over Discord's 10 MB
+  limit: with it ticked, **Copy a smaller version** or **Keep this one**
+  is done from then on without asking, as a Discord account with or
+  without Nitro needs. Settings has it as **Over 10 MB** under **After
+  converting**: **Ask**, **Copy smaller** or **Keep full size**.
+
 ### Changed
 
 - **Discord-compatible PNG** is now called **PNG for Discord's Electron
@@ -13,6 +21,9 @@
 
 ### Fixed
 
+- **Copy a smaller version** failed right after a screenshot, or after
+  converting with **Replace the original** on: it read the original, which
+  was already gone. It now uses the saved file once the original is gone.
 - Closing the window to the tray right after moving the mouse over it, or
   while something in it moved, could leave hdrshot unable to open or quit:
   **Open hdrshot** and **Quit hdrshot** in the tray menu, clicking the

@@ -59,8 +59,8 @@ use jobs::{Asking, Batch, Outcome, RECYCLE_BIN, folder_name, images};
 use previews::{Previews, THUMB_SIZE, Thumb};
 use selection::Selection;
 use settings::{
-    AfterShot, CopyKind, OutputFor, Settings, SetupStep, ThemeChoice, Tuning, output_rows,
-    settings_grid,
+    AfterShot, CopyKind, OutputFor, OverLimit, Settings, SetupStep, ThemeChoice, Tuning,
+    output_rows, settings_grid,
 };
 use toasts::{TOAST_SECONDS, Toast};
 use update_ui::Update;

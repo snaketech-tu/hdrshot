@@ -643,6 +643,33 @@ impl App {
         );
         ui.end_row();
 
+        theme::row_label(ui, "Over 10 MB");
+        theme::segmented(
+            ui,
+            &mut self.settings.over_limit,
+            &[
+                (
+                    OverLimit::Ask,
+                    "Ask",
+                    "When a copy for Discord is over its 10 MB upload limit, offer \
+                     a smaller version or to keep this one",
+                ),
+                (
+                    OverLimit::Smaller,
+                    "Copy smaller",
+                    "Copy it at 1440p, or lower if needed, so it fits in the 10 MB \
+                     that accounts without Nitro can upload. The saved files stay \
+                     as they are.",
+                ),
+                (
+                    OverLimit::Keep,
+                    "Keep full size",
+                    "Keep the full-size copy, for Nitro, which takes larger files",
+                ),
+            ],
+        );
+        ui.end_row();
+
         theme::row_label(ui, "Originals");
         let hint = format!(
             "Once all of an image's files are saved, move the original to the \
@@ -1095,6 +1122,8 @@ pub(crate) struct Settings {
     pub(crate) copy_to_clipboard: bool,
     /// What copying puts on the clipboard.
     pub(crate) copy_kind: CopyKind,
+    /// What happens to a copy for Discord over its 10 MB upload limit.
+    pub(crate) over_limit: OverLimit,
     pub(crate) keep_date: bool,
     /// Put HDR and SDR PNGs into `hdr` and `sdr` subfolders.
     pub(crate) subfolders: bool,
@@ -1290,6 +1319,7 @@ impl Default for Settings {
             output_dir: None,
             copy_to_clipboard: true,
             copy_kind: CopyKind::Discord,
+            over_limit: OverLimit::Ask,
             keep_date: true,
             subfolders: false,
             type_suffix: true,
@@ -1365,6 +1395,19 @@ impl CopyKind {
             Self::File => COPY_FILE_HINT.to_owned(),
         }
     }
+}
+
+/// What happens to a copy for Discord over its 10 MB upload limit: what
+/// its card asks, or the choice the user had it remember.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum OverLimit {
+    /// Offer a smaller version or to keep this one.
+    #[default]
+    Ask,
+    /// Copy a smaller version, as accounts without Nitro need.
+    Smaller,
+    /// Keep the full-size copy, which Nitro takes.
+    Keep,
 }
 
 /// What happens once a screenshot is converted.
