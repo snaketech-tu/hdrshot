@@ -11,6 +11,14 @@
   Discord's new Phoenix client (Rust) shows HDR PNGs with `cICP` correctly
   and doesn't need it anymore. `--for-discord` works as before.
 
+### Fixed
+
+- Closing the window to the tray right after moving the mouse over it, or
+  while something in it moved, could leave hdrshot unable to open or quit:
+  **Open hdrshot** and **Quit hdrshot** in the tray menu, clicking the
+  icon and starting hdrshot again did nothing, and new images in the
+  watch folder weren't converted, until hdrshot was ended in Task Manager.
+
 ## [2.10.0] - 2026-12-08
 
 ### Upgrading
