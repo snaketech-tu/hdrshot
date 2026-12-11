@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.10.1] - 2026-12-11
+
 ### Added
 
 - **Remember my choice** on the card for a copy over Discord's 10 MB
