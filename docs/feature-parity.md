@@ -21,7 +21,7 @@ feature lives when it isn't a saved setting.
 | AVIF quality | `--avif-quality` | `HdrFormat::Avif` quality |
 | AVIF encoder speed | `--avif-speed` | `HdrFormat::Avif` speed |
 | AVIF 4:2:0 color | `--avif-420` | `HdrFormat::Avif` color |
-| Discord-compatible HDR PNG | `--for-discord` | `HdrFormat::Png` `for_discord` |
+| HDR PNG for Discord's Electron client | `--for-discord` | `HdrFormat::Png` `for_discord` |
 | Full 16-bit HDR PNG | `--png-16bit` | `Precision` of `HdrFormat::Png` |
 | 10-bit HDR JPEG XL (16-bit by default) | `--jxl-10bit` | `Precision` of `HdrFormat::Jxl` |
 | SDR format | `--sdr-format` | `output`, its `SdrFormat` |

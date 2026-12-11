@@ -267,14 +267,15 @@ different file than the one saved. The saved files are never changed.
 
 | Saved HDR format | What Discord does with it | What gets copied |
 | --- | --- | --- |
-| PNG | Its image service converts PNGs that carry a `cICP` chunk to SDR with swapped colors, so warm scenes turn yellow. Without the chunk, it shows the image in HDR. | The same PNG without the `cICP` and `mDCV` chunks. The ICC profile, which also marks the image as BT.2020 PQ, stays and is kept under 32 KB, since Discord drops larger profiles. |
+| PNG | The Electron client shows PNGs that carry a `cICP` chunk in SDR with swapped colors, so warm scenes turn yellow. Without the chunk, it shows the image in HDR. The new Phoenix client (Rust) shows PNGs with `cICP` correctly. | The same PNG without the `cICP` and `mDCV` chunks. The ICC profile, which also marks the image as BT.2020 PQ, stays and is kept under 32 KB, since Discord drops larger profiles. |
 | AVIF | Ignores the PQ transfer, so the image looks far too bright. | An HDR PNG made for Discord and kept in a temporary folder. The desktop app makes it while converting the last image of a batch, and for the others when Copy for Discord is clicked or the image is first dragged out. |
 | Ultra HDR JPEG | Drops the gain map and shows only the SDR base image. | The same HDR PNG made for Discord. |
 | JPEG XL | Can't show it. | The same HDR PNG made for Discord. |
 
 The saved PNG keeps `cICP` because Windows Photos and most HDR viewers need
-it to show HDR. To save PNGs in the Discord form, turn on
-**Discord-compatible PNG** in the app or use `--for-discord`.
+it to show HDR. To save PNGs in the form Discord's Electron client needs,
+turn on **PNG for Discord's Electron client** in the app or use
+`--for-discord`. The new Phoenix client (Rust) doesn't need it anymore.
 
 HDR in Discord works in the desktop app and in Chromium-based browsers on an
 HDR display. The mobile apps do not reliably show HDR images, at least in

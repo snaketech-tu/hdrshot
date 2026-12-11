@@ -10,6 +10,15 @@
   without Nitro needs. Settings has it as **Over 10 MB** under **After
   converting**: **Ask**, **Copy smaller** or **Keep full size**.
 
+### Changed
+
+- **Discord-compatible PNG** is now called **PNG for Discord's Electron
+  client**, in the desktop app and the browser version, and the format it
+  makes is called **HDR PNG for Discord's Electron client** everywhere,
+  including the command line's output (`--dry-run`, `--diagnostics`).
+  Discord's new Phoenix client (Rust) shows HDR PNGs with `cICP` correctly
+  and doesn't need it anymore. `--for-discord` works as before.
+
 ### Fixed
 
 - **Copy a smaller version** failed right after a screenshot, or after

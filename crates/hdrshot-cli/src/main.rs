@@ -130,9 +130,10 @@ struct Args {
           value_parser = clap::value_parser!(u8).range(1..=100))]
     jpeg_quality: u8,
 
-    /// Write HDR PNGs that Discord shows correctly, by leaving out their
-    /// cICP and mDCV chunks. Windows Photos and most HDR viewers need cICP
-    /// and show such PNGs in SDR.
+    /// Write HDR PNGs that Discord's Electron client shows correctly, by
+    /// leaving out their cICP and mDCV chunks. The new Phoenix client (Rust)
+    /// doesn't need this anymore. Windows Photos and most HDR viewers need
+    /// cICP and show such PNGs in SDR.
     #[arg(long)]
     for_discord: bool,
 
@@ -219,8 +220,9 @@ struct Args {
 
     /// Copy the last file's PNG (the HDR one if made) to the clipboard, to
     /// paste into Discord or a folder. The copy leaves out the cICP chunk,
-    /// which Discord turns yellow. AVIF, Ultra HDR and JPEG XL results are
-    /// copied as such a PNG, since Discord can't show them in HDR.
+    /// which Discord's Electron client turns yellow. AVIF, Ultra HDR and
+    /// JPEG XL results are copied as such a PNG, since Discord can't show
+    /// them in HDR.
     #[arg(long)]
     copy: bool,
 
