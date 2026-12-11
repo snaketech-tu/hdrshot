@@ -177,7 +177,8 @@ impl App {
             self.settings.copy_to_clipboard
         };
         self.batch.copies = copy;
-        let clipboard = copy.then(|| (self.clipboard.clone(), self.settings.copy_kind));
+        let (kind, over_limit) = (self.settings.copy_kind, self.settings.over_limit);
+        let clipboard = copy.then(|| (self.clipboard.clone(), kind, over_limit));
         // The JPEG XR files of screenshots hdrshot just took go to the
         // Recycle Bin, unless they are to be kept. Each is only in one
         // batch: converted again, even after a stopped batch, it stays.
