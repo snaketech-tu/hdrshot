@@ -9,9 +9,9 @@ use std::time::Duration;
 use screenshot::{Area, Shortcut, Taken, Target};
 
 use super::{
-    AfterShot, App, BLACK_IMAGE, Copied, CopyKind, OutputFor, Outputs, Page, Path, PathBuf,
-    Receiver, RichText, Sender, channel, gallery, icons, output_kind, output_rows, region, reveal,
-    screenshot, settings_grid, sound, theme, watching, window,
+    AfterShot, App, BLACK_IMAGE, Copied, CopyKind, OutputFor, Outputs, OverLimit, Page, Path,
+    PathBuf, Receiver, RichText, Sender, channel, gallery, icons, output_kind, output_rows, region,
+    reveal, screenshot, settings_grid, sound, theme, watching, window,
 };
 
 /// How recent a screenshot Ctrl+V adds when no files were copied.
@@ -504,13 +504,15 @@ impl App {
 
     /// After a screenshot batch in the background, says with a
     /// notification when its copy is too large for Discord, which the
-    /// window offers to make smaller.
+    /// window offers to make smaller, unless the user had a choice for
+    /// that remembered.
     pub(crate) fn shot_copied_note(&self, copied: &Copied, ctx: &egui::Context) {
         let background = self.in_tray() || !ctx.input(|i| i.focused);
         if let Some(tray) = self.tray.get()
             && self.batch.screenshots
             && background
             && copied.too_big.is_some()
+            && self.settings.over_limit == OverLimit::Ask
         {
             tray.notify(
                 "Screenshot copied, too large for Discord",

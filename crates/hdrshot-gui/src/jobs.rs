@@ -2,7 +2,7 @@
 
 use super::{
     AfterShot, App, ConvertOptions, Event, Existing, InputOptions, Job, Moved, Originals, Outputs,
-    Path, PathBuf, RichText, SdrOptions, Status, saved_summary, show_in_folder,
+    OverLimit, Path, PathBuf, RichText, SdrOptions, Status, saved_summary, show_in_folder,
 };
 
 impl App {
@@ -225,9 +225,11 @@ impl App {
                     done = true;
                     if let Some(copied) = copied {
                         self.shot_copied_note(&copied, ctx);
-                        // A screenshot's note names the copy with its files.
+                        // A screenshot's note names the copy with its files,
+                        // as it does a large one the user keeps without asking.
+                        let kept = self.settings.over_limit == OverLimit::Keep;
                         let named = self.batch.screenshots
-                            && copied.too_big.is_none()
+                            && (copied.too_big.is_none() || kept)
                             && self.batch.outcome() == Outcome::Done;
                         if named {
                             copied_message = Some(copied.message);

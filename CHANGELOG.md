@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Remember my choice** on the card for a copy over Discord's 10 MB
+  limit: with it ticked, **Copy a smaller version** or **Keep this one**
+  is done from then on without asking, as a Discord account with or
+  without Nitro needs. Settings has it as **Over 10 MB** under **After
+  converting**: **Ask**, **Copy smaller** or **Keep full size**.
+
 ### Fixed
 
 - **Copy a smaller version** failed right after a screenshot, or after
