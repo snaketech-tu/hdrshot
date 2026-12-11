@@ -101,7 +101,7 @@ values are in nits and must be above 0.
 | `--avif-quality <1-100>` | AVIF quality (default 90); higher is closer to the original and larger |
 | `--avif-speed <0-10>` | AVIF encoder speed (default 8); 0 is slowest with the smallest file, 10 is fastest |
 | `--avif-420` | Store AVIF color at half resolution (4:2:0): smaller, but colored text and thin colored edges get softer |
-| `--for-discord` | Leave `cICP` and `mDCV` out of HDR PNGs so Discord shows them correctly. Windows Photos and most HDR viewers then show them in SDR |
+| `--for-discord` | Leave `cICP` and `mDCV` out of HDR PNGs so Discord's Electron client shows them correctly; the new Phoenix client (Rust) doesn't need this anymore. Windows Photos and most HDR viewers then show them in SDR |
 | `--png-16bit` | Keep all 16 bits of brightness steps in HDR PNG files instead of 10, the precision HDR screens show. The files get about twice as large |
 | `--jxl-10bit` | Keep 10 bits of brightness steps in HDR JPEG XL files instead of 16, for files about half the size. BandiView shows such files washed out, in SDR |
 

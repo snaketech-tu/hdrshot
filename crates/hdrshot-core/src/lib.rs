@@ -200,8 +200,9 @@ impl Precision {
 pub struct PngOptions {
     pub precision: Precision,
     /// Leave out the `cICP` and `mDCV` chunks, as the Discord copy does
-    /// (see [`for_discord`]), so Discord shows the file correctly. Windows
-    /// Photos and most HDR viewers then show it in SDR.
+    /// (see [`for_discord`]), so Discord's Electron client shows the file
+    /// correctly; the new Phoenix client (Rust) doesn't need this anymore.
+    /// Windows Photos and most HDR viewers then show it in SDR.
     pub for_discord: bool,
 }
 
@@ -269,7 +270,7 @@ impl HdrFormat {
     /// already.
     pub fn label(self) -> String {
         match self {
-            Self::Png(png) if png.for_discord => "HDR PNG for Discord".to_owned(),
+            Self::Png(png) if png.for_discord => "HDR PNG for Discord's Electron client".to_owned(),
             Self::UltraHdr => self.name().to_owned(),
             other @ (Self::Png(_) | Self::Avif(_) | Self::Jxl(_)) => {
                 format!("HDR {}", other.name())

@@ -150,7 +150,7 @@
         <span class="help">Nits of 1.0 in OpenEXR and Radiance files. Empty uses the file's own.</span></div>
     </div>
     <label class="check" id="f-precision"><input type="checkbox" id="s-precision"><span>Full 16-bit precision<br><span class="help" id="s-precision-help"></span></span></label>
-    <label class="check"><input type="checkbox" id="s-discord"><span>Discord-compatible PNG<br><span class="help">Leaves out the chunks Discord turns yellow. Windows Photos then shows the PNG in SDR.</span></span></label>
+    <label class="check"><input type="checkbox" id="s-discord"><span>PNG for Discord's Electron client<br><span class="help">Leaves out the chunks Discord's Electron client turns yellow; Windows Photos then shows the PNG in SDR. The new Phoenix client (Rust) doesn't need this anymore.</span></span></label>
     <div><button id="s-reset">Restore defaults</button></div>
   </section>
 
@@ -178,7 +178,7 @@
       </div>
       <div>
         <h3>How do I share an HDR screenshot on Discord?</h3>
-        <p>Discord shows HDR PNGs in HDR, but turns the colors yellow when the PNG carries the tag Windows Photos needs. Turn on <strong>Discord-compatible PNG</strong> in the settings above, or use the desktop app's <strong>Copy for Discord</strong>, which copies the right version to the clipboard. For people without an HDR screen, share the SDR image.</p>
+        <p>Discord shows HDR PNGs in HDR. Its Electron client turns the colors yellow when the PNG carries the tag Windows Photos needs; for that client, turn on <strong>PNG for Discord's Electron client</strong> in the settings above, or use the desktop app's <strong>Copy for Discord</strong>, which copies the right version to the clipboard. The new Phoenix client (Rust) doesn't need this anymore. For people without an HDR screen, share the SDR image.</p>
       </div>
       <div>
         <h3>Are my images uploaded?</h3>

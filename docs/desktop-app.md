@@ -187,9 +187,9 @@ preview's file details say whether a file carries HDR.
   is copied to the clipboard as a file, so pasting it into Discord, a
   browser upload or a folder gives the full file. Each converted image also
   has its own **Copy for Discord** button. The copy leaves out the `cICP`
-  chunk, which makes Discord turn HDR images yellow, and is named like
-  `shot_hdr_discord.png`, so a copy pasted or dropped into a folder can't
-  be mistaken for the saved HDR file, which most HDR viewers need (see
+  chunk, which makes Discord's Electron client turn HDR images yellow, and
+  is named like `shot_hdr_discord.png`, so a copy pasted or dropped into a
+  folder can't be mistaken for the saved HDR file, which most HDR viewers need (see
   [Sharing on Discord](../README.md#sharing-on-discord)). When the copy is larger than
   Discord's 10 MB upload limit, the app offers **Copy a smaller version**,
   which copies it at 1440p, or 1080p or 720p if needed, so it fits. The
@@ -218,18 +218,20 @@ preview's file details say whether a file carries HDR.
   format shows in HDR (see the table above). Each format's own settings
   sit right under it and show only when that format is made: AVIF quality
   and speed with AVIF, **SDR JPEG quality** when an SDR JPEG is made,
-  **Discord-compatible PNG** with PNG, and **Full 16-bit** with PNG and
-  JPEG XL, which are lossless. A format not made has no row: with HDR
-  only, there is no SDR format to pick, and the other way round.
+  **PNG for Discord's Electron client** with PNG, and **Full 16-bit** with
+  PNG and JPEG XL, which are lossless. A format not made has no row: with
+  HDR only, there is no SDR format to pick, and the other way round.
 - **What gets saved**, under the output choices, shows the exact names
   and types of the files an image becomes with the current settings (using
   the first listed image, or a sample name), and what happens to the
   original.
-- **Discord-compatible PNG**, below the HDR format, saves HDR PNGs without
-  the `cICP` and `mDCV` chunks, like the Discord copy, for uploading the
-  saved files to Discord yourself. Windows Photos and most HDR viewers then
-  show them in SDR only, so it is off by default; when on, a warning under
-  it says so.
+- **PNG for Discord's Electron client**, below the HDR format, saves HDR
+  PNGs without the `cICP` and `mDCV` chunks, like the Discord copy, for
+  uploading the saved files to Discord's Electron client yourself, which
+  turns PNGs with `cICP` yellow. The new Phoenix client
+  (Rust) shows them correctly and doesn't need it anymore. Windows Photos
+  and most HDR viewers show these PNGs in SDR only, so it is off by
+  default; when on, a warning under it says so.
 - **Full 16-bit HDR PNG** (or **JPEG XL**), under the HDR format, keeps
   all 16 bits of brightness steps. For HDR PNG it is off by default:
   hdrshot keeps 10, the precision HDR screens show, which makes the files
@@ -299,9 +301,9 @@ preview's file details say whether a file carries HDR.
   made from the image is, for example `shot_hdr.png: HDR · PNG · PQ
   (BT.2100), 16-bit · peak 913 nits` (before converting, the original's).
   When it says HDR but a viewer shows SDR, the viewer is the cause; see
-  the table above. A PNG without `cICP` (Discord-compatible PNG) gets a
-  warning, as most viewers show it in SDR. The command line's `--info`
-  says the same about any file.
+  the table above. A PNG without `cICP` (**PNG for Discord's Electron
+  client**) gets a warning, as most viewers show it in SDR. The command
+  line's `--info` says the same about any file.
 - **Previews.** Each file gets a thumbnail; hover it for a larger SDR
   preview. When the fine-tuning settings are changed, the preview shows the
   automatic result and the result with your settings, so you can compare.

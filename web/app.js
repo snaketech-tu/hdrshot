@@ -629,11 +629,12 @@ function update() {
     $("zip-label").textContent = files.length === 1 ? `Download ${files[0].kind.name}` : "Download all as .zip";
     const hdrPngs = files.filter((f) => f.kind === HDR_KINDS[0]);
     $("discord-note").hidden = hdrPngs.length === 0;
-    // Discord turns HDR PNGs with a cICP chunk yellow, so the saved PNG only
-    // works there when it was made Discord-compatible.
+    // Discord's Electron client turns HDR PNGs with a cICP chunk yellow (the
+    // new Phoenix client doesn't), so the saved PNG only works there when it
+    // was made for it.
     $("discord-note").textContent = hdrPngs.every((f) => f.forDiscord)
       ? "To share in Discord, drop the downloaded HDR PNG into the chat. Browsers cannot copy HDR images to the clipboard."
-      : "To share in Discord, turn on Discord-compatible PNG in the settings before converting, then drop the downloaded HDR PNG into the chat. Without it, Discord shows the colors wrong. Browsers cannot copy HDR images to the clipboard.";
+      : "To share in Discord, drop the downloaded HDR PNG into the chat. Discord's Electron client shows its colors wrong unless PNG for Discord's Electron client is on in the settings before converting; the new Phoenix client (Rust) doesn't need this anymore. Browsers cannot copy HDR images to the clipboard.";
   }
 
   const button = $("convert");
@@ -674,7 +675,7 @@ function showViewer(item) {
 
 function renderSettings() {
   const hdr = HDR_KINDS[settings.hdr_format];
-  const hdrName = settings.hdr_format === 0 && settings.for_discord ? "HDR PNG for Discord" : hdr.name;
+  const hdrName = settings.hdr_format === 0 && settings.for_discord ? "HDR PNG for Discord's Electron client" : hdr.name;
   const sdrName = SDR_KINDS[settings.sdr_jpeg ? "jpeg" : "png"].name;
   const output = $("c-output");
   output.innerHTML = "";

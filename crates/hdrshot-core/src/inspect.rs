@@ -91,8 +91,8 @@ pub fn inspect_bytes(bytes: &[u8]) -> Result<FileInfo> {
                 _ if hdr => {
                     warnings.push(
                         "No cICP chunk, only the ICC profile marks it as HDR: Windows Photos \
-                         and most viewers show it in SDR, Discord in HDR. This is what \
-                         Discord-compatible PNG saves."
+                         and most viewers show it in SDR, Discord in HDR. The setting PNG \
+                         for Discord's Electron client saves this."
                             .to_owned(),
                     );
                     format!("PQ (BT.2100, ICC profile only), {depth}-bit")

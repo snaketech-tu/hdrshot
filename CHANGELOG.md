@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Discord-compatible PNG** is now called **PNG for Discord's Electron
+  client**, in the desktop app and the browser version, and the format it
+  makes is called **HDR PNG for Discord's Electron client** everywhere,
+  including the command line's output (`--dry-run`, `--diagnostics`).
+  Discord's new Phoenix client (Rust) shows HDR PNGs with `cICP` correctly
+  and doesn't need it anymore. `--for-discord` works as before.
+
 ## [2.10.0] - 2026-12-08
 
 ### Upgrading

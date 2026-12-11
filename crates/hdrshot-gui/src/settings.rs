@@ -856,17 +856,13 @@ fn hdr_detail_rows(ui: &mut egui::Ui, format: &mut HdrFormat) {
         HdrFormat::Png(png) => {
             note(ui, "Lossless, so there is no quality to set.");
             ui.label("");
-            theme::explained(
-                ui,
-                "Saves HDR PNGs without their cICP and mDCV chunks. Discord turns \
-                 PNGs with cICP yellow; without it, Discord shows them in HDR with \
-                 the right colors.\n\n\
-                 Windows Photos and most other HDR viewers need cICP to show HDR, \
-                 so they show these PNGs in SDR only. Leave this off unless you \
-                 upload the saved files to Discord yourself: Copy for Discord \
-                 already copies a Discord-compatible version.",
-                |ui| theme::checkbox(ui, &mut png.for_discord, "Discord-compatible PNG"),
-            );
+            theme::explained(ui, ELECTRON_DISCORD_HINT, |ui| {
+                theme::checkbox(
+                    ui,
+                    &mut png.for_discord,
+                    "PNG for Discord's Electron client",
+                )
+            });
             ui.end_row();
             if png.for_discord {
                 ui.label("");
@@ -896,6 +892,14 @@ fn hdr_detail_rows(ui: &mut egui::Ui, format: &mut HdrFormat) {
         }
     }
 }
+
+const ELECTRON_DISCORD_HINT: &str = "Saves HDR PNGs without their cICP and mDCV chunks. \
+     Discord's Electron client turns PNGs with cICP yellow; without it, that client shows them \
+     in HDR with the right colors. The new Phoenix client (Rust) shows PNGs with cICP correctly \
+     and doesn't need this anymore.\n\n\
+     Windows Photos and most other HDR viewers need cICP to show HDR, so they show these PNGs in \
+     SDR only. Leave this off unless you upload the saved files to the Electron client yourself: \
+     Copy for Discord already copies a version it shows correctly.";
 
 const PNG_16BIT_HINT: &str = "Keep all 16 bits of brightness steps instead of 10, the precision \
      HDR screens show. The files get about twice as large for a difference you won't see; for \
