@@ -4,8 +4,7 @@
 
 # hdrshot
 
-**HDR screenshots that look right everywhere. Also converts the HDR images
-you already have, and shows them in true HDR.**
+**HDR screenshots that look right everywhere.**
 
 [![Release](https://img.shields.io/github/v/release/snaketech-tu/hdrshot?style=flat-square&color=0e7fc0)](https://github.com/snaketech-tu/hdrshot/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/snaketech-tu/hdrshot/total?style=flat-square&color=0e7fc0&cacheSeconds=3600)](https://github.com/snaketech-tu/hdrshot/releases)
@@ -17,16 +16,15 @@ you already have, and shows them in true HDR.**
 
 </div>
 
-Press **Ctrl+Shift+PrtScn** in a game and hdrshot saves an HDR screenshot
-of its window on Windows, as HDR PNG, AVIF, Ultra HDR JPEG or JPEG XL with
-an SDR copy, ready to paste into Discord. Game Bar and the NVIDIA app save HDR
-screenshots as JPEG XR, which few apps can open, and most screenshot tools
-capture only SDR. hdrshot keeps the brightness of the game and writes
-formats that browsers, Discord and phones show correctly.
+Game Bar and the NVIDIA app save HDR screenshots as JPEG XR, which almost
+nothing opens. Other screenshot tools only capture SDR. hdrshot takes HDR
+screenshots on Windows and saves them as HDR PNG, AVIF, Ultra HDR JPEG or
+JPEG XL, plus an SDR copy, so they look right in browsers, on phones and in
+Discord.
 
-It also converts the HDR images you already have, such as Game Bar and
-NVIDIA app screenshots, phone HDR photos, OpenEXR and JPEG XL, on Windows,
-macOS and Linux, and on Windows and macOS shows any of them in true HDR.
+It also converts HDR images you already have (JPEG XR, phone photos,
+OpenEXR, JPEG XL and more) on Windows, macOS and Linux, and shows them in
+real HDR on Windows and macOS.
 
 <p align="center">
 <img src="https://raw.githubusercontent.com/snaketech-tu/hdrshot/main/docs/images/before-after.jpg" width="100%" alt="One screenshot split in two: on the left, dark and gray, as an app without HDR support shows the HDR file; on the right, with warm torchlight and clear detail, as hdrshot converts it.">
@@ -37,97 +35,66 @@ macOS and Linux, and on Windows and macOS shows any of them in true HDR.
 <img src="https://raw.githubusercontent.com/snaketech-tu/hdrshot/main/docs/images/conversions.svg" width="100%" alt="hdrshot reads JPEG XR, gain map JPEG, HEIC, OpenEXR, Radiance, HDR PNG, HDR AVIF and JPEG XL, and writes HDR PNG, HDR AVIF, Ultra HDR JPEG, HDR JPEG XL and SDR PNG or JPEG. Use it as a desktop app, on the command line, in the browser, from the right-click menu or as a watch folder.">
 </p>
 
-## HDR screenshots
+## Screenshots (Windows)
 
-On Windows 10 and 11, the desktop app takes the screenshots itself, in the
-16-bit float data the screen shows, so nothing is lost before converting.
+Press **Ctrl+Shift+PrtScn** to capture the game window, or hold **View** and
+press **RB** on a controller. **Ctrl+Alt+PrtScn** lets you drag a region,
+across monitors if needed. Captures are saved under `Pictures\hdrshot` in a
+folder per game, converted to the formats you picked, and copied to the
+clipboard ready for Discord. The **Screenshots** tab lists them by game and
+date.
 
-- **One key, or a controller.** **Ctrl+Shift+PrtScn** saves the game's
-  window; Settings can switch it to the whole screen or all screens. On a
-  controller, hold **View** and press **RB**. A second shortcut,
-  **Ctrl+Alt+PrtScn**, freezes your screens so you can drag a box around
-  the part you want, also across monitors.
-- **Ready to share.** Each screenshot is saved in a folder per game (and,
-  if you like, per month) under `Pictures\hdrshot`, converted to the formats you choose for screenshots
-  (for example HDR AVIF and SDR JPEG), and copied for Discord. A
-  notification names every file written. The JPEG XR file Windows
-  captures is deleted once converted, unless you choose to keep it.
-- **Gallery.** The **Screenshots** view lists your screenshots by date and
-  game, with a large preview, Copy for Discord and Convert.
-- **Always ready.** The shortcut works while hdrshot runs, so on first
-  start the app offers to stay in the tray and start with Windows.
+<p align="center">
+<img src="https://raw.githubusercontent.com/snaketech-tu/hdrshot/main/docs/images/screenshots-tab.jpg" width="560" alt="The Screenshots tab of hdrshot, showing nine Phantom Blade Zero screenshots grouped under Tuesday, 8 December and Wednesday, 9 December 2026">
+</p>
+
+The shortcut works while hdrshot is running, so it can sit in the tray and
+start with Windows.
 
 | | Captures HDR | Saves HDR as | Region capture |
 | --- | --- | --- | --- |
-| Windows Game Bar | Yes | JPEG XR | No |
-| NVIDIA app | Yes, with an NVIDIA graphics card | JPEG XR | No |
-| Steam | Depends on the Steam version and settings | Depends on the Steam version and settings | No |
-| ShareX, Snipping Tool | No, SDR only | No | Yes |
-| hdrshot | Yes | HDR PNG, AVIF, Ultra HDR JPEG, JPEG XL, plus an SDR copy | Yes |
+| Windows Game Bar | Yes, any GPU | JPEG XR | No |
+| NVIDIA app | Yes, NVIDIA GPUs only | JPEG XR | No |
+| AMD Adrenalin | No HDR capture documented by AMD | No | Yes |
+| Steam | Depends on version and settings | Depends on version and settings | No |
+| ShareX, Snipping Tool | No | No | Yes |
+| hdrshot | Yes, any GPU | PNG, AVIF, Ultra HDR JPEG, JPEG XL, plus SDR | Yes |
 
-## HDR viewer
+## Converting
 
-Most image viewers show HDR files in SDR, or not at all. On Windows 10 and
-11 with HDR on, and on Macs with an XDR or HDR display, hdrshot shows
-every image it reads, from JPEG XR screenshots to phone photos and OpenEXR
-renders, in true HDR, with the brightness the file holds. Click any image in the app, or run `hdrshot
---view` on the command line. It opens in a window; **F** or a
-double-click switches to full screen. Step through images with the arrow
-keys, zoom with the mouse wheel, and press **T** to fit highlights
-brighter than your display to it. More in
-[the desktop app guide](https://github.com/snaketech-tu/hdrshot/blob/main/docs/desktop-app.md#hdr-viewer-windows-and-macos).
+Drop files or folders on the app and press **Convert**. Brightness and white
+level are read from each image, so there's nothing to tune.
 
-## Features
+| Output | Shown in HDR by |
+| --- | --- |
+| HDR PNG (Rec.2020 PQ) | Windows Photos, Chrome, Edge, HDR viewers |
+| HDR AVIF (10-bit, about 1/20 the size of the PNG) | Chrome, Edge, Firefox |
+| Ultra HDR JPEG (gain map) | Chrome, Edge, Android, Instagram; SDR everywhere else |
+| HDR JPEG XL (lossless, 16-bit by default) | Chrome, JPEG XL viewers |
+| SDR PNG or JPEG | Everything, tone-mapped the way Windows shows HDR on an SDR screen |
 
-- **HDR PNG.** Rec.2020 PQ with the brightness of the original
-  screenshot, shown in HDR by Windows Photos, Chrome, Edge and HDR image
-  viewers.
-- **HDR AVIF.** The same HDR picture as a 10-bit AVIF, about a
-  twentieth of the PNG's size, shown in HDR by Chrome, Edge and Firefox.
-- **Ultra HDR JPEG.** Or as a JPEG with a gain map: every app shows the
-  SDR picture, and Chrome, Edge, Android and Instagram brighten it to HDR.
-- **HDR JPEG XL.** The same HDR picture as the PNG in a lossless JPEG XL,
-  shown in HDR by Chrome and viewers with JPEG XL support. 16-bit by
-  default, which BandiView needs for HDR, and then larger than the PNG; in
-  10 bits, smaller than the PNG for game screenshots and photos.
-- **SDR PNG or JPEG.** Tone-mapped the way Windows shows the
-  screenshot on an SDR screen, with highlights that roll off smoothly and
-  colors that keep their hue.
-- **No settings needed.** Brightness, peak and white level come from the
-  image itself. Drop files or folders, pick HDR, SDR or both, press Convert.
-  On first start, a short setup asks what Copy gives (a PNG for Discord or
-  the saved file) and which screenshot folder to watch, if any.
-- **No surprises.** Settings show the exact files an image becomes, and
-  only the settings of the formats made. The large preview (and `hdrshot
-  --info`) says whether a file is HDR and how bright it gets, and where
-  each format shows in HDR is listed in
-  [the guide](https://github.com/snaketech-tu/hdrshot/blob/main/docs/desktop-app.md#where-each-hdr-format-shows-in-hdr).
-- **Copy for Discord.** One click puts the image on the clipboard in a
-  form Discord shows with correct colors. On Windows you can also drag it
-  straight from the list into Discord.
-- **Phone HDR photos.** Reads the HDR photos phones take: Ultra HDR JPEGs
-  from Android phones (Pixel, Samsung, OnePlus and others), iPhone HEIC
-  photos and iPhone JPEGs. They come out as bright as the phone shows them
-  on an HDR screen.
-- **Other HDR inputs.** Also reads OpenEXR (`.exr`), Radiance (`.hdr`),
-  HDR PNG, HDR AVIF (including AVIFs with a gain map) and JPEG XL (`.jxl`)
-  files, for game photo modes, renders, photo exports and re-tone-mapping.
-- **Watch folder.** Converts each new screenshot saved to a
-  folder, such as the Game Bar or NVIDIA app captures folder, as soon as it
-  is written. On Windows it can keep doing so from the tray, starting with
-  Windows if you like.
-- **Double-click or right-click to convert.** Can open `.jxr`, `.exr`
-  and `.hdr` files with hdrshot on Windows and Linux, is listed under
-  **Open with** for the
-  other formats it reads, and on Windows adds **Convert with hdrshot** to
-  their right-click menu.
-- **Pure Rust.** Converts on all CPU cores, and the image code needs no C
-  libraries.
+Inputs: JPEG XR, Ultra HDR and iPhone JPEGs, HEIC, OpenEXR, Radiance `.hdr`,
+HDR PNG, HDR AVIF and JPEG XL.
+
+Other things it does:
+
+- Watches a folder (such as your Game Bar captures) and converts new files
+  as they appear
+- Adds **Convert with hdrshot** to the right-click menu on Windows
+- Copies or drags images into Discord in a form Discord displays correctly
+- Shows whether a file is actually HDR and how bright it gets (`--info`)
+- Written in Rust, uses all CPU cores, no C libraries for image code
+
+## HDR viewer (Windows and macOS)
+
+Most image viewers show HDR files in SDR or not at all. With HDR enabled on
+Windows, or on a Mac with an XDR/HDR display, hdrshot shows any image it can
+read at its real brightness. Click an image in the app or run
+`hdrshot --view`. Arrow keys step through images, the mouse wheel zooms,
+**F** toggles full screen and **T** tone-maps highlights your display can't
+reach. See [the viewer docs](https://github.com/snaketech-tu/hdrshot/blob/main/docs/desktop-app.md#hdr-viewer-windows-and-macos).
 
 ## Download
-
-The desktop app and the `hdrshot` command-line tool are separate downloads.
-These links always point to the latest release.
 
 | Platform | Desktop app | Command line |
 | --- | --- | --- |
@@ -135,28 +102,17 @@ These links always point to the latest release.
 | macOS 11+ (Apple silicon and Intel) | [`hdrshot-gui-macos.dmg`](https://github.com/snaketech-tu/hdrshot/releases/latest/download/hdrshot-gui-macos.dmg) | [`hdrshot-cli-macos.tar.gz`](https://github.com/snaketech-tu/hdrshot/releases/latest/download/hdrshot-cli-macos.tar.gz) |
 | Linux (x64) | [`hdrshot-gui-linux-x64.tar.gz`](https://github.com/snaketech-tu/hdrshot/releases/latest/download/hdrshot-gui-linux-x64.tar.gz) | [`hdrshot-cli-linux-x64.tar.gz`](https://github.com/snaketech-tu/hdrshot/releases/latest/download/hdrshot-cli-linux-x64.tar.gz) |
 
-`SHA256SUMS.txt` in each release lists the checksums of all downloads. The
-app's **Update** button checks its download against this list.
+No installer. Checksums are in `SHA256SUMS.txt` on each release. The builds
+aren't signed with a paid certificate, so the first launch needs an extra
+click:
 
-No installer is needed. On Windows, run the `.exe` directly. The
-command-line examples below call the tool `hdrshot`; with the Windows
-download, type `hdrshot-cli` instead, or rename the file. On macOS, open
-the disk image and drag hdrshot to Applications. On Linux and for the macOS
-command line, unpack the archive. The builds aren't signed
-with a paid certificate, so the first launch needs one extra step:
+- **Windows:** on the SmartScreen warning, click **More info**, then
+  **Run anyway**.
+- **macOS:** go to **System Settings → Privacy & Security** and click
+  **Open Anyway**, or run
+  `xattr -dr com.apple.quarantine /Applications/hdrshot.app`.
 
-- **Windows**: if SmartScreen says "Windows protected your PC", choose
-  **More info**, then **Run anyway**.
-- **macOS**: if the app "can't be opened", open **System Settings → Privacy
-  & Security** and choose **Open Anyway** next to hdrshot (on older macOS,
-  right-click the app and choose **Open**). Or remove the download
-  quarantine in Terminal:
-  `xattr -dr com.apple.quarantine /Applications/hdrshot.app`,
-  or `xattr -d com.apple.quarantine hdrshot` for the command-line tool.
-
-On Linux, to list the app in your application menu and open `.jxr` files
-with it, install the files from the unpacked folder (and copy `hdrshot`
-from the command-line archive to `~/.local/bin` as well, if you want it):
+On Linux, to add the app to your application menu:
 
 ```sh
 install -Dm755 hdrshot-gui -t ~/.local/bin
@@ -164,154 +120,76 @@ install -Dm644 hdrshot.desktop -t ~/.local/share/applications
 cp -r icons/hicolor ~/.local/share/icons/
 ```
 
-### With Scoop
-
-On Windows, Scoop installs both tools and keeps them up
-to date:
+Or install with [Scoop](https://scoop.sh) on Windows (`scoop update hdrshot`
+keeps it current):
 
 ```sh
 scoop bucket add snaketech https://github.com/snaketech-tu/scoop-bucket
 scoop install hdrshot
 ```
 
-This adds the `hdrshot` command (the command-line tool), the `hdrshot-gui`
-command (the desktop app) and a Start menu shortcut. `scoop update hdrshot`
-updates both; the app's **Check for updates** shows that command instead of
-replacing the files itself.
-
-### With Cargo
-
-With Rust 1.99 or newer installed, both tools can also be built from
-crates.io:
+Or with Cargo (Rust 1.99+):
 
 ```sh
-cargo install hdrshot        # command-line tool
+cargo install hdrshot        # command line
 cargo install hdrshot-gui    # desktop app
 ```
 
-### In the browser
-
-To convert a few images without installing anything, open
-[snaketech-tu.github.io/hdrshot](https://snaketech-tu.github.io/hdrshot/). It
-runs the same conversion as the desktop app, with the same defaults, on your
-computer: images are never uploaded. It works in current versions of Chrome,
-Edge, Firefox and Safari.
-
-The desktop app is faster and does more:
-
-| | Desktop app | Browser version |
-| --- | --- | --- |
-| Inputs and outputs | All formats | All formats, except AVIF input |
-| Speed | All CPU cores for each image | One core per image; AVIF takes about four times as long |
-| Saving | Next to the originals or into a folder, keeping the capture date | Downloads (one file or a .zip that keeps the capture date), or into a folder in Chrome and Edge |
-| Copy for Discord | Clipboard, and drag out on Windows | Download, then drop the file into Discord; browsers can't copy HDR images |
-| HDR screenshots, watch folder, tray, right-click convert, Recycle Bin | Yes | No |
-
-## Desktop app
-
-1. Drop `.jxr` files or folders on the window, click the drop area or
-   **Add files**, or paste files copied in Explorer or Finder with Ctrl+V.
-   With no files copied, Ctrl+V adds the HDR screenshot you just took.
-2. The row of buttons under the list shows the current settings: what to
-   create (for example **HDR PNG + SDR PNG**), where to save, the largest
-   size and what happens after converting. Click one to change it, for
-   example to **HDR only**, **AVIF** or another folder.
-3. Press **Convert**. The app shows the progress and the time left, then a
-   summary of what was saved and what failed, with **Open folder** and
-   **Retry failed**.
-
-All settings are also on the **Settings** page, opened with the button at
-the top right; Esc or the back button returns to the list.
-
-The app can also take HDR screenshots (see HDR screenshots above),
-copy images for Discord, watch a folder for new screenshots, run in the
-tray, convert from the right-click menu, replace originals with the
-converted files and more. All options are described in
-[the desktop app guide](https://github.com/snaketech-tu/hdrshot/blob/main/docs/desktop-app.md).
+Or skip installing and use [the browser version](https://snaketech-tu.github.io/hdrshot/).
+It runs locally and never uploads your images, but it's slower, can't read
+AVIF and has no screenshots, watch folder or clipboard support.
 
 ## Command line
 
-```
-hdrshot [OPTIONS] <INPUTS>...
-hdrshot [OPTIONS] --watch <FOLDER> [INPUTS]...
-```
-
-Inputs are image files or folders. Files that already exist are skipped,
-and the exit code is non-zero if any file failed.
+The Windows binary is `hdrshot-cli`; rename it or adjust the examples.
 
 ```sh
-hdrshot shot.jxr                         # writes shot_hdr.png (HDR only)
-hdrshot --both -o out/ a.jxr b.jxr       # HDR and SDR, into out/
-hdrshot *.jxr                            # wildcards work in cmd and PowerShell too
-hdrshot -r Captures/                     # a folder, including its subfolders
-hdrshot --sdr --sdr-white 203 shot.jxr   # darker SDR result
-hdrshot --format avif shot.jxr           # HDR as AVIF instead of PNG
-hdrshot --sdr --sdr-format jpeg --jpeg-quality 85 shot.jxr
-hdrshot --max-height 1440 --subfolders -o out/ Captures/
-hdrshot --name "{name}-{type}" shot.jxr  # writes shot-hdr.png
-hdrshot --copy-small shot.jxr            # convert, then copy for Discord
-hdrshot --watch Captures/ --copy         # convert each new screenshot, copy it
-hdrshot --json Captures/ > results.jsonl # one JSON line per input, for scripts
-hdrshot --dry-run Captures/              # list the files it would write, write nothing
+hdrshot shot.jxr                         # writes shot_hdr.png
+hdrshot --both -o out/ *.jxr             # HDR and SDR, into out/
+hdrshot -r Captures/                     # a folder and its subfolders
+hdrshot --format avif shot.jxr           # AVIF instead of PNG
+hdrshot --sdr --sdr-format jpeg shot.jxr # SDR JPEG only
+hdrshot --watch Captures/ --copy         # convert new screenshots, copy them
 hdrshot --info shot_hdr.png              # is this file HDR?
 ```
 
-All options, the JSON output, exit codes and shell completions are in
-[the command-line reference](https://github.com/snaketech-tu/hdrshot/blob/main/docs/cli.md).
+Existing files are skipped, and the exit code is non-zero if anything
+failed. Everything else is in [the CLI reference](https://github.com/snaketech-tu/hdrshot/blob/main/docs/cli.md).
 
 ## Sharing on Discord
 
-Discord shows some HDR files wrong, so **Copy for Discord**, dragging an
-image out of the desktop app's list and `--copy` can give Discord a
-different file than the one saved. The saved files are never changed.
+Discord gets several HDR formats wrong, so **Copy for Discord**, drag-out
+and `--copy` hand it a fixed-up PNG instead. Your saved files aren't touched.
 
-| Saved HDR format | What Discord does with it | What gets copied |
+| Saved as | Discord's problem | What gets copied |
 | --- | --- | --- |
-| PNG | The Electron client shows PNGs that carry a `cICP` chunk in SDR with swapped colors, so warm scenes turn yellow. Without the chunk, it shows the image in HDR. The new Phoenix client (Rust) shows PNGs with `cICP` correctly. | The same PNG without the `cICP` and `mDCV` chunks. The ICC profile, which also marks the image as BT.2020 PQ, stays and is kept under 32 KB, since Discord drops larger profiles. |
-| AVIF | Ignores the PQ transfer, so the image looks far too bright. | An HDR PNG made for Discord and kept in a temporary folder. The desktop app makes it while converting the last image of a batch, and for the others when Copy for Discord is clicked or the image is first dragged out. |
-| Ultra HDR JPEG | Drops the gain map and shows only the SDR base image. | The same HDR PNG made for Discord. |
-| JPEG XL | Can't show it. | The same HDR PNG made for Discord. |
+| PNG | The Electron client turns PNGs with a `cICP` chunk yellow (the newer Phoenix client is fine) | Same PNG without `cICP`/`mDCV` |
+| AVIF | Ignores PQ, looks blown out | HDR PNG |
+| Ultra HDR JPEG | Drops the gain map, shows SDR | HDR PNG |
+| JPEG XL | Can't open it | HDR PNG |
 
-The saved PNG keeps `cICP` because Windows Photos and most HDR viewers need
-it to show HDR. To save PNGs in the form Discord's Electron client needs,
-turn on **PNG for Discord's Electron client** in the app or use
-`--for-discord`. The new Phoenix client (Rust) doesn't need it anymore.
+Saved PNGs keep `cICP` because Windows Photos needs it. To save
+Discord-ready PNGs directly, turn on **PNG for Discord's Electron client** or
+pass `--for-discord`.
 
-HDR in Discord works in the desktop app and in Chromium-based browsers on an
-HDR display. The mobile apps do not reliably show HDR images, at least in
-the inline preview. Discord's upload limit for free accounts is 10 MB, so the
-app offers a smaller copy when the PNG is larger.
+HDR shows in the Discord desktop app and in Chromium browsers on an HDR
+display, but not reliably on mobile. Files over the 10 MB free upload limit
+get a smaller copy on request.
 
-## How it works
+## More
 
-Windows HDR screenshots store linear scRGB: BT.709 primaries, where 1.0 is
-80 nits, values above 1.0 are highlights and negative values are colors
-outside BT.709. Decoding uses `jxr`, a pure
-Rust JPEG XR decoder, so no C toolchain is needed.
+- [Desktop app guide](https://github.com/snaketech-tu/hdrshot/blob/main/docs/desktop-app.md)
+- [How hdrshot works](https://github.com/snaketech-tu/hdrshot/blob/main/docs/how-it-works.md)
+- [Credits](https://github.com/snaketech-tu/hdrshot/blob/main/docs/credits.md): built on jxr, rav1e, rav1d, jxl-oxide, egui and others
 
-The details, including AVIF, Ultra HDR JPEG and every input format, are in
-[How hdrshot works](https://github.com/snaketech-tu/hdrshot/blob/main/docs/how-it-works.md).
-
-## Feedback
-
-To report a problem or ask for a feature,
-[open an issue](https://github.com/snaketech-tu/hdrshot/issues/new/choose).
-In the desktop app, **Report a problem** in Settings opens one and copies
-the details it needs; on the command line, `hdrshot --diagnostics` prints
-them. Questions and ideas are welcome in
-[Discussions](https://github.com/snaketech-tu/hdrshot/discussions). Security
-problems can be reported privately as described in `SECURITY.md`, and
-building from source in `CONTRIBUTING.md`.
-
-## Credits
-
-hdrshot is built on many open source projects, such as
-jxr, rav1e, rav1d, jxl-oxide and egui. Thanks to their authors and
-contributors. The full list is in [docs/credits.md](https://github.com/snaketech-tu/hdrshot/blob/main/docs/credits.md).
+Found a bug? [Open an issue](https://github.com/snaketech-tu/hdrshot/issues/new/choose).
+**Report a problem** in Settings (or `hdrshot --diagnostics`) collects the
+details for you. Questions go in
+[Discussions](https://github.com/snaketech-tu/hdrshot/discussions), security
+reports per `SECURITY.md`.
 
 ## License
 
-[Apache-2.0](https://github.com/snaketech-tu/hdrshot/blob/main/LICENSE)
-
-Made by snake.tech. If hdrshot is useful to you, you can support it on
+[Apache-2.0](https://github.com/snaketech-tu/hdrshot/blob/main/LICENSE). Made
+by snake.tech. If you find it useful, you can support it on
 [Ko-fi](https://ko-fi.com/snake_tech).
