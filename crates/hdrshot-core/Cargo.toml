@@ -29,7 +29,7 @@ zune-core = "0.5"
 zune-jpeg = "0.5.15"
 # Lossless JPEG XL output. Threads only outside the browser version. Pinned
 # exactly: jxl.rs rebuilds the image header this version writes, bit for bit.
-zune-jpegxl = { version = "=0.5.3", default-features = false, features = ["std"] }
+zune-jpegxl = { version = "=0.5.4", default-features = false, features = ["std"] }
 
 # rav1d (AVIF input) doesn't build for WebAssembly, so the browser version
 # goes without AVIF input. Built without assembly: no assembler needed.
