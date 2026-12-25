@@ -1,7 +1,8 @@
 //! The update check: its button, dialog and background work.
 
 use super::{
-    App, AppEvent, Color32, RichText, SETTINGS_KEY, Sense, Stroke, Vec2, storage, theme, update,
+    App, AppEvent, Color32, Command, RichText, SETTINGS_KEY, Sense, Stroke, Vec2, msix, storage,
+    theme, update,
 };
 
 /// How long hdrshot waits between the checks it makes by itself, in
@@ -18,7 +19,10 @@ impl App {
     /// the user turned that off. Only a newer version is reported: the
     /// footer link then offers it.
     pub(crate) fn weekly_update_check(&self) {
-        if self.settings.update_check && check_due(self.settings.last_update_check, unix_now()) {
+        if !msix::packaged()
+            && self.settings.update_check
+            && check_due(self.settings.last_update_check, unix_now())
+        {
             self.start_check(true);
         }
     }
@@ -162,6 +166,12 @@ impl App {
             .corner_radius(6.0)
             .wrap_mode(egui::TextWrapMode::Extend);
         let hint = match &found {
+            // The Store updates its copies itself.
+            None if msix::packaged() => format!(
+                "You have hdrshot {}. The Microsoft Store keeps it up to date; \
+                 click to see its downloads and updates.",
+                update::CURRENT
+            ),
             Some(version) => format!(
                 "hdrshot {version} is available; you have {}. Click for what's new.",
                 update::CURRENT
@@ -174,7 +184,9 @@ impl App {
             .on_hover_text(hint)
             .clicked()
         {
-            if let Update::Found(releases) = std::mem::take(&mut self.update) {
+            if msix::packaged() {
+                let _ = Command::new("explorer").arg(msix::STORE_UPDATES).spawn();
+            } else if let Update::Found(releases) = std::mem::take(&mut self.update) {
                 self.update = Update::Available {
                     releases,
                     error: None,
