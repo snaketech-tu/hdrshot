@@ -25,6 +25,7 @@ impl App {
                 peak_nits: t.fixed_sdr_peak.then_some(t.sdr_peak),
             },
             max_height: self.max_height,
+            crop: None,
             existing,
             keep_date: self.settings.keep_date,
             originals_folder: false,

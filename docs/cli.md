@@ -35,6 +35,7 @@ hdrshot --sdr --sdr-white 203 shot.jxr   # darker SDR result
 hdrshot --format avif shot.jxr           # HDR as AVIF instead of PNG
 hdrshot --sdr --sdr-format jpeg --jpeg-quality 85 shot.jxr
 hdrshot --max-height 1440 --subfolders -o out/ Captures/
+hdrshot --crop 760,180,1920,1080 shot.jxr # keep that part, still HDR: shot_crop_hdr.png
 hdrshot --name "{name}-{type}" shot.jxr  # writes shot-hdr.png
 hdrshot --copy-small shot.jxr            # convert, then copy for Discord
 hdrshot --watch Captures/ --copy         # convert each new screenshot, copy it
@@ -87,6 +88,7 @@ values are in nits and must be above 0.
 | `--name <PATTERN>` | Output file name without extension: `{name}` is the input's name, `{type}` is `hdr` or `sdr` (default `{name}_{type}`). The pattern needs `{name}` and can't contain folders; when both images go to one folder, it also needs `{type}` |
 | `--subfolders` | Put the images in `hdr` and `sdr` subfolders of the output folder |
 | `--max-height <PIXELS>` | Scale images taller than this down to this height, keeping the aspect ratio and averaging in linear light (default: keep the source resolution) |
+| `--crop <X,Y,W,H>` | Keep only this part of each image, in pixels from the top left corner (`--info` gives the size). An area reaching past an edge stops at it. The result keeps the original's brightness and is named with `_crop`, e.g. `shot_crop_hdr.png` (an `_hdr` or `_sdr` already in the input's name is dropped), so the full image is never replaced. Can't be used with `--watch`, `--capture`, `--shortcuts`, `--trash-originals`, `--view` or `--info` |
 | `--overwrite` | Replace files that already exist; by default they are skipped |
 | `--keep-both` | Keep files that already exist and save the new ones next to them with a number, e.g. `shot_hdr (2).png` |
 | `--no-keep-date` | Give the files the current time instead of the input's modified date |

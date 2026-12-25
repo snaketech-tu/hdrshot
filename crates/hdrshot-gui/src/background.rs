@@ -96,6 +96,7 @@ impl App {
     pub(crate) fn hidden_in_tray(&mut self) {
         self.visibility = Visibility::InTray;
         self.viewer = None;
+        self.cropper = None;
         if self.settings.tray_note_shown {
             return;
         }

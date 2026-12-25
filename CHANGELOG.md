@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Crop**: keep part of an image and save it as a new image that stays
+  HDR. **Crop** in the right-click menu of an image or a screenshot opens
+  it with a frame to drag, with **Free**, **Original**, **16:9**, **4:3**
+  and **1:1** shapes; **Save** writes the part in the frame, in the output
+  format, with `_crop` in its name (`shot_crop_hdr.png`), as bright as the
+  original. On the command line: `--crop X,Y,WIDTH,HEIGHT`.
+
 ## [2.10.1] - 2026-12-11
 
 ### Added

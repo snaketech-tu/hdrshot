@@ -20,6 +20,7 @@ pub mod avif;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod capture;
 pub mod color;
+pub mod crop;
 pub mod decode;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod diagnostics;
@@ -39,6 +40,7 @@ pub mod watch;
 
 pub use avif::{AvifOptions, write_hdr_avif};
 use color::SCRGB_WHITE_NITS;
+pub use crop::Crop;
 pub use decode::ScRgbImage;
 
 /// Decodes a JPEG XR file. Despite its place at the crate root it reads
@@ -484,6 +486,10 @@ pub struct ConvertOptions {
     /// Scale images taller than this down to this height. `None` keeps the
     /// source resolution.
     pub max_height: Option<u32>,
+    /// Keep only this part of the image, before any scaling. The outputs
+    /// are named with `_crop` (see [`crop::cropped_stem`]). `None` keeps
+    /// the whole image.
+    pub crop: Option<Crop>,
     pub existing: Existing,
     /// Give the outputs the modified time of the input, so folders sorted
     /// by date stay in capture order.
@@ -508,6 +514,7 @@ impl Default for ConvertOptions {
             hdr_peak_nits: None,
             sdr: SdrOptions::default(),
             max_height: None,
+            crop: None,
             existing: Existing::default(),
             keep_date: true,
             originals_folder: false,
@@ -529,6 +536,8 @@ pub enum Error {
     UnknownFormat,
     #[error("not an HDR image: {0}")]
     NotHdr(String),
+    #[error("{0}")]
+    Crop(#[from] crop::CropError),
     #[error("the output would replace the input file {}", .0.display())]
     SameAsInput(PathBuf),
     #[error("could not write PNG: {0}")]
@@ -634,7 +643,14 @@ pub fn output_paths(input: &Path, options: &ConvertOptions) -> Outputs {
             }
         })
         .unwrap_or_default();
-    let stem = input.file_stem().unwrap_or_default().to_string_lossy();
+    let mut stem = input
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    if options.crop.is_some() {
+        stem = crop::cropped_stem(&stem);
+    }
     let naming = &options.naming;
     #[expect(
         clippy::literal_string_with_formatting_args,
@@ -872,7 +888,7 @@ pub fn convert_bytes(bytes: &[u8], options: &ConvertOptions) -> Result<Converted
 pub fn convert_image(image: ScRgbImage, options: &ConvertOptions) -> Result<Converted> {
     let sdr_input = !image.hdr;
     let (hdr, sdr) = made(options.output, sdr_input);
-    let image = scale_down(image, options);
+    let image = reshape(image, options)?;
     let levels = light_levels(&image);
     let encode = |write: &dyn Fn(&mut Vec<u8>) -> Result<()>| {
         let mut out = Vec::new();
@@ -890,15 +906,20 @@ pub fn convert_image(image: ScRgbImage, options: &ConvertOptions) -> Result<Conv
     })
 }
 
-/// `image` scaled down to [`ConvertOptions::max_height`], if it is taller.
-fn scale_down(image: ScRgbImage, options: &ConvertOptions) -> ScRgbImage {
-    match options.max_height {
+/// `image` cut to [`ConvertOptions::crop`], then scaled down to
+/// [`ConvertOptions::max_height`] if it is taller.
+fn reshape(image: ScRgbImage, options: &ConvertOptions) -> Result<ScRgbImage> {
+    let image = match options.crop {
+        Some(area) => crop::crop(&image, area.within(image.width, image.height)?),
+        None => image,
+    };
+    Ok(match options.max_height {
         Some(max_height) => {
             let (width, height) = resize::fit_height(image.width, image.height, max_height);
             resize::resize(&image, width, height)
         }
         None => image,
-    }
+    })
 }
 
 /// The formats made for an image: an SDR original gets the SDR image in
@@ -1010,7 +1031,7 @@ fn convert(
             return Ok((outputs, None));
         }
     }
-    let image = scale_down(image, options);
+    let image = reshape(image, options)?;
     let levels = light_levels(&image);
     outputs.black = is_black(&levels);
     for path in [&outputs.hdr, &outputs.sdr].into_iter().flatten() {
@@ -1115,6 +1136,49 @@ mod tests {
         let options = ConvertOptions::default();
         assert!(convert_image(image(0.0), &options).unwrap().black);
         assert!(!convert_image(image(0.5), &options).unwrap().black);
+    }
+
+    #[test]
+    fn crops_keep_their_brightness() {
+        // 4×2, dark but for one 1000-nit pixel at (2, 1).
+        let mut pixels = vec![[0.05f32; 3]; 8];
+        pixels[6] = [1000.0 / SCRGB_WHITE_NITS; 3];
+        let image = ScRgbImage {
+            hdr: true,
+            ..ScRgbImage::new(4, 2, pixels)
+        };
+        let options = ConvertOptions {
+            crop: Some(Crop {
+                x: 1,
+                y: 1,
+                width: 2,
+                height: 1,
+            }),
+            ..ConvertOptions::default()
+        };
+        let png = convert_image(image.clone(), &options).unwrap().hdr.unwrap();
+        let back = input::decode(&png, &InputOptions::default()).unwrap();
+        assert_eq!((back.width, back.height), (2, 1));
+        let nits = back.pixels[1][1] * SCRGB_WHITE_NITS;
+        assert!((nits - 1000.0).abs() < 15.0, "{nits}");
+
+        let outside = ConvertOptions {
+            crop: Some(Crop {
+                x: 4,
+                y: 0,
+                width: 1,
+                height: 1,
+            }),
+            ..ConvertOptions::default()
+        };
+        assert!(matches!(
+            convert_image(image, &outside),
+            Err(Error::Crop(crop::CropError::Outside(4, 2)))
+        ));
+        assert_eq!(
+            output_paths(Path::new("dir/shot_hdr.png"), &options).hdr,
+            Some(PathBuf::from("dir/shot_crop_hdr.png"))
+        );
     }
 
     #[test]

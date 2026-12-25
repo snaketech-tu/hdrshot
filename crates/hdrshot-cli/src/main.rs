@@ -9,7 +9,7 @@ use std::process::ExitCode;
 
 use clap::{CommandFactory, FromArgMatches, Parser};
 use hdrshot_core::{
-    AvifOptions, ConvertOptions, Existing, HdrFormat, InputOptions, Naming, Output, Outputs,
+    AvifOptions, ConvertOptions, Crop, Existing, HdrFormat, InputOptions, Naming, Output, Outputs,
     PngOptions, Precision, SdrFormat, SdrOptions, capture,
 };
 use rayon::prelude::*;
@@ -189,6 +189,16 @@ struct Args {
     /// kept.
     #[arg(long, value_name = "PIXELS")]
     max_height: Option<u32>,
+
+    /// Keep only this part of each image: X,Y,WIDTH,HEIGHT in pixels from
+    /// the top left corner, e.g. 100,50,1920,1080 (--info gives an image's
+    /// size). An area reaching past an edge stops at it. The result stays
+    /// HDR, as bright as the original, and is saved with _crop in its name,
+    /// e.g. shot_crop_hdr.png, so the full image is never replaced.
+    #[arg(long, value_name = "X,Y,W,H", conflicts_with_all = [
+        "watch", "capture", "shortcuts", "trash_originals", "view", "info",
+    ])]
+    crop: Option<Crop>,
 
     /// Move each input to the Recycle Bin (Trash on macOS and Linux) once
     /// all of its outputs are written. Inputs that failed, or whose outputs
@@ -530,6 +540,7 @@ impl Args {
                 peak_nits: self.sdr_peak,
             },
             max_height: self.max_height,
+            crop: self.crop,
             existing: match (self.overwrite, self.keep_both) {
                 (true, _) => Existing::Replace,
                 (false, true) => Existing::KeepBoth,
@@ -832,6 +843,31 @@ mod tests {
             "add {missing:?} to docs/feature-parity.md, with the desktop app's \
              counterpart (the rule is in CONTRIBUTING.md)"
         );
+    }
+
+    #[test]
+    fn crop_takes_an_area_and_names_the_outputs() {
+        let args = Args::try_parse_from(["hdrshot", "--crop", "10,20,300,200", "a.jxr"]).unwrap();
+        let options = args.convert_options();
+        let area = Crop {
+            x: 10,
+            y: 20,
+            width: 300,
+            height: 200,
+        };
+        assert_eq!(options.crop, Some(area));
+        let outputs = hdrshot_core::output_paths(std::path::Path::new("a.jxr"), &options);
+        assert_eq!(outputs.hdr, Some(PathBuf::from("a_crop_hdr.png")));
+        for bad in ["10,20,300", "10,20,0,200", "x"] {
+            assert!(
+                Args::try_parse_from(["hdrshot", "--crop", bad, "a.jxr"]).is_err(),
+                "{bad}"
+            );
+        }
+        for other in ["--trash-originals", "--view", "--info"] {
+            let args = ["hdrshot", "--crop", "0,0,1,1", other, "a.jxr"];
+            assert!(Args::try_parse_from(args).is_err(), "{other}");
+        }
     }
 
     #[test]

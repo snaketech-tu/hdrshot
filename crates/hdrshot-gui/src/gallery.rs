@@ -799,6 +799,8 @@ enum ShotAction {
     Open(PathBuf),
     ShowInFolder(PathBuf),
     Convert(PathBuf),
+    /// Open the crop view on this file.
+    Crop(PathBuf),
     /// Move these files of a screenshot to the Recycle Bin.
     Trash(Vec<PathBuf>),
 }
@@ -953,6 +955,7 @@ impl App {
         if theme::segmented(ui, &mut view, &options) {
             self.settings.view = view;
             self.viewer = None;
+            self.cropper = None;
         }
     }
 
@@ -1179,6 +1182,13 @@ impl App {
             ShotAction::ShowInFolder(path) => self.show_file_in_folder(&path, ctx),
             ShotAction::CopyFile(path) => self.copy_saved(path, ctx),
             ShotAction::Convert(path) => self.convert_shot(path, ctx),
+            ShotAction::Crop(path) => {
+                let options = ConvertOptions {
+                    existing: Existing::KeepBoth,
+                    ..self.shot_options()
+                };
+                self.open_cropper(path, options, ctx);
+            }
             ShotAction::Trash(files) => self.trash_shot(files, ctx),
         }
     }
@@ -1624,6 +1634,15 @@ fn shot_menu(ui: &mut egui::Ui, shot: &Shot, place: usize) -> Option<ShotAction>
     }
     if ui.button("View").clicked() {
         action = Some(ShotAction::View(place));
+    }
+    if ui
+        .button("Crop")
+        .on_hover_text(crate::crop::CROP_HINT)
+        .clicked()
+    {
+        // From the JPEG XR if it was kept, so nothing is lost.
+        let path = shot.original.clone().unwrap_or_else(|| shot.image.clone());
+        action = Some(ShotAction::Crop(path));
     }
     ui.separator();
     if ui.button("Show in folder").clicked() {

@@ -4,6 +4,8 @@
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 
+use hdrshot_core::Outputs;
+
 use crate::convert::Copied;
 use crate::tray::TrayEvent;
 use crate::update_ui::UpdateMessage;
@@ -18,6 +20,8 @@ pub enum AppEvent {
     Convert(PathBuf),
     /// A clipboard copy finished.
     Copied(Copied),
+    /// Saving a cropped image finished: what it saved, or why it failed.
+    Cropped(Result<Outputs, String>),
     Update(UpdateMessage),
     #[cfg_attr(not(windows), allow(dead_code, reason = "the tray is Windows-only"))]
     Tray(TrayEvent),
