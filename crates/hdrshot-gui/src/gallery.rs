@@ -804,10 +804,18 @@ enum ShotAction {
 }
 
 /// A line of the grid: a day's heading or a row of tiles, as a range of
-/// places in the grid.
+/// places in the grid. When all of a day's screenshots are of one game, its
+/// heading names the game and its tiles show only the time.
 enum Line {
-    Heading(Option<(u16, u8, u8)>),
-    Tiles(std::ops::Range<usize>),
+    Heading(Option<(u16, u8, u8)>, Option<String>),
+    Tiles(std::ops::Range<usize>, Caption),
+}
+
+/// What a tile's caption shows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Caption {
+    GameAndTime,
+    Time,
 }
 
 impl App {
@@ -1096,8 +1104,8 @@ impl App {
                 let size = TileSize::for_width(ui.available_width());
                 let lines = lines(gallery, size.columns);
                 let height = |line: &Line| match line {
-                    Line::Heading(_) => HEADING_HEIGHT,
-                    Line::Tiles(_) => size.height + GAP,
+                    Line::Heading(..) => HEADING_HEIGHT,
+                    Line::Tiles(..) => size.height + GAP,
                 };
                 ui.set_height(lines.iter().map(height).sum());
                 let origin = ui.max_rect().min;
@@ -1113,14 +1121,17 @@ impl App {
                     let in_sight = y >= viewport.top() && top <= viewport.bottom();
                     let at = origin + Vec2::new(0.0, top);
                     match line {
-                        Line::Heading(day) if in_sight => day_heading_ui(ui, at, *day),
-                        Line::Heading(_) => {}
-                        Line::Tiles(places) => {
+                        Line::Heading(day, game) if in_sight => {
+                            day_heading_ui(ui, at, *day, game.as_deref());
+                        }
+                        Line::Heading(..) => {}
+                        Line::Tiles(places, caption) => {
                             let row = TileRow {
                                 at,
                                 size,
                                 in_sight,
                                 copy_kind,
+                                caption: *caption,
                             };
                             row.show(ui, gallery, places.clone(), &mut visit);
                         }
@@ -1296,16 +1307,30 @@ fn lines(gallery: &Gallery, columns: usize) -> Vec<Line> {
         while end < gallery.len() && day(end) == today {
             end += 1;
         }
-        lines.push(Line::Heading(today));
+        let game =
+            shared_game((start..end).filter_map(|p| gallery.shot(p).map(|s| s.game.as_str())));
+        let caption = if game.is_some() {
+            Caption::Time
+        } else {
+            Caption::GameAndTime
+        };
+        lines.push(Line::Heading(today, game.map(str::to_owned)));
         let mut row = start;
         while row < end {
             let next = (row + columns).min(end);
-            lines.push(Line::Tiles(row..next));
+            lines.push(Line::Tiles(row..next, caption));
             row = next;
         }
         start = end;
     }
     lines
+}
+
+/// The game all of `games` are of, if they are all of the same one (and
+/// it has a name).
+fn shared_game<'a>(mut games: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let first = games.next().filter(|g| !g.is_empty())?;
+    games.all(|g| g == first).then_some(first)
 }
 
 /// A large icon with a title and a line under it, centered, for an empty
@@ -1362,6 +1387,7 @@ struct TileRow {
     /// Drawn only if so; otherwise its thumbnails are only loaded ahead.
     in_sight: bool,
     copy_kind: CopyKind,
+    caption: Caption,
 }
 
 impl TileRow {
@@ -1394,7 +1420,7 @@ impl TileRow {
                 self.at + Vec2::new(x, 0.0),
                 Vec2::new(self.size.width, self.size.height),
             );
-            if let Some(done) = tile(ui, rect, shot, place, thumb, self.copy_kind) {
+            if let Some(done) = tile(ui, rect, shot, place, thumb, self.copy_kind, self.caption) {
                 visit.action = Some(done);
             }
         }
@@ -1403,8 +1429,11 @@ impl TileRow {
 
 /// A day's heading over its tiles, its baseline near the bottom of the
 /// line at `at`.
-fn day_heading_ui(ui: &egui::Ui, at: egui::Pos2, day: Option<(u16, u8, u8)>) {
-    let text = day.map_or_else(|| "Other".to_owned(), day_heading);
+fn day_heading_ui(ui: &egui::Ui, at: egui::Pos2, day: Option<(u16, u8, u8)>, game: Option<&str>) {
+    let mut text = day.map_or_else(|| "Other".to_owned(), day_heading);
+    if let Some(game) = game {
+        text = format!("{text} \u{00b7} {game}");
+    }
     ui.painter().text(
         at + Vec2::new(2.0, HEADING_HEIGHT - 9.0),
         egui::Align2::LEFT_BOTTOM,
@@ -1424,6 +1453,7 @@ fn tile(
     place: usize,
     thumb: Option<&Thumbnail>,
     copy_kind: CopyKind,
+    caption: Caption,
 ) -> Option<ShotAction> {
     let response = ui
         .interact(
@@ -1453,11 +1483,11 @@ fn tile(
     let thumb_height = rect.height() - CAPTION_HEIGHT;
     let thumb_rect = egui::Rect::from_min_size(rect.min, Vec2::new(rect.width(), thumb_height));
     thumbnail_ui(ui, thumb_rect, thumb);
-    let caption = egui::Rect::from_min_max(
+    let caption_rect = egui::Rect::from_min_max(
         egui::pos2(rect.left() + 8.0, thumb_rect.bottom()),
         egui::pos2(rect.right() - 8.0, rect.bottom()),
     );
-    caption_ui(ui, caption, shot);
+    caption_ui(ui, caption_rect, shot, caption);
 
     let mut action = response.clicked().then_some(ShotAction::View(place));
     // Also while the Copy menu is open, so it stays while the pointer
@@ -1504,13 +1534,24 @@ fn thumbnail_ui(ui: &egui::Ui, rect: egui::Rect, thumb: Option<&Thumbnail>) {
     }
 }
 
-/// The game on the left of a tile's `caption`, the time on the right.
-fn caption_ui(ui: &egui::Ui, caption: egui::Rect, shot: &Shot) {
+/// The game on the left of a tile's `rect`, the time on the right; or only
+/// the time, on the left, when the day's heading names the game.
+fn caption_ui(ui: &egui::Ui, rect: egui::Rect, shot: &Shot, caption: Caption) {
     let visuals = ui.visuals();
     let time = shot
         .taken
         .map_or_default(|t| format!("{:02}:{:02}", t.hour, t.minute));
     let painter = ui.painter();
+    if caption == Caption::Time {
+        let time =
+            painter.layout_no_wrap(time, egui::FontId::proportional(13.0), visuals.text_color());
+        painter.galley(
+            egui::pos2(rect.left(), rect.center().y - time.size().y / 2.0),
+            time,
+            visuals.text_color(),
+        );
+        return;
+    }
     let time = painter.layout_no_wrap(
         time,
         egui::FontId::proportional(12.0),
@@ -1521,19 +1562,18 @@ fn caption_ui(ui: &egui::Ui, caption: egui::Rect, shot: &Shot) {
         egui::FontId::proportional(13.0),
         visuals.text_color(),
     );
-    job.wrap = egui::text::TextWrapping::truncate_at_width(
-        (caption.width() - time.size().x - 8.0).max(10.0),
-    );
+    job.wrap =
+        egui::text::TextWrapping::truncate_at_width((rect.width() - time.size().x - 8.0).max(10.0));
     let game = painter.layout_job(job);
     painter.galley(
-        egui::pos2(caption.left(), caption.center().y - game.size().y / 2.0),
+        egui::pos2(rect.left(), rect.center().y - game.size().y / 2.0),
         game,
         visuals.text_color(),
     );
     painter.galley(
         egui::pos2(
-            caption.right() - time.size().x,
-            caption.center().y - time.size().y / 2.0,
+            rect.right() - time.size().x,
+            rect.center().y - time.size().y / 2.0,
         ),
         time,
         visuals.weak_text_color(),
@@ -1859,6 +1899,15 @@ mod tests {
     }
 
     #[test]
+    fn one_game_a_day_goes_in_the_heading() {
+        assert_eq!(shared_game(["Game", "Game"].into_iter()), Some("Game"));
+        assert_eq!(shared_game(["Game", "Other"].into_iter()), None);
+        // Shots of no window in particular have no game to name.
+        assert_eq!(shared_game(["", ""].into_iter()), None);
+        assert_eq!(shared_game(std::iter::empty()), None);
+    }
+
+    #[test]
     fn days_have_headings() {
         assert_eq!(day_heading((2026, 11, 28)), "Saturday, 28 November 2026");
         assert_eq!(day_heading((2024, 2, 29)), "Thursday, 29 February 2024");
@@ -2178,10 +2227,16 @@ mod tests {
             [("Old Game".to_owned(), 1), ("Some Game".to_owned(), 2)]
         );
         let lines = lines(&gallery, 1);
-        assert!(matches!(lines[0], Line::Heading(Some((2026, 11, 28)))));
-        assert!(matches!(&lines[1], Line::Tiles(r) if *r == (0..1)));
-        assert!(matches!(&lines[2], Line::Tiles(r) if *r == (1..2)));
-        assert!(matches!(lines[3], Line::Heading(Some((2026, 11, 27)))));
+        // Each day has one game: the heading names it, the tiles only the
+        // time.
+        assert!(
+            matches!(&lines[0], Line::Heading(Some((2026, 11, 28)), Some(g)) if g == "Some Game")
+        );
+        assert!(matches!(&lines[1], Line::Tiles(r, Caption::Time) if *r == (0..1)));
+        assert!(matches!(&lines[2], Line::Tiles(r, Caption::Time) if *r == (1..2)));
+        assert!(
+            matches!(&lines[3], Line::Heading(Some((2026, 11, 27)), Some(g)) if g == "Old Game")
+        );
         assert_eq!(lines.len(), 5);
 
         gallery.filter = Some("Some Game".into());
