@@ -305,11 +305,12 @@ impl App {
         // bottom instead of drawing over what is below.
         let painter = &painter.with_clip_rect(rect);
         let tags = FormatTags::new(painter, visuals, rect.width());
-        let room_above = (rect.height() / 2.0 - 16.0 - 84.0).max(0.0);
+        // The icon's top is 76 above `center` and stays 4 inside the outline.
+        let lowest_center = rect.top() + 76.0 + 4.0;
+        let room_above = (rect.center().y - 16.0 - lowest_center).max(0.0);
         let shift = (tags.extra_height() / 2.0).min(room_above);
         let mut center = rect.center() - Vec2::new(0.0, 16.0 + shift);
-        // The icon's top (76 above `center`) stays inside the outline.
-        center.y = center.y.max(rect.top() + 80.0);
+        center.y = center.y.max(lowest_center);
         let circle = center - Vec2::new(0.0, 46.0);
         painter.circle_filled(
             circle,

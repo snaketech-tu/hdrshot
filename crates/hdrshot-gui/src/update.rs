@@ -92,7 +92,8 @@ struct ApiAsset {
 fn agent() -> ureq::Agent {
     // ring does the TLS cryptography (see Cargo.toml), given to this agent
     // rather than installed for the whole process.
-    #[expect(
+    // `allow`, not `expect`: a rustls update may lift the deprecation.
+    #[allow(
         deprecated,
         reason = "ring lacks post-quantum key exchange, which update checks don't need"
     )]
