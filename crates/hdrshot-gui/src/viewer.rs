@@ -368,7 +368,7 @@ impl Viewer {
     fn picture_ui(&self, ui: &mut egui::Ui, area: egui::Rect) {
         let shown = self.image.as_ref().or(self.placeholder.as_ref());
         if let Some(texture) = shown {
-            let [w, h] = texture.size();
+            let [w, h] = texture.resolution();
             let size = Vec2::new(w as f32, h as f32);
             // The large image at most at its own size in pixels,
             // the small one enlarged to fill.

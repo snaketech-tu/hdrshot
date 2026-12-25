@@ -67,7 +67,7 @@ fn visuals(base: Visuals, p: &Palette) -> Visuals {
     v.window_fill = p.card;
     v.faint_bg_color = p.card;
     v.extreme_bg_color = p.extreme;
-    v.code_bg_color = p.inactive;
+    v.code.bg_color = p.inactive;
     v.window_stroke = Stroke::new(1.0, p.border);
     v.window_corner_radius = CornerRadius::same(12);
     v.menu_corner_radius = CornerRadius::same(10);
@@ -198,18 +198,40 @@ pub fn row_label(ui: &mut egui::Ui, text: &str) {
 
 /// A setting's control followed by an [`info_icon`] that explains it, the
 /// one way settings show their explanations: hovering the icon shows it,
-/// clicking it keeps it open. Returns the control's response.
-pub fn explained(
-    ui: &mut egui::Ui,
-    text: &str,
-    add: impl FnOnce(&mut egui::Ui) -> egui::Response,
-) -> egui::Response {
+/// clicking it keeps it open. The control's text wraps where the row is too
+/// narrow, leaving room for the icon, unless `ui` sets how text wraps: in
+/// a grid column other than the last, which is as wide as it was last frame,
+/// wrapping text would only get narrower. Returns what `add` returns.
+pub fn explained<R>(ui: &mut egui::Ui, text: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.horizontal(|ui| {
-        let response = add(ui);
+        let icon = info_icon_size(ui) + ui.spacing().item_spacing.x;
+        let inner = ui
+            .scope(|ui| {
+                ui.set_max_width(ui.available_width() - icon);
+                if !sizes_to_content(ui) {
+                    let wrap = &mut ui.style_mut().wrap_mode;
+                    wrap.get_or_insert(egui::TextWrapMode::Wrap);
+                }
+                add(ui)
+            })
+            .inner;
         info_icon(ui, text);
-        response
+        inner
     })
     .inner
+}
+
+/// Whether `ui` takes the size of what is put in it, so controls should
+/// take the room they want rather than fit the width left: in a sizing
+/// pass, which measures them, and in a menu (in the foreground), where
+/// the width left is only what the content took last frame.
+fn sizes_to_content(ui: &egui::Ui) -> bool {
+    ui.is_sizing_pass() || ui.layer_id().order == egui::Order::Foreground
+}
+
+/// How wide an [`info_icon`] is.
+pub fn info_icon_size(ui: &egui::Ui) -> f32 {
+    ui.spacing().interact_size.y.min(16.0)
 }
 
 /// A small "i" in a circle, drawn rather than taken from a font, that
@@ -221,7 +243,7 @@ pub fn explained(
 /// menu the icon sits in. It also counts as that menu's open submenu, so
 /// the click that closes the box leaves the menu open.
 pub fn info_icon(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    let size = ui.spacing().interact_size.y.min(16.0);
+    let size = info_icon_size(ui);
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     let popup_id = response.id.with("info");
     let mut open = ui.data(|d| d.get_temp::<bool>(popup_id).unwrap_or(false));
@@ -334,8 +356,10 @@ pub fn primary(ui: &egui::Ui, button: egui::Button<'static>) -> egui::Button<'st
     button.fill(accent(ui))
 }
 
-/// Room on each side of a segment's label.
+/// Room on each side of a segment's label, and the least it shrinks to
+/// where the segments don't fit.
 const SEGMENT_PAD: f32 = 12.0;
+const MIN_SEGMENT_PAD: f32 = 6.0;
 
 fn segment_galleys<'a>(
     ui: &egui::Ui,
@@ -350,12 +374,14 @@ fn segment_galleys<'a>(
         .collect()
 }
 
-fn segments_width(galleys: &[Arc<egui::Galley>]) -> f32 {
-    galleys
-        .iter()
-        .map(|g| g.size().x + 2.0 * SEGMENT_PAD)
-        .sum::<f32>()
-        + 4.0
+fn segments_width(galleys: &[Arc<egui::Galley>], pad: f32) -> f32 {
+    galleys.iter().map(|g| g.size().x + 2.0 * pad).sum::<f32>() + 4.0
+}
+
+/// The room on each side of the labels that fits the segments in `width`.
+fn segment_pad(galleys: &[Arc<egui::Galley>], width: f32) -> f32 {
+    let room = width - segments_width(galleys, 0.0);
+    (room / (2.0 * galleys.len() as f32)).clamp(MIN_SEGMENT_PAD, SEGMENT_PAD)
 }
 
 /// How wide [`segmented`] is with these labels.
@@ -379,7 +405,7 @@ pub fn dropdown<T: PartialEq + Copy>(
 }
 
 pub fn segmented_width<'a>(ui: &egui::Ui, labels: impl IntoIterator<Item = &'a str>) -> f32 {
-    segments_width(&segment_galleys(ui, labels.into_iter()))
+    segments_width(&segment_galleys(ui, labels.into_iter()), SEGMENT_PAD)
 }
 
 /// One of several choices, shown as a row of joined segments with the
@@ -390,8 +416,12 @@ pub fn segmented<T: PartialEq + Copy>(
     options: &[(T, &str, &str)],
 ) -> bool {
     let galleys = segment_galleys(ui, options.iter().map(|(_, label, _)| *label));
-    let width = segments_width(&galleys);
-    let pad = SEGMENT_PAD;
+    let pad = if sizes_to_content(ui) {
+        SEGMENT_PAD
+    } else {
+        segment_pad(&galleys, ui.available_width())
+    };
+    let width = segments_width(&galleys, pad);
     let base_id = ui.next_auto_id();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, ROW_HEIGHT), Sense::hover());
     let enabled = ui.is_enabled();

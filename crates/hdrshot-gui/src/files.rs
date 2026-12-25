@@ -824,7 +824,7 @@ pub(crate) fn thumb_ui(ui: &mut egui::Ui, thumb: &Thumb, shown: Option<&Shown>) 
         }
         return response;
     };
-    let [w, h] = texture.size();
+    let [w, h] = texture.resolution();
     let uv = cover_uv(w as f32 / h.max(1) as f32, box_size.x / box_size.y);
     egui::Image::new((texture.id(), box_size))
         .uv(uv)
@@ -834,7 +834,7 @@ pub(crate) fn thumb_ui(ui: &mut egui::Ui, thumb: &Thumb, shown: Option<&Shown>) 
     if let Some(shown) = shown {
         response.clone().on_hover_ui(|ui| {
             let show = |ui: &mut egui::Ui, texture: &egui::TextureHandle| {
-                let [w, h] = texture.size();
+                let [w, h] = texture.resolution();
                 ui.image((texture.id(), Vec2::new(w as f32, h as f32)));
             };
             match &shown.tuned {
