@@ -214,7 +214,7 @@ impl App {
                 ""
             }
         );
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add_enabled(
                 s.watch_dir.is_some(),
                 theme::checkbox_widget(&mut s.watch, "Convert new images saved in"),
@@ -224,10 +224,12 @@ impl App {
                 Some(dir) => dir.display().to_string(),
                 None => "Choose a folder…".to_owned(),
             };
+            // Room left for the explanation's icon after it, and for the
+            // padding the box adds around this width.
+            let width = ui.available_width() - 28.0 - 2.0 * ui.spacing().button_padding.x;
             egui::ComboBox::from_id_salt("watch folder")
                 .selected_text(label)
-                // Room left for the explanation's icon after it.
-                .width((ui.available_width() - 28.0).clamp(80.0, 300.0))
+                .width(width.clamp(80.0, 300.0))
                 .truncate()
                 .show_ui(ui, |ui| {
                     for folder in capture_folders() {

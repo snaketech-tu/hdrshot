@@ -334,8 +334,10 @@ pub fn primary(ui: &egui::Ui, button: egui::Button<'static>) -> egui::Button<'st
     button.fill(accent(ui))
 }
 
-/// Room on each side of a segment's label.
+/// Room on each side of a segment's label, and the least it shrinks to
+/// where the segments don't fit.
 const SEGMENT_PAD: f32 = 12.0;
+const MIN_SEGMENT_PAD: f32 = 6.0;
 
 fn segment_galleys<'a>(
     ui: &egui::Ui,
@@ -350,12 +352,14 @@ fn segment_galleys<'a>(
         .collect()
 }
 
-fn segments_width(galleys: &[Arc<egui::Galley>]) -> f32 {
-    galleys
-        .iter()
-        .map(|g| g.size().x + 2.0 * SEGMENT_PAD)
-        .sum::<f32>()
-        + 4.0
+fn segments_width(galleys: &[Arc<egui::Galley>], pad: f32) -> f32 {
+    galleys.iter().map(|g| g.size().x + 2.0 * pad).sum::<f32>() + 4.0
+}
+
+/// The room on each side of the labels that fits the segments in `width`.
+fn segment_pad(galleys: &[Arc<egui::Galley>], width: f32) -> f32 {
+    let room = width - segments_width(galleys, 0.0);
+    (room / (2.0 * galleys.len() as f32)).clamp(MIN_SEGMENT_PAD, SEGMENT_PAD)
 }
 
 /// How wide [`segmented`] is with these labels.
@@ -379,7 +383,7 @@ pub fn dropdown<T: PartialEq + Copy>(
 }
 
 pub fn segmented_width<'a>(ui: &egui::Ui, labels: impl IntoIterator<Item = &'a str>) -> f32 {
-    segments_width(&segment_galleys(ui, labels.into_iter()))
+    segments_width(&segment_galleys(ui, labels.into_iter()), SEGMENT_PAD)
 }
 
 /// One of several choices, shown as a row of joined segments with the
@@ -390,8 +394,8 @@ pub fn segmented<T: PartialEq + Copy>(
     options: &[(T, &str, &str)],
 ) -> bool {
     let galleys = segment_galleys(ui, options.iter().map(|(_, label, _)| *label));
-    let width = segments_width(&galleys);
-    let pad = SEGMENT_PAD;
+    let pad = segment_pad(&galleys, ui.available_width());
+    let width = segments_width(&galleys, pad);
     let base_id = ui.next_auto_id();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, ROW_HEIGHT), Sense::hover());
     let enabled = ui.is_enabled();

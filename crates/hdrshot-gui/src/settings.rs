@@ -300,7 +300,7 @@ impl App {
         }
 
         theme::row_label(ui, "Feedback");
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .hyperlink_to("Report a problem", report_url())
                 .on_hover_text(
@@ -686,7 +686,7 @@ impl App {
             theme::checkbox(
                 ui,
                 &mut self.settings.trash_originals,
-                format!("Replace the original (it goes to the {RECYCLE_BIN})"),
+                format!("Move the original to the {RECYCLE_BIN}"),
             )
         });
         ui.end_row();
