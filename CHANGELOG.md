@@ -2,6 +2,36 @@
 
 ## [Unreleased]
 
+### Added
+
+- Native ARM64 builds for Windows on Arm and Linux on Arm, of both the
+  desktop app and the command line: `hdrshot-arm64.exe`,
+  `hdrshot-cli-arm64.exe`, `hdrshot-gui-linux-arm64.tar.gz` and
+  `hdrshot-cli-linux-arm64.tar.gz`. **Check for updates** in an ARM64 build
+  installs the ARM64 download; x64 builds keep getting the x64 one, also
+  when Windows 11 on Arm runs them under emulation: download the ARM64
+  build once to switch.
+
+### Changed
+
+- The browser version no longer shows the desktop app notice on phones,
+  so the converter is the first thing on the page. The header and the end
+  of the page still link to the desktop app.
+- Dependencies updated: jxr 0.5.3, zune-jpegxl 0.5.5 (JPEG XL output),
+  zune-jpeg 0.5.19, serde 1.0.230 (1.0.229 was yanked), ureq 3.6, notify
+  9.0.1, trash 5.4.2, wasm-bindgen 0.2.131 and others. Update checks
+  keep using ring for HTTPS, where ureq 3.6 would switch to aws-lc-rs.
+- The GitHub Actions in hdrshot's own workflows are pinned to commit
+  hashes.
+
+### Fixed
+
+- The empty window's drop area listed only the input formats that fit on
+  one line, so at the default window size JPEG XL and HDR PNG were
+  missing. The formats now wrap onto a second line.
+- On the Settings page, the scroll bar no longer draws over the right
+  edge of the cards.
+
 ## [2.10.1] - 2026-12-11
 
 ### Added

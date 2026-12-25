@@ -5,8 +5,10 @@
 //! 16 with [`Precision::Full`]). Encoding uses `zune-jpegxl`,
 //! a pure-Rust lossless (modular) encoder.
 //!
-//! `zune-jpegxl` writes a fixed image header: 8- or 16-bit samples and no
-//! tone-mapping metadata. This module replaces that header with its own,
+//! `zune-jpegxl` writes 8- or 16-bit samples and, as long as the encoder
+//! options set no intensity target (they don't here; the header check
+//! below expects that), no tone-mapping metadata. This module replaces
+//! that image header with its own,
 //! which declares the real sample depth, so 10-bit samples aren't stored
 //! as 16-bit ones, and PQ's 10,000-nit intensity target, as `libjxl` writes
 //! for PQ images (so decoders don't rescale PQ linear light or treat

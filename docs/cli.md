@@ -5,7 +5,7 @@ app, with the same defaults, and on Windows takes the same HDR screenshots.
 Every app setting has an option here; [feature-parity.md](feature-parity.md)
 pairs them up. Download it from the
 [latest release](https://github.com/snaketech-tu/hdrshot/releases/latest)
-(`hdrshot-cli.exe` on Windows), or install it with Scoop or Cargo as
+(`hdrshot-cli.exe` on Windows, `hdrshot-cli-arm64.exe` on Windows on Arm), or install it with Scoop or Cargo as
 described in the [README](../README.md#download).
 
 ## Usage
