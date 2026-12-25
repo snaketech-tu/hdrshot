@@ -18,7 +18,9 @@
   it with a frame to drag, with **Free**, **Original**, **16:9**, **4:3**
   and **1:1** shapes; **Save** writes the part in the frame, in the output
   format, with `_crop` in its name (`shot_crop_hdr.png`), as bright as the
-  original. On the command line: `--crop X,Y,WIDTH,HEIGHT`.
+  original. On the command line: `--crop X,Y,WIDTH,HEIGHT`. SDR PNG and
+  JPEG files, such as screenshots taken with HDR off, can be cropped too:
+  their crop is an SDR image with the same pixels (`shot_crop_sdr.png`).
 - A Microsoft Store package (MSIX) for x64 and ARM64, built by the release
   workflow. Store copies are updated by the Store: they skip hdrshot's own
   update check, and **Check for updates** opens the Store's downloads page.
@@ -47,6 +49,9 @@
 
 ### Fixed
 
+- SDR JPEG XR files, such as Game Bar screenshots taken with HDR off,
+  keep their pixels as they are: **SDR white** and **SDR peak** are for
+  turning HDR into SDR, and no longer make them darker.
 - The empty window's drop area listed only the input formats that fit on
   one line, so at the default window size JPEG XL and HDR PNG were
   missing. The formats now wrap onto a second line.

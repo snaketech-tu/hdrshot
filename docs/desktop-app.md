@@ -187,7 +187,10 @@ peak brightness metadata describes the part kept. The file is named with
 than replacing an earlier crop. A screenshot is cropped from its JPEG XR
 original when it was kept, and with the default file names its crops show
 in the Screenshots tab with the screenshot's date. The Size choice for
-converting doesn't apply: a crop keeps the pixels in the frame. Esc closes the view without saving.
+converting doesn't apply: a crop keeps the pixels in the frame. SDR PNG
+and JPEG files, such as screenshots taken with HDR off, can be cropped
+too: their crop is an SDR image with the same pixels, such as
+`shot_crop_sdr.png`. Esc closes the view without saving.
 
 ## Where each HDR format shows in HDR
 

@@ -196,6 +196,8 @@ struct Args {
     /// HDR, as bright as the original, and is saved with _crop in its name,
     /// e.g. shot_crop_hdr.png, so the full image is never replaced; an
     /// earlier crop is kept and the new one numbered, unless --overwrite.
+    /// SDR PNG and JPEG files can be cropped too: their crop is an SDR
+    /// image with the same pixels, e.g. photo_crop_sdr.png.
     #[arg(long, value_name = "X,Y,W,H", conflicts_with_all = [
         "watch", "capture", "shortcuts", "trash_originals", "view", "info",
     ])]

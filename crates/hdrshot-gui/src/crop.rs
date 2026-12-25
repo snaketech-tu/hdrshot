@@ -26,7 +26,8 @@ const LIGHT: Color32 = Color32::from_rgb(232, 234, 238);
 const DIM: Color32 = Color32::from_rgb(150, 155, 165);
 
 /// What Crop in the right-click menus does.
-pub(crate) const CROP_HINT: &str = "Keep part of the image, saved as a new image that stays HDR";
+pub(crate) const CROP_HINT: &str =
+    "Keep part of the image, saved as a new image that stays HDR (or SDR, for an SDR image)";
 
 /// The open crop view.
 pub(crate) struct Cropper {
@@ -178,10 +179,10 @@ impl App {
         };
         let (file, input, sdr) = (path.clone(), options.input, options.sdr);
         let ctx_ = ctx.clone();
-        // Decoded as converting does, so the frame is measured in the
-        // pixels that are cut.
+        // Decoded as saving the crop does (an SDR PNG or JPEG too), so the
+        // frame is measured in the pixels that are cut.
         std::thread::spawn(move || {
-            let loaded = hdrshot_core::input::read_image(&file, &input)
+            let loaded = hdrshot_core::input::read_to_show(&file, &input)
                 .map(|image| {
                     let preview = hdrshot_core::preview_image(&image, size.0, size.1);
                     Loaded {
