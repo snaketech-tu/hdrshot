@@ -193,5 +193,7 @@ mod tests {
         assert_eq!(cropped_stem("shot_hdr"), "shot_crop");
         assert_eq!(cropped_stem("shot_sdr"), "shot_crop");
         assert_eq!(cropped_stem("_hdr"), "_hdr_crop");
+        // Never the name of the crop itself, which would be replaced.
+        assert_eq!(cropped_stem("shot_crop_hdr"), "shot_crop_crop");
     }
 }

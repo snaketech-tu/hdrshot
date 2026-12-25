@@ -60,7 +60,14 @@ struct Drag {
     /// The frame and the pointer, in the image's pixels, when it began.
     frame: Rect,
     from: Pos2,
+    /// Whether the pointer has moved [`CLICK`] points from where it was
+    /// pressed: until then a new frame doesn't replace the old one.
+    moved: bool,
 }
+
+/// How far, in points, the pointer moves before a press outside the frame
+/// draws a new one, so a click there keeps it.
+const CLICK: f32 = 4.0;
 
 /// The part of the frame being dragged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -217,6 +224,7 @@ impl App {
 
     /// Says what saving a crop made, or why it failed.
     pub(crate) fn cropped(&mut self, result: Result<Outputs, String>, ctx: &egui::Context) {
+        let saved = result.is_ok();
         let message = match result {
             Ok(outputs) => {
                 let names: Vec<String> = [outputs.hdr, outputs.sdr]
@@ -237,6 +245,10 @@ impl App {
             }
             Err(e) => format!("Couldn't save the crop: {e}"),
         };
+        // A screenshot's crop shows in the Screenshots tab.
+        if saved {
+            self.rescan_gallery(ctx);
+        }
         self.show_toast(message, ctx);
     }
 
@@ -419,12 +431,16 @@ impl Cropper {
                 grip,
                 frame: picture.frame,
                 from: to_image(from),
+                moved: false,
             });
         }
-        if let Some(drag) = self.drag {
+        if let Some(drag) = &mut self.drag {
+            if let Some(to) = pointer {
+                drag.moved |= (to_image(to) - drag.from).length() * scale >= CLICK;
+            }
+            let drag = *drag;
             // A click outside the frame, without a drag, keeps it.
-            let waiting =
-                drag.grip == Grip::New && !ui.input(|i| i.pointer.is_decidedly_dragging());
+            let waiting = drag.grip == Grip::New && !drag.moved;
             if ui.input(|i| i.pointer.primary_down()) {
                 if let Some(to) = pointer.filter(|_| !waiting) {
                     let bounds = Rect::from_min_size(Pos2::ZERO, picture.size);
@@ -534,6 +550,12 @@ fn save(
     size: Vec2,
     options: ConvertOptions,
 ) -> hdrshot_core::Result<Outputs> {
+    // One at a time: two crops of one image saved together would both
+    // pick the same free name, and the second would replace the first.
+    static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = SAVING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let made = hdrshot_core::output_paths(path, &options);
     let source = match [made.hdr, made.sdr]
         .into_iter()
@@ -754,7 +776,17 @@ mod tests {
     }
 
     fn drag(grip: Grip, frame: Rect, from: Pos2, to: Pos2, ratio: Option<f32>) -> Rect {
-        dragged(Drag { grip, frame, from }, to, bounds(), ratio)
+        dragged(
+            Drag {
+                grip,
+                frame,
+                from,
+                moved: true,
+            },
+            to,
+            bounds(),
+            ratio,
+        )
     }
 
     #[test]

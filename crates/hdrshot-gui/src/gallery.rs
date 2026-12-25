@@ -116,18 +116,18 @@ pub(crate) struct Name<'a> {
 /// Reads a screenshot's file stem as `screenshot::file_stem` writes it.
 /// A stem without the time is all game.
 pub(crate) fn parse_stem(stem: &str) -> Name<'_> {
-    let (base, number) = stem
-        .strip_suffix(')')
-        .and_then(|s| s.rsplit_once(" ("))
-        .filter(|(_, n)| n.bytes().all(|b| b.is_ascii_digit()))
-        .and_then(|(base, n)| Some((base, n.parse().ok()?)))
-        .unwrap_or((stem, 1));
+    let (base, number) = without_number(stem);
     // A crop, such as "… 09-05-02_crop_hdr (2)", shows on its own with
     // the time of its screenshot.
-    let base = split_type(base)
-        .0
-        .strip_suffix(hdrshot_core::crop::CROP_ENDING)
-        .unwrap_or(base);
+    let mut uncropped = split_type(base).0;
+    while let Some(rest) = uncropped.strip_suffix(hdrshot_core::crop::CROP_ENDING) {
+        uncropped = rest;
+    }
+    let base = if uncropped.len() < split_type(base).0.len() {
+        uncropped
+    } else {
+        base
+    };
     // "YYYY-MM-DD HH-MM-SS"
     let len = 19;
     if let Some(at) = base.len().checked_sub(len)
@@ -342,8 +342,19 @@ fn is_crop(image: &Path) -> bool {
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or_default();
-    let ending = hdrshot_core::crop::CROP_ENDING;
-    split_type(stem).0.ends_with(ending) || stem.contains(&format!("{ending}_"))
+    split_type(without_number(stem).0)
+        .0
+        .ends_with(hdrshot_core::crop::CROP_ENDING)
+}
+
+/// `stem` without the number a second file of that name gets, as in
+/// `shot_hdr (2)`, and that number, 1 if none.
+fn without_number(stem: &str) -> (&str, u32) {
+    stem.strip_suffix(')')
+        .and_then(|s| s.rsplit_once(" ("))
+        .filter(|(_, n)| n.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|(base, n)| Some((base, n.parse().ok()?)))
+        .unwrap_or((stem, 1))
 }
 
 /// The name of the screenshot an image named `stem` was made from, and
@@ -1865,10 +1876,15 @@ mod tests {
         assert!(is_crop(Path::new("G 2026-11-28 09-05-02_crop_hdr (2).png")));
         assert!(is_crop(Path::new("G 2026-11-28 09-05-02_crop.png")));
         assert!(!is_crop(Path::new("G 2026-11-28 09-05-02_hdr.png")));
+        assert!(is_crop(Path::new("G 2026-11-28 09-05-02_crop (2).png")));
+        assert!(!is_crop(Path::new(
+            "Farm_crop_Sim 2026-11-28 09-05-02_hdr.png"
+        )));
         // Crops keep their screenshot's time.
         for crop in [
             "Some Game 2026-11-28 09-05-02_crop",
             "Some Game 2026-11-28 09-05-02_crop_hdr (2)",
+            "Some Game 2026-11-28 09-05-02_crop_crop",
         ] {
             let name = parse_stem(crop);
             assert_eq!(
