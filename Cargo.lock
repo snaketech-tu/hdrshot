@@ -1338,7 +1338,7 @@ dependencies = [
 
 [[package]]
 name = "hdrshot"
-version = "2.10.1"
+version = "2.11.0"
 dependencies = [
  "arboard",
  "clap",
@@ -1354,7 +1354,7 @@ dependencies = [
 
 [[package]]
 name = "hdrshot-core"
-version = "2.10.1"
+version = "2.11.0"
 dependencies = [
  "avif-serialize",
  "dispatch2",
@@ -1399,7 +1399,7 @@ dependencies = [
 
 [[package]]
 name = "hdrshot-gui"
-version = "2.10.1"
+version = "2.11.0"
 dependencies = [
  "arboard",
  "bytemuck",
@@ -1433,7 +1433,7 @@ dependencies = [
 
 [[package]]
 name = "hdrshot-web"
-version = "2.10.1"
+version = "2.11.0"
 dependencies = [
  "hdrshot-core",
  "wasm-bindgen",

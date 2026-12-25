@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.11.0] - 2026-12-26
+
 ### Added
 
 - Native ARM64 builds for Windows on Arm and Linux on Arm, of both the

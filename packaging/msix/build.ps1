@@ -10,7 +10,7 @@ nothing here is signed. Needs makeappx.exe and makepri.exe from the
 Windows SDK, which GitHub's Windows runners have.
 
 .EXAMPLE
-packaging/msix/build.ps1 -Version 2.10.1 -X64 out/x64 -Arm64 out/arm64 -Out store
+packaging/msix/build.ps1 -Version 2.11.0 -X64 out/x64 -Arm64 out/arm64 -Out store
 #>
 param(
     [Parameter(Mandatory)] [string] $Version,
