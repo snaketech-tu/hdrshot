@@ -28,7 +28,7 @@ pub(crate) fn packaged() -> bool {
     false
 }
 
-/// The package family name, e.g. `SnakeTech.hdrshot_8wekyb3d8bbwe`, when
+/// The package family name, e.g. `snake.tech.hdrshot_<hash>`, when
 /// running from a package.
 #[cfg(windows)]
 pub(crate) fn family_name() -> Option<&'static str> {

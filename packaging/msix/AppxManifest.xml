@@ -16,14 +16,14 @@
   IgnorableNamespaces="uap uap2 uap3 uap5 desktop desktop4 rescap">
 
   <Identity
-    Name="SnakeTech.hdrshot"
-    Publisher="CN=SnakeTech"
+    Name="snake.tech.hdrshot"
+    Publisher="CN=2AB6EDC7-4037-4A14-9525-5F8ACCFFFDED"
     Version="$VERSION$"
     ProcessorArchitecture="$ARCH$" />
 
   <Properties>
     <DisplayName>hdrshot</DisplayName>
-    <PublisherDisplayName>SnakeTech</PublisherDisplayName>
+    <PublisherDisplayName>snake.tech</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
     <Description>Take, convert and view HDR screenshots and images.</Description>
   </Properties>
