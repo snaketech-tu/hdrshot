@@ -11,6 +11,11 @@
 //! the defaults are set with `xdg-mime`. On macOS the app bundle declares
 //! the types it opens, and Finder's "Open With" and "Get Info" set the
 //! default, so there is nothing to do here.
+//!
+//! The Microsoft Store package declares all of this in its manifest
+//! instead, as Windows keeps a package's registry writes to itself: the
+//! types are registered as soon as it is installed, and the button only
+//! opens Settings to pick the defaults.
 
 /// Whether this platform supports setting the default from inside the app.
 pub const SUPPORTED: bool = cfg!(any(windows, all(unix, not(target_os = "macos"))));
@@ -95,12 +100,18 @@ mod imp {
     }
 
     fn opens(ext: &str) -> bool {
-        let ours = |id: &str| {
-            TYPES
-                .iter()
-                .any(|&(e, prog_id, ..)| e == ext && prog_id == id)
-        };
         let user = RegKey::predef(HKEY_CURRENT_USER);
+        let ours = |id: &str| match crate::msix::app_user_model_id() {
+            // A package's file types get generated ids, whose key names
+            // the app they belong to.
+            Some(aumid) => user
+                .open_subkey(format!(r"{CLASSES}\{id}\Application"))
+                .and_then(|k| k.get_value::<String, _>("AppUserModelID"))
+                .is_ok_and(|app| app == aumid),
+            None => TYPES
+                .iter()
+                .any(|&(e, prog_id, ..)| e == ext && prog_id == id),
+        };
         let choice = user
             .open_subkey(format!(
                 r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext}\UserChoice"
@@ -120,6 +131,9 @@ mod imp {
     /// was moved since. Only those: others, added in a later version, wait
     /// for the Settings button.
     pub fn refresh() {
+        if crate::msix::packaged() {
+            return;
+        }
         let user = RegKey::predef(HKEY_CURRENT_USER);
         let types = registered(|ext, prog_id| {
             user.open_subkey(format!(r"{CLASSES}\{ext}\OpenWithProgids"))
@@ -141,13 +155,19 @@ mod imp {
     }
 
     pub fn make_default() -> Result<Outcome, String> {
-        register(&TYPES, true).map_err(|e| format!("Could not register hdrshot: {e}"))?;
+        // A package registered the types when it was installed.
+        let page = if let Some(aumid) = crate::msix::app_user_model_id() {
+            format!("ms-settings:defaultapps?registeredAUMID={aumid}")
+        } else {
+            register(&TYPES, true).map_err(|e| format!("Could not register hdrshot: {e}"))?;
+            "ms-settings:defaultapps?registeredAppUser=hdrshot".to_owned()
+        };
         if is_default() {
             return Ok(Outcome::Done);
         }
         // Windows 11 opens hdrshot's own page; Windows 10 the general one.
         std::process::Command::new("explorer")
-            .arg("ms-settings:defaultapps?registeredAppUser=hdrshot")
+            .arg(page)
             .spawn()
             .map_err(|e| format!("Could not open Settings: {e}"))?;
         Ok(Outcome::Confirm)

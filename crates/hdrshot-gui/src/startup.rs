@@ -1,6 +1,6 @@
 //! Starting hdrshot in the tray when the user signs in to Windows, through
 //! the current user's `Run` key, where Task Manager's Startup apps lists it
-//! too.
+//! too. The Store package uses its startup task instead (see `msix`).
 
 /// Whether this platform can start hdrshot at sign-in.
 pub(crate) const SUPPORTED: bool = cfg!(windows);
@@ -20,7 +20,12 @@ pub(crate) const TRAY_FLAG: &str = "--tray";
 )]
 pub(crate) fn set(on: bool) -> Result<(), String> {
     #[cfg(windows)]
-    return imp::set(on).map_err(|e| format!("Couldn't change Start with Windows: {e}"));
+    return if crate::msix::packaged() {
+        crate::msix::set_startup_task(on)
+    } else {
+        imp::set(on).map_err(|e| e.to_string())
+    }
+    .map_err(|e| format!("Couldn't change Start with Windows: {e}"));
     #[cfg(not(windows))]
     Ok(())
 }
@@ -28,8 +33,11 @@ pub(crate) fn set(on: bool) -> Result<(), String> {
 /// Points the start at sign-in at this copy of hdrshot, which may have
 /// moved since, e.g. to a new version's folder.
 pub(crate) fn refresh() {
+    // A package's startup task always starts the installed version.
     #[cfg(windows)]
-    let _ = imp::write_command();
+    if !crate::msix::packaged() {
+        let _ = imp::write_command();
+    }
 }
 
 #[cfg(windows)]

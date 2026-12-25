@@ -15,6 +15,7 @@ mod icons;
 mod jobs;
 #[cfg(target_os = "macos")]
 mod macos;
+mod msix;
 mod previews;
 mod region;
 mod screenshot;
@@ -101,6 +102,12 @@ fn main() {
     if launch != single::Launch::Open {
         files.remove(0);
     }
+    // The Store package's start at sign-in passes no flag.
+    let launch = if launch == single::Launch::Open && msix::started_at_sign_in() {
+        single::Launch::Tray
+    } else {
+        launch
+    };
     let listener = match single::claim(&files, launch) {
         Some(single::Claim::HandedOff) => return,
         Some(single::Claim::First(listener)) => Some(listener),

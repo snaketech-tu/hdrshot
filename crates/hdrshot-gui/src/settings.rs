@@ -5,7 +5,7 @@ use super::{
     App, AvifOptions, COPY_FILE_HINT, ConvertOptions, Deserialize, Entry, Existing, HdrFormat,
     Naming, NamingError, Output, OutputKind, Page, Path, PathBuf, Precision, RECYCLE_BIN, RichText,
     SdrFormat, SdrOptions, Serialize, Vec2, View, assoc, discord_copy_hint, folder_name, icons,
-    output_kind, screenshot, theme, tray, watching, window,
+    msix, output_kind, screenshot, theme, tray, watching, window,
 };
 
 /// How many folders saved into before the save menu offers.
@@ -277,21 +277,24 @@ impl App {
         }
         ui.end_row();
 
-        theme::row_label(ui, "Updates");
-        theme::explained(
-            ui,
-            "When hdrshot starts, ask GitHub for its latest release at most once \
-             a week. If there is a newer one, the link at the bottom of the window \
-             offers it; nothing is downloaded until you choose Update.",
-            |ui| {
-                theme::checkbox(
-                    ui,
-                    &mut self.settings.update_check,
-                    "Check for updates once a week",
-                )
-            },
-        );
-        ui.end_row();
+        // The Store updates its copies itself.
+        if !msix::packaged() {
+            theme::row_label(ui, "Updates");
+            theme::explained(
+                ui,
+                "When hdrshot starts, ask GitHub for its latest release at most once \
+                 a week. If there is a newer one, the link at the bottom of the window \
+                 offers it; nothing is downloaded until you choose Update.",
+                |ui| {
+                    theme::checkbox(
+                        ui,
+                        &mut self.settings.update_check,
+                        "Check for updates once a week",
+                    )
+                },
+            );
+            ui.end_row();
+        }
 
         if assoc::SUPPORTED {
             theme::row_label(ui, "Files");

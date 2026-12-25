@@ -17,6 +17,13 @@
   and **1:1** shapes; **Save** writes the part in the frame, in the output
   format, with `_crop` in its name (`shot_crop_hdr.png`), as bright as the
   original. On the command line: `--crop X,Y,WIDTH,HEIGHT`.
+- A Microsoft Store package (MSIX) for x64 and ARM64, built by the release
+  workflow. Store copies are updated by the Store: they skip hdrshot's own
+  update check, and **Check for updates** opens the Store's downloads page.
+  Start with Windows uses the package's startup task, and the file types
+  and **Convert with hdrshot** come from the package, so they are set up
+  as soon as it is installed. Settings stay in `%APPDATA%\hdrshot`; the
+  command line is available as `hdrshot-cli` in any terminal.
 
 ### Changed
 
