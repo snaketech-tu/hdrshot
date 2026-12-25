@@ -9,7 +9,7 @@ use super::{
 };
 
 /// The input formats, named on the empty window's drop area.
-const FORMATS: [&str; 8] = [
+pub(crate) const FORMATS: [&str; 8] = [
     "JPEG XR",
     "HDR JPEG",
     "HEIC",

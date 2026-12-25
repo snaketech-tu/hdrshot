@@ -355,7 +355,9 @@ impl EguiSoftwareRender {
         {
             let input_mesh = match primitive {
                 egui::epaint::Primitive::Mesh(input_mesh) => input_mesh,
-                egui::epaint::Primitive::Callback(_) => {
+                // Clear cuts a hole for an embedded native view, which the app
+                // doesn't use.
+                egui::epaint::Primitive::Callback(_) | egui::epaint::Primitive::Clear(_) => {
                     continue;
                 }
             };
@@ -486,7 +488,10 @@ impl EguiSoftwareRender {
                 )| {
                     let input_mesh = match primitive {
                         egui::epaint::Primitive::Mesh(input_mesh) => input_mesh,
-                        egui::epaint::Primitive::Callback(_) => {
+                        // Clear cuts a hole for an embedded native view, which the app
+                        // doesn't use.
+                        egui::epaint::Primitive::Callback(_)
+                        | egui::epaint::Primitive::Clear(_) => {
                             return CacheUpdate::None;
                         }
                     };
@@ -698,11 +703,11 @@ impl EguiSoftwareRender {
                 }
                 let pixels = match &delta.image {
                     egui::ImageData::Color(image) => {
-                        assert_eq!(image.width() * image.height(), image.pixels.len());
-                        Cow::Borrowed(&image.pixels)
+                        assert_eq!(image.width() * image.height(), image.pixels().len());
+                        Cow::Borrowed(image.pixels())
                     }
                 };
-                let size = delta.image.size();
+                let size = delta.image.resolution();
                 if let Some(pos) = delta.pos {
                     if let Some(texture) = self.textures.get_mut(id) {
                         for y in 0..size[1] {

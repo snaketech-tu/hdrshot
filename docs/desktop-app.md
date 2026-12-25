@@ -77,8 +77,9 @@ new file in the watch folder.
   apart. Every JPEG XR file in the screenshot folder counts as a
   screenshot, also when you convert it again later; converted together
   with other files, the screenshots follow as a batch of their own once
-  the others are done. **Replace the original** never moves these JPEG XR
-  files to the Recycle Bin, as the gallery and converting again need them.
+  the others are done. **Move the original to the Recycle Bin** leaves
+  these JPEG XR files where they are, as the gallery and converting again
+  need them.
 - **What gets saved**, under the screenshot settings, shows the exact
   files a screenshot becomes and where its JPEG XR goes. After each
   screenshot is converted, its note names every file written, with type
@@ -277,8 +278,8 @@ preview's file details say whether a file carries HDR.
   to screenshots too and are remembered. HDR PNG and JPEG XL are lossless,
   so they have no quality setting; Ultra HDR JPEG has a fixed quality
   tuned for screenshots.
-- **Originals: Replace the original** moves each original to the Recycle
-  Bin (the Trash on macOS and Linux) once all of its files are saved, so
+- **Originals: Move the original to the Recycle Bin** moves each original
+  there (to the Trash on macOS and Linux) once all of its files are saved, so
   only the converted files are left in the folder and the original can
   still be restored. Images that fail, or whose files already existed, are
   kept, and so is everything when you stop a batch. hdrshot's own

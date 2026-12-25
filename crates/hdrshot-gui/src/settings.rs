@@ -189,7 +189,7 @@ impl App {
         // app for that, then converting files, then the app itself,
         // and settings few need last.
         ui.add_enabled_ui(!self.running(), |ui| {
-            if screenshot::SUPPORTED {
+            if screenshot::SUPPORTED || ALL_SECTIONS {
                 theme::section(ui, "Screenshots");
                 theme::card(ui, |ui| self.screenshot_ui(ui));
                 theme::subsection(ui, "Saving screenshots");
@@ -218,7 +218,7 @@ impl App {
             theme::section(ui, "Watch folder");
             theme::card(ui, |ui| self.watch_ui(ui));
         });
-        if hdrshot_core::view::AVAILABLE {
+        if hdrshot_core::view::AVAILABLE || ALL_SECTIONS {
             theme::section(ui, "Viewing");
             theme::card(ui, |ui| {
                 settings_grid(ui, "viewing", |ui| self.viewing_rows(ui));
@@ -228,7 +228,7 @@ impl App {
         theme::card(ui, |ui| {
             settings_grid(ui, "general", |ui| self.general_rows(ui));
         });
-        if tray::SUPPORTED {
+        if tray::SUPPORTED || ALL_SECTIONS {
             theme::subsection(ui, "Background");
             theme::card(ui, |ui| {
                 settings_grid(ui, "background", |ui| self.background_rows(ui));
@@ -303,7 +303,9 @@ impl App {
         }
 
         theme::row_label(ui, "Feedback");
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            // A link that doesn't fit goes on the next line whole.
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             if ui
                 .hyperlink_to("Report a problem", report_url())
                 .on_hover_text(
@@ -689,7 +691,7 @@ impl App {
             theme::checkbox(
                 ui,
                 &mut self.settings.trash_originals,
-                format!("Replace the original (it goes to the {RECYCLE_BIN})"),
+                format!("Move the original to the {RECYCLE_BIN}"),
             )
         });
         ui.end_row();
@@ -716,6 +718,8 @@ impl App {
             .num_columns(2)
             .spacing([12.0, 8.0])
             .show(ui, |ui| {
+                // The checkboxes are in the first column.
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                 ui.add_enabled_ui(hdr, |ui| {
                     theme::explained(
                         ui,
@@ -732,7 +736,12 @@ impl App {
                     "HDR brightness that becomes white in the SDR image. \
                      Lower makes the SDR picture brighter. At the default, 80, \
                      phone photos keep their own SDR white.",
-                    |ui| ui.label("SDR white"),
+                    // Lined up with the labels of the checkboxes around it.
+                    |ui| {
+                        let s = ui.spacing();
+                        ui.add_space(s.icon_width + s.icon_spacing);
+                        ui.label("SDR white")
+                    },
                 );
                 ui.horizontal(|ui| {
                     ui.add(nits(&mut t.sdr_white, 10.0));
@@ -1019,6 +1028,10 @@ pub(crate) fn sdr_format_choice(ui: &mut egui::Ui, format: &mut SdrFormat) {
         };
     }
 }
+
+/// Whether the Settings page also shows the sections of features this
+/// platform lacks, so the layout tests can check that they fit.
+const ALL_SECTIONS: bool = cfg!(test);
 
 const RESOLUTION_HINT: &str = "Scale images taller than this down to this height, keeping the \
      aspect ratio, so ultrawide images stay ultrawide. Smaller images are never scaled up. \

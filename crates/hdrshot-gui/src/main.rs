@@ -13,6 +13,8 @@ mod gallery;
 mod hdr_view;
 mod icons;
 mod jobs;
+#[cfg(all(test, target_os = "linux"))]
+mod layout_tests;
 #[cfg(target_os = "macos")]
 mod macos;
 mod msix;
@@ -308,8 +310,38 @@ impl App {
         theme::apply(ctx);
         theme::sync_motion(ctx);
         hdr_view::warm_up(hidden);
+        let mut app = Self::with(ctx, settings, events, inbox, hidden);
+        if assoc::SUPPORTED {
+            assoc::refresh();
+        }
+        if app.settings.start_with_windows {
+            startup::refresh();
+        }
+        if launch == single::Launch::Convert {
+            // To see them convert.
+            app.settings.view = View::Files;
+            app.waiting = files;
+        } else {
+            app.add_paths(files);
+        }
+        if app.settings.theme != ThemeChoice::System {
+            app.settings.theme.apply(ctx);
+        }
+        app.weekly_update_check();
+        app
+    }
+
+    /// The app with `settings` and nothing yet in it, before anything
+    /// outside it (the system, other threads, the disk) is touched.
+    fn with(
+        ctx: &egui::Context,
+        settings: Settings,
+        events: Events,
+        inbox: Receiver<AppEvent>,
+        hidden: bool,
+    ) -> Self {
         let logo = logo(ctx);
-        let mut app = Self {
+        Self {
             settings,
             tuning: Tuning::default(),
             max_height: None,
@@ -349,25 +381,7 @@ impl App {
             },
             shots: shots::Shots::default(),
             gallery: Gallery::default(),
-        };
-        if assoc::SUPPORTED {
-            assoc::refresh();
         }
-        if app.settings.start_with_windows {
-            startup::refresh();
-        }
-        if launch == single::Launch::Convert {
-            // To see them convert.
-            app.settings.view = View::Files;
-            app.waiting = files;
-        } else {
-            app.add_paths(files);
-        }
-        if app.settings.theme != ThemeChoice::System {
-            app.settings.theme.apply(ctx);
-        }
-        app.weekly_update_check();
-        app
     }
 
     /// Acts on what other threads sent since the last frame.
