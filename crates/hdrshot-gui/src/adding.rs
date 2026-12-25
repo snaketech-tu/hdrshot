@@ -307,7 +307,9 @@ impl App {
         let tags = FormatTags::new(painter, visuals, rect.width());
         let room_above = (rect.height() / 2.0 - 16.0 - 84.0).max(0.0);
         let shift = (tags.extra_height() / 2.0).min(room_above);
-        let center = rect.center() - Vec2::new(0.0, 16.0 + shift);
+        let mut center = rect.center() - Vec2::new(0.0, 16.0 + shift);
+        // The icon's top (76 above `center`) stays inside the outline.
+        center.y = center.y.max(rect.top() + 80.0);
         let circle = center - Vec2::new(0.0, 46.0);
         painter.circle_filled(
             circle,
