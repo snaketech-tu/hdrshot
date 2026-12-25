@@ -5,7 +5,7 @@
 
 use std::sync::mpsc::channel;
 
-use egui::{Pos2, Rect, Shape, Vec2, epaint::ClippedShape};
+use egui::{Event, Pos2, Rect, Shape, Vec2, epaint::ClippedShape};
 
 use crate::{App, Page, Settings, adding::FORMATS, events::Events, theme, window::App as _};
 
@@ -23,6 +23,7 @@ struct Drawn {
     rect: Rect,
     clip: Rect,
     broken_word: bool,
+    rows: usize,
 }
 
 fn app(ctx: &egui::Context) -> App {
@@ -42,28 +43,31 @@ fn app(ctx: &egui::Context) -> App {
     )
 }
 
-/// Everything drawn in a frame of `size`, once the layout has settled.
-fn draw(app: &mut App, ctx: &egui::Context, size: [f32; 2]) -> Vec<Drawn> {
+/// Everything drawn in one frame of `size`, given `events`.
+fn frame(app: &mut App, ctx: &egui::Context, size: [f32; 2], events: Vec<Event>) -> Vec<Drawn> {
     let input = egui::RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::from(size))),
+        events,
         ..Default::default()
     };
-    let mut frame = || {
-        let mut output = ctx.run_ui(input.clone(), |ui| app.ui(ui));
-        output.textures_delta.clear();
-        let mut drawn = Vec::new();
-        for ClippedShape {
-            clip_rect, shape, ..
-        } in output.shapes
-        {
-            collect(shape, clip_rect, &mut drawn);
-        }
-        drawn
-    };
+    let mut output = ctx.run_ui(input, |ui| app.ui(ui));
+    output.textures_delta.clear();
+    let mut drawn = Vec::new();
+    for ClippedShape {
+        clip_rect, shape, ..
+    } in output.shapes
+    {
+        collect(shape, clip_rect, &mut drawn);
+    }
+    drawn
+}
+
+/// Everything drawn in a frame of `size`, once the layout has settled.
+fn draw(app: &mut App, ctx: &egui::Context, size: [f32; 2]) -> Vec<Drawn> {
     // Each frame lays out with sizes measured in the one before.
-    let mut last = frame();
+    let mut last = frame(app, ctx, size, Vec::new());
     for _ in 0..10 {
-        let drawn = frame();
+        let drawn = frame(app, ctx, size, Vec::new());
         let rects = |d: &[Drawn]| {
             d.iter()
                 .filter(|d| d.rect.is_finite())
@@ -78,6 +82,25 @@ fn draw(app: &mut App, ctx: &egui::Context, size: [f32; 2]) -> Vec<Drawn> {
     panic!("the layout of a {size:?} window never settles");
 }
 
+/// Clicks the middle of the text `label` drawn in `drawn`.
+fn click(app: &mut App, ctx: &egui::Context, size: [f32; 2], drawn: &[Drawn], label: &str) {
+    let pos = drawn
+        .iter()
+        .find(|d| d.text == label)
+        .unwrap_or_else(|| panic!("no {label:?} to click"))
+        .rect
+        .center();
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(app, ctx, size, vec![Event::PointerMoved(pos)]);
+    frame(app, ctx, size, vec![button(true)]);
+    frame(app, ctx, size, vec![button(false)]);
+}
+
 fn collect(shape: Shape, clip: Rect, drawn: &mut Vec<Drawn>) {
     if let Shape::Vec(shapes) = shape {
         for shape in shapes {
@@ -85,7 +108,7 @@ fn collect(shape: Shape, clip: Rect, drawn: &mut Vec<Drawn>) {
         }
         return;
     }
-    let (text, broken_word) = if let Shape::Text(text) = &shape {
+    let (text, broken_word, rows) = if let Shape::Text(text) = &shape {
         let rows = &text.galley.rows;
         let broken = rows.windows(2).any(|pair| {
             let end = pair[0].glyphs.last().map(|g| g.chr);
@@ -94,15 +117,16 @@ fn collect(shape: Shape, clip: Rect, drawn: &mut Vec<Drawn>) {
                 && end.is_some_and(char::is_alphanumeric)
                 && start.is_some_and(char::is_alphanumeric)
         });
-        (text.galley.text().to_owned(), broken)
+        (text.galley.text().to_owned(), broken, rows.len())
     } else {
-        (String::new(), false)
+        (String::new(), false, 0)
     };
     drawn.push(Drawn {
         text,
         rect: shape.visual_bounding_rect(),
         clip,
         broken_word,
+        rows,
     });
 }
 
@@ -165,5 +189,43 @@ fn settings_page_fits() {
         let drawn = draw(&mut app, &ctx, size);
         assert_fits(&drawn, size);
         assert!(shows(&drawn, "Fine-tuning"));
+    }
+}
+
+#[test]
+fn strip_menus_fit() {
+    // Each menu, with a label in it that should stay on one line.
+    for (chip, label) in [
+        ("Format", "PNG for Discord's Electron client"),
+        ("After", "Copy the last converted image"),
+    ] {
+        // A new app, as the first time a menu opens is when it can go wrong.
+        let ctx = egui::Context::default();
+        let mut app = app(&ctx);
+        let size = SIZES[0];
+        let drawn = draw(&mut app, &ctx, size);
+        click(&mut app, &ctx, size, &drawn, chip);
+        let drawn = draw(&mut app, &ctx, size);
+        let shown = drawn.iter().find(|d| d.text == label);
+        assert!(
+            shown.is_some_and(|d| d.rows == 1),
+            "{label:?} is missing or wraps in the {chip} menu"
+        );
+        if chip == "After" {
+            // Segments keep their full padding, as on the Settings page.
+            let at = |text| drawn.iter().find(|d| d.text == text).unwrap().rect;
+            let gap = at("Copy smaller").left() - at("Ask").right();
+            assert!(gap > 23.0, "the Over 10 MB segments are squeezed");
+        }
+        // The menu floats over the margins, and so does its shadow.
+        let window = Rect::from_min_size(Pos2::ZERO, Vec2::from(size));
+        for d in drawn.iter().filter(|d| !d.text.is_empty()) {
+            assert!(
+                window.contains_rect(d.rect) && !d.broken_word,
+                "{:?} at {:?} is cut off in the {chip} menu",
+                d.text,
+                d.rect,
+            );
+        }
     }
 }

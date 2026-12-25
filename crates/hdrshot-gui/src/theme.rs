@@ -208,8 +208,11 @@ pub fn explained<R>(ui: &mut egui::Ui, text: &str, add: impl FnOnce(&mut egui::U
         let inner = ui
             .scope(|ui| {
                 ui.set_max_width(ui.available_width() - icon);
-                let wrap = &mut ui.style_mut().wrap_mode;
-                wrap.get_or_insert(egui::TextWrapMode::Wrap);
+                // A sizing pass measures how wide the control wants to be.
+                if !ui.is_sizing_pass() {
+                    let wrap = &mut ui.style_mut().wrap_mode;
+                    wrap.get_or_insert(egui::TextWrapMode::Wrap);
+                }
                 add(ui)
             })
             .inner;
@@ -405,7 +408,12 @@ pub fn segmented<T: PartialEq + Copy>(
     options: &[(T, &str, &str)],
 ) -> bool {
     let galleys = segment_galleys(ui, options.iter().map(|(_, label, _)| *label));
-    let pad = segment_pad(&galleys, ui.available_width());
+    // A sizing pass measures how wide the segments want to be.
+    let pad = if ui.is_sizing_pass() {
+        SEGMENT_PAD
+    } else {
+        segment_pad(&galleys, ui.available_width())
+    };
     let width = segments_width(&galleys, pad);
     let base_id = ui.next_auto_id();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, ROW_HEIGHT), Sense::hover());
