@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- Native ARM64 builds for Windows on Arm and Linux on Arm, of both the
+  desktop app and the command line: `hdrshot-arm64.exe`,
+  `hdrshot-cli-arm64.exe`, `hdrshot-gui-linux-arm64.tar.gz` and
+  `hdrshot-cli-linux-arm64.tar.gz`. **Check for updates** in an ARM64 build
+  installs the ARM64 download; x64 builds keep getting the x64 one, also
+  when Windows 11 on Arm runs them under emulation: download the ARM64
+  build once to switch.
+
 ### Changed
 
 - The browser version no longer shows the desktop app notice on phones,

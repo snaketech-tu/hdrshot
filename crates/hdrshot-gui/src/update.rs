@@ -24,12 +24,16 @@ pub const UPDATED_FLAG: &str = "--updated";
 
 /// The release download of the desktop app for this platform, as named by
 /// `release.yml`.
-const ASSET: Option<&str> = if cfg!(windows) {
+const ASSET: Option<&str> = if cfg!(all(windows, target_arch = "x86_64")) {
     Some("hdrshot.exe")
+} else if cfg!(all(windows, target_arch = "aarch64")) {
+    Some("hdrshot-arm64.exe")
 } else if cfg!(target_os = "macos") {
     Some("hdrshot-gui-macos.dmg")
 } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
     Some("hdrshot-gui-linux-x64.tar.gz")
+} else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+    Some("hdrshot-gui-linux-arm64.tar.gz")
 } else {
     None
 };
@@ -571,10 +575,14 @@ mod tests {
         let names = [
             "hdrshot.exe",
             "hdrshot-cli.exe",
+            "hdrshot-arm64.exe",
+            "hdrshot-cli-arm64.exe",
             "hdrshot-gui-macos.dmg",
             "hdrshot-cli-macos.tar.gz",
             "hdrshot-gui-linux-x64.tar.gz",
             "hdrshot-cli-linux-x64.tar.gz",
+            "hdrshot-gui-linux-arm64.tar.gz",
+            "hdrshot-cli-linux-arm64.tar.gz",
             "SHA256SUMS.txt",
         ];
         serde_json::json!({
@@ -610,15 +618,14 @@ mod tests {
     #[test]
     fn each_platform_gets_its_own_download() {
         let list = [api_release("v9.0.0")];
-        for (asset, name) in [
-            (Some("hdrshot.exe"), "hdrshot.exe"),
-            (Some("hdrshot-gui-macos.dmg"), "hdrshot-gui-macos.dmg"),
-            (
-                Some("hdrshot-gui-linux-x64.tar.gz"),
-                "hdrshot-gui-linux-x64.tar.gz",
-            ),
+        for name in [
+            "hdrshot.exe",
+            "hdrshot-arm64.exe",
+            "hdrshot-gui-macos.dmg",
+            "hdrshot-gui-linux-x64.tar.gz",
+            "hdrshot-gui-linux-arm64.tar.gz",
         ] {
-            let found = newer(&list, "2.3.2", asset);
+            let found = newer(&list, "2.3.2", Some(name));
             let download = found[0].download.as_ref().expect("a download");
             assert_eq!(download.name, name);
             assert!(download.url.ends_with(&format!("/v9.0.0/{name}")));
@@ -636,11 +643,23 @@ mod tests {
 
     #[test]
     fn this_build_looks_for_a_released_file() {
-        // The names the release workflow uploads; renaming one there must
-        // not leave the Update button looking for a file that is gone.
+        // The names the release workflow checks it uploads; renaming one
+        // there must not leave the Update button looking for a file that is
+        // gone.
         let workflow = include_str!("../../../.github/workflows/release.yml");
+        let expected: Vec<&str> = workflow
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("expected=\""))
+            .and_then(|line| line.strip_suffix('"'))
+            .expect("release.yml lists the expected downloads")
+            .split(' ')
+            .collect();
+        assert!(expected.contains(&"hdrshot.exe"));
         if let Some(asset) = ASSET {
-            assert!(workflow.contains(asset), "release.yml doesn't make {asset}");
+            assert!(
+                expected.contains(&asset),
+                "release.yml doesn't make {asset}"
+            );
             assert!(
                 newer(&[api_release("v9.0.0")], "2.3.2", Some(asset))[0]
                     .download

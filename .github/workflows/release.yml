@@ -8,12 +8,16 @@ name: Release
 # Each platform gets a separate download for the desktop app and for the CLI.
 # File names carry no version, so releases/latest/download/<name> always
 # points at the newest build:
-#   hdrshot.exe, hdrshot-cli.exe          Windows app and CLI, ready to run
+#   hdrshot.exe, hdrshot-cli.exe          Windows x64 app and CLI, ready to run
+#   hdrshot-arm64.exe, hdrshot-cli-arm64.exe   the same for Windows on Arm
 #   hdrshot-gui-macos.dmg                 macOS app, drag to Applications
 #   hdrshot-cli-macos.tar.gz              macOS CLI, completions, man page
 #   hdrshot-gui-linux-x64.tar.gz          Linux app, .desktop file, icon
 #   hdrshot-cli-linux-x64.tar.gz          Linux CLI, completions, man page
+#   hdrshot-gui-linux-arm64.tar.gz, hdrshot-cli-linux-arm64.tar.gz
+#                                         the same for Linux on Arm
 #   SHA256SUMS.txt
+# Arm builds run on GitHub's Arm runners, so their tests run natively too.
 # The tarballs keep the executable bit, which a bare binary loses when a
 # browser downloads it.
 #
@@ -44,13 +48,25 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # suffix: appended to the Windows file names, so the x64 names
+          # stay what earlier versions' updaters look for.
           - name: windows-x64
             os: windows-latest
+            suffix: ""
+          - name: windows-arm64
+            os: windows-11-arm
+            suffix: -arm64
           - name: macos-universal
             os: macos-latest
-          # The oldest supported runner, so the binaries run on older glibc.
+          # The oldest supported runners, so the binaries run on older glibc.
+          # GitHub retires the Ubuntu 22.04 images in April 2027 (brownouts
+          # from March 23); move both to 24.04 before then (glibc 2.39).
           - name: linux-x64
             os: ubuntu-22.04
+            arch: x64
+          - name: linux-arm64
+            os: ubuntu-22.04-arm
+            arch: arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,8 +89,8 @@ jobs:
           cargo build --release --locked --workspace --exclude hdrshot-web
           mkdir out
           # Windows users expect hdrshot.exe to be the app.
-          cp target/release/hdrshot-gui.exe out/hdrshot.exe
-          cp target/release/hdrshot.exe out/hdrshot-cli.exe
+          cp target/release/hdrshot-gui.exe "out/hdrshot${{ matrix.suffix }}.exe"
+          cp target/release/hdrshot.exe "out/hdrshot-cli${{ matrix.suffix }}.exe"
 
       - name: Build (macOS)
         if: runner.os == 'macOS'
@@ -250,8 +266,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           cargo build --release --locked --workspace --exclude hdrshot-web
-          cli=hdrshot-cli-linux-x64
-          gui=hdrshot-gui-linux-x64
+          cli=hdrshot-cli-linux-${{ matrix.arch }}
+          gui=hdrshot-gui-linux-${{ matrix.arch }}
           mkdir out "$cli" "$gui"
           cp target/release/hdrshot README.md LICENSE "$cli/"
           cp docs/cli.md "$cli/CLI.md"
@@ -292,9 +308,13 @@ jobs:
       - name: Checksums
         working-directory: dist
         run: |
+          # Every download, by name: the app's updater looks for these
+          # (update.rs tests that its file is on this line).
+          expected="hdrshot.exe hdrshot-cli.exe hdrshot-arm64.exe hdrshot-cli-arm64.exe hdrshot-gui-macos.dmg hdrshot-cli-macos.tar.gz hdrshot-gui-linux-x64.tar.gz hdrshot-cli-linux-x64.tar.gz hdrshot-gui-linux-arm64.tar.gz hdrshot-cli-linux-arm64.tar.gz"
+          test "$(ls | sort)" = "$(printf '%s\n' $expected | sort)" || {
+            echo "Expected exactly: $expected"; ls; exit 1; }
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
-          test "$(wc -l < SHA256SUMS.txt)" -eq 6
       - name: Release notes from CHANGELOG.md
         if: github.event_name != 'pull_request'
         run: |
@@ -363,9 +383,9 @@ jobs:
       matrix:
         include:
           - identifier: SnakeTech.hdrshot
-            installer: (^|/)hdrshot\.exe$
+            installer: (^|/)hdrshot(-arm64)?\.exe$
           - identifier: SnakeTech.hdrshot.CLI
-            installer: hdrshot-cli\.exe$
+            installer: hdrshot-cli(-arm64)?\.exe$
     steps:
       - uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # v2
         if: env.WINGET_TOKEN != ''

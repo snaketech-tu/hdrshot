@@ -45,7 +45,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # macOS already tests on Arm; Windows on Arm catches Windows-only
+        # code that breaks there before a release, whose Arm build would
+        # otherwise hold back every download.
+        os: [ubuntu-latest, windows-latest, macos-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
