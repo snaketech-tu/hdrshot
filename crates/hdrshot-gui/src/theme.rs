@@ -208,8 +208,7 @@ pub fn explained<R>(ui: &mut egui::Ui, text: &str, add: impl FnOnce(&mut egui::U
         let inner = ui
             .scope(|ui| {
                 ui.set_max_width(ui.available_width() - icon);
-                // A sizing pass measures how wide the control wants to be.
-                if !ui.is_sizing_pass() {
+                if !sizes_to_content(ui) {
                     let wrap = &mut ui.style_mut().wrap_mode;
                     wrap.get_or_insert(egui::TextWrapMode::Wrap);
                 }
@@ -222,7 +221,16 @@ pub fn explained<R>(ui: &mut egui::Ui, text: &str, add: impl FnOnce(&mut egui::U
     .inner
 }
 
-fn info_icon_size(ui: &egui::Ui) -> f32 {
+/// Whether `ui` takes the size of what is put in it, so controls should
+/// take the room they want rather than fit the width left: in a sizing
+/// pass, which measures them, and in a menu (in the foreground), where
+/// the width left is only what the content took last frame.
+fn sizes_to_content(ui: &egui::Ui) -> bool {
+    ui.is_sizing_pass() || ui.layer_id().order == egui::Order::Foreground
+}
+
+/// How wide an [`info_icon`] is.
+pub fn info_icon_size(ui: &egui::Ui) -> f32 {
     ui.spacing().interact_size.y.min(16.0)
 }
 
@@ -408,8 +416,7 @@ pub fn segmented<T: PartialEq + Copy>(
     options: &[(T, &str, &str)],
 ) -> bool {
     let galleys = segment_galleys(ui, options.iter().map(|(_, label, _)| *label));
-    // A sizing pass measures how wide the segments want to be.
-    let pad = if ui.is_sizing_pass() {
+    let pad = if sizes_to_content(ui) {
         SEGMENT_PAD
     } else {
         segment_pad(&galleys, ui.available_width())

@@ -9,8 +9,12 @@ use std::time::SystemTime;
 use hdrshot_core::watch::{FolderWatch, watch_folder};
 
 use super::{
-    App, AppEvent, Color32, Path, PathBuf, Sense, Vec2, folder_name, gallery, ok_color, theme, tray,
+    App, AppEvent, Color32, Path, PathBuf, Sense, Settings, Vec2, folder_name, gallery, ok_color,
+    theme, tray,
 };
+
+/// The narrowest the watch folder box gets: room for "Choose a folder…".
+const MIN_BOX: f32 = 150.0;
 
 /// How long to wait for more files after one arrives before converting.
 const GATHER_SECONDS: f64 = 0.4;
@@ -224,41 +228,54 @@ impl App {
                 Some(dir) => dir.display().to_string(),
                 None => "Choose a folder…".to_owned(),
             };
-            // Room left for the explanation's icon after it, and for the
-            // padding the box adds around this width.
-            let width = ui.available_width() - 28.0 - 2.0 * ui.spacing().button_padding.x;
-            egui::ComboBox::from_id_salt("watch folder")
-                .selected_text(label)
-                .width(width.clamp(80.0, 300.0))
-                .truncate()
-                .show_ui(ui, |ui| {
-                    for folder in capture_folders() {
-                        let selected = s.watch_dir.as_ref() == Some(&folder.dir);
-                        if ui
-                            .selectable_label(selected, format!("{} screenshots", folder.app))
-                            .on_hover_text(folder.dir.display().to_string())
-                            .clicked()
-                        {
-                            s.watch_dir = Some(folder.dir.clone());
-                            s.watch = true;
-                        }
-                    }
-                    if !capture_folders().is_empty() {
-                        ui.separator();
-                    }
-                    if ui.button("Choose a folder…").clicked() {
-                        let mut dialog = rfd::FileDialog::new().set_title("Watch folder");
-                        if let Some(dir) = s.watch_dir.clone().or_else(default_watch_dir) {
-                            dialog = dialog.set_directory(dir);
-                        }
-                        if let Some(dir) = dialog.pick_folder() {
-                            s.watch_dir = Some(dir);
-                            s.watch = true;
-                        }
-                    }
-                });
+            // The box goes on the next line when it doesn't fit after the
+            // checkbox with the explanation's icon, and leaves room for it.
+            let icon = theme::info_icon_size(ui) + ui.spacing().item_spacing.x;
+            // The room left on this line, where available_width() would
+            // count the whole next line.
+            if ui.available_size_before_wrap().x < MIN_BOX + icon {
+                ui.end_row();
+            }
+            ui.scope(|ui| {
+                let room = ui.available_size_before_wrap().x - icon;
+                ui.set_max_width(room);
+                egui::ComboBox::from_id_salt("watch folder")
+                    .selected_text(label)
+                    .width(room.clamp(MIN_BOX, 300.0))
+                    .truncate()
+                    .show_ui(ui, |ui| watch_folder_menu(ui, s));
+            });
             theme::info_icon(ui, &hint);
         });
+    }
+}
+
+/// The watch folder box's menu: the screenshot folders found, and any
+/// other folder.
+fn watch_folder_menu(ui: &mut egui::Ui, s: &mut Settings) {
+    for folder in capture_folders() {
+        let selected = s.watch_dir.as_ref() == Some(&folder.dir);
+        if ui
+            .selectable_label(selected, format!("{} screenshots", folder.app))
+            .on_hover_text(folder.dir.display().to_string())
+            .clicked()
+        {
+            s.watch_dir = Some(folder.dir.clone());
+            s.watch = true;
+        }
+    }
+    if !capture_folders().is_empty() {
+        ui.separator();
+    }
+    if ui.button("Choose a folder…").clicked() {
+        let mut dialog = rfd::FileDialog::new().set_title("Watch folder");
+        if let Some(dir) = s.watch_dir.clone().or_else(default_watch_dir) {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(dir) = dialog.pick_folder() {
+            s.watch_dir = Some(dir);
+            s.watch = true;
+        }
     }
 }
 

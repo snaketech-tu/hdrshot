@@ -301,6 +301,8 @@ impl App {
 
         theme::row_label(ui, "Feedback");
         ui.horizontal_wrapped(|ui| {
+            // A link that doesn't fit goes on the next line whole.
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             if ui
                 .hyperlink_to("Report a problem", report_url())
                 .on_hover_text(

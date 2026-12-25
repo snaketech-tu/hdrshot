@@ -229,3 +229,19 @@ fn strip_menus_fit() {
         }
     }
 }
+
+#[test]
+fn format_menu_grows_with_its_rows() {
+    let ctx = egui::Context::default();
+    let mut app = app(&ctx);
+    let size = SIZES[0];
+    // Opened narrow, with SDR only, then given the wider HDR rows.
+    for label in ["Format", "SDR only", "JPEG", "HDR + SDR"] {
+        let drawn = draw(&mut app, &ctx, size);
+        click(&mut app, &ctx, size, &drawn, label);
+    }
+    let drawn = draw(&mut app, &ctx, size);
+    let at = |text| drawn.iter().find(|d| d.text == text).unwrap().rect;
+    let gap = at("AVIF").left() - at("PNG").right();
+    assert!(gap > 23.0, "the HDR format segments are squeezed");
+}
