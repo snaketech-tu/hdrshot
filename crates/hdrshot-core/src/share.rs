@@ -91,11 +91,11 @@ pub fn create_private_dir(dir: &Path) -> std::io::Result<()> {
 }
 
 /// The HDR PNG of `input` as [`clipboard_file`] writes it, at the size
-/// `options` give. Copies of AVIF, Ultra HDR and JPEG XL outputs use it,
+/// `options` give and cut to their crop. Copies of AVIF, Ultra HDR and JPEG XL outputs use it,
 /// since Discord shows AVIF too bright, Ultra HDR JPEGs in SDR only and
 /// JPEG XL not at all.
 pub fn discord_png(input: &Path, options: &ConvertOptions) -> Result<Vec<u8>> {
-    let mut image = input::read_image(input, &options.input)?;
+    let mut image = crate::cut(input::read_image(input, &options.input)?, options)?;
     if let Some(max) = options.max_height.filter(|&max| max < image.height) {
         let (width, height) = resize::fit_height(image.width, image.height, max);
         image = resize::resize(&image, width, height);
@@ -134,7 +134,7 @@ fn smaller_png_at(
     limit: u64,
     heights: &[u32],
 ) -> Result<Option<Smaller>> {
-    let image = input::read_image(input, &options.input)?;
+    let image = crate::cut(input::read_image(input, &options.input)?, options)?;
     let height = options
         .max_height
         .map_or(image.height, |max| image.height.min(max));
@@ -223,6 +223,27 @@ mod tests {
         assert!(png.starts_with(b"\x89PNG"));
         assert!(!png.windows(4).any(|w| w == b"cICP"));
         assert!(png.windows(4).any(|w| w == b"cLLI"));
+    }
+
+    #[test]
+    fn copies_are_cut_to_the_crop() {
+        let options = ConvertOptions {
+            output: crate::Output::Hdr(crate::HdrFormat::Avif(crate::AvifOptions::DEFAULT)),
+            crop: Some(crate::Crop {
+                x: 4,
+                y: 8,
+                width: 20,
+                height: 10,
+            }),
+            ..Default::default()
+        };
+        let png = discord_png(Path::new(FIXTURE), &options).unwrap();
+        let image = input::decode(&png, &options.input).unwrap();
+        assert_eq!((image.width, image.height), (20, 10));
+        let smaller = smaller_png_at(Path::new(FIXTURE), &options, true, u64::MAX, &[5])
+            .unwrap()
+            .unwrap();
+        assert_eq!((smaller.width, smaller.height), (10, 5));
     }
 
     #[test]

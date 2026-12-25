@@ -116,12 +116,19 @@ pub(crate) struct Name<'a> {
 /// Reads a screenshot's file stem as `screenshot::file_stem` writes it.
 /// A stem without the time is all game.
 pub(crate) fn parse_stem(stem: &str) -> Name<'_> {
-    let (base, number) = stem
-        .strip_suffix(')')
-        .and_then(|s| s.rsplit_once(" ("))
-        .filter(|(_, n)| n.bytes().all(|b| b.is_ascii_digit()))
-        .and_then(|(base, n)| Some((base, n.parse().ok()?)))
-        .unwrap_or((stem, 1));
+    let (base, number) = without_number(stem);
+    // A crop, such as "… 09-05-02_crop_hdr (2)", shows on its own with
+    // the time of its screenshot.
+    let mut uncropped = split_type(base).0;
+    while let Some(rest) = uncropped.strip_suffix(hdrshot_core::crop::CROP_ENDING) {
+        uncropped = rest;
+    }
+    // A crop of the second screenshot of a second, "… 09-05-02 (2)_crop".
+    let base = if uncropped.len() < split_type(base).0.len() {
+        without_number(uncropped).0
+    } else {
+        base
+    };
     // "YYYY-MM-DD HH-MM-SS"
     let len = 19;
     if let Some(at) = base.len().checked_sub(len)
@@ -322,9 +329,50 @@ pub(crate) fn taken_from_name(image: &Path) -> Option<SystemTime> {
 fn newest_made(shots: &[Shot]) -> Option<(Stamp, PathBuf)> {
     shots
         .iter()
+        // A crop has its screenshot's time, but isn't the screenshot.
+        .filter(|shot| !is_crop(&shot.image))
         .filter_map(|shot| Some(((shot.taken?, shot.number), shot.images.first()?.1.clone())))
         .max_by(|(a, _), (b, _)| a.cmp(b))
         .map(|((taken, _), image)| (taken, image))
+}
+
+/// Whether `image` is a crop of a screenshot, named like
+/// `… 09-05-02_crop_hdr.png` or `… 09-05-02_crop_hdr (2).png`.
+fn is_crop(image: &Path) -> bool {
+    let stem = image
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    split_type(without_number(stem).0)
+        .0
+        .ends_with(hdrshot_core::crop::CROP_ENDING)
+}
+
+/// The name of the screenshot, or for a crop of the crop, that an image
+/// named `stem` belongs to, and what its ending says the image is. A
+/// crop's HDR and SDR images saved as a second crop, `…_crop_hdr (2)` and
+/// `…_crop_sdr (2)`, belong to one crop, `…_crop (2)`.
+fn image_name(stem: &str, crop: bool) -> (String, Option<ImageKind>) {
+    if !crop {
+        let (name, named) = split_type(stem);
+        return (name.to_owned(), named);
+    }
+    let (base, number) = without_number(stem);
+    let (name, named) = split_type(base);
+    match number {
+        1 => (name.to_owned(), named),
+        n => (format!("{name} ({n})"), named),
+    }
+}
+
+/// `stem` without the number a second file of that name gets, as in
+/// `shot_hdr (2)`, and that number, 1 if none.
+fn without_number(stem: &str) -> (&str, u32) {
+    stem.strip_suffix(')')
+        .and_then(|s| s.rsplit_once(" ("))
+        .filter(|(_, n)| n.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|(base, n)| Some((base, n.parse().ok()?)))
+        .unwrap_or((stem, 1))
 }
 
 /// The name of the screenshot an image named `stem` was made from, and
@@ -469,7 +517,8 @@ fn scan(dir: &Path, options: &ConvertOptions) -> Vec<Shot> {
         let Some(stem) = image.file_stem().and_then(|s| s.to_str()) else {
             continue;
         };
-        let (name, named) = split_type(stem);
+        let (name, named) = image_name(stem, is_crop(&image));
+        let name = name.as_str();
         let by_options = source_of(&image, options)
             .map(|(source, hdr)| {
                 let kind = if hdr { ImageKind::Hdr } else { ImageKind::Sdr };
@@ -799,6 +848,8 @@ enum ShotAction {
     Open(PathBuf),
     ShowInFolder(PathBuf),
     Convert(PathBuf),
+    /// Open the crop view on this file; the image made from it, if any.
+    Crop(PathBuf, Option<PathBuf>),
     /// Move these files of a screenshot to the Recycle Bin.
     Trash(Vec<PathBuf>),
 }
@@ -961,6 +1012,7 @@ impl App {
         if theme::segmented(ui, &mut view, &options) {
             self.settings.view = view;
             self.viewer = None;
+            self.cropper = None;
         }
     }
 
@@ -1190,6 +1242,13 @@ impl App {
             ShotAction::ShowInFolder(path) => self.show_file_in_folder(&path, ctx),
             ShotAction::CopyFile(path) => self.copy_saved(path, ctx),
             ShotAction::Convert(path) => self.convert_shot(path, ctx),
+            ShotAction::Crop(path, made) => {
+                let options = ConvertOptions {
+                    existing: Existing::KeepBoth,
+                    ..self.shot_options()
+                };
+                self.open_cropper(path, made, options, ctx);
+            }
             ShotAction::Trash(files) => self.trash_shot(files, ctx),
         }
     }
@@ -1629,6 +1688,14 @@ fn tile_buttons(
     action
 }
 
+/// Crop for `shot`, whose images are `outputs`: from its JPEG XR if it
+/// was kept, so nothing is lost.
+fn crop_action(shot: &Shot, outputs: &Outputs) -> ShotAction {
+    let path = shot.original.clone().unwrap_or_else(|| shot.image.clone());
+    let made = (outputs.hdr.clone()).or_else(|| outputs.sdr.clone());
+    ShotAction::Crop(path, made)
+}
+
 /// The right-click menu of a screenshot's tile.
 fn shot_menu(ui: &mut egui::Ui, shot: &Shot, place: usize) -> Option<ShotAction> {
     let mut action = None;
@@ -1668,10 +1735,17 @@ fn shot_menu(ui: &mut egui::Ui, shot: &Shot, place: usize) -> Option<ShotAction>
         .add_enabled(outputs.sdr.is_some(), egui::Button::new("Open SDR image"))
         .clicked()
     {
-        action = outputs.sdr.map(ShotAction::Open);
+        action = outputs.sdr.clone().map(ShotAction::Open);
     }
     if ui.button("View").clicked() {
         action = Some(ShotAction::View(place));
+    }
+    if ui
+        .button("Crop")
+        .on_hover_text(crate::crop::CROP_HINT)
+        .clicked()
+    {
+        action = Some(crop_action(shot, &outputs));
     }
     ui.separator();
     if ui.button("Show in folder").clicked() {
@@ -1872,6 +1946,34 @@ mod tests {
         }
         // Not cut inside a character.
         assert_eq!(parse_stem("ééééééééééééé").taken, None);
+        assert!(is_crop(Path::new("G 2026-11-28 09-05-02_crop_hdr (2).png")));
+        assert!(is_crop(Path::new("G 2026-11-28 09-05-02_crop.png")));
+        assert!(!is_crop(Path::new("G 2026-11-28 09-05-02_hdr.png")));
+        assert!(is_crop(Path::new("G 2026-11-28 09-05-02_crop (2).png")));
+        assert!(!is_crop(Path::new(
+            "Farm_crop_Sim 2026-11-28 09-05-02_hdr.png"
+        )));
+        assert_eq!(
+            image_name("G 2026-11-28 09-05-02_crop_sdr (2)", true),
+            (
+                "G 2026-11-28 09-05-02_crop (2)".to_owned(),
+                Some(ImageKind::Sdr)
+            )
+        );
+        // Crops keep their screenshot's time.
+        for crop in [
+            "Some Game 2026-11-28 09-05-02_crop",
+            "Some Game 2026-11-28 09-05-02_crop_hdr (2)",
+            "Some Game 2026-11-28 09-05-02_crop_crop",
+            "Some Game 2026-11-28 09-05-02 (2)_crop_hdr",
+        ] {
+            let name = parse_stem(crop);
+            assert_eq!(
+                (name.game, name.taken),
+                ("Some Game", Some(stamp(time))),
+                "{crop}"
+            );
+        }
     }
 
     #[test]

@@ -217,11 +217,16 @@ impl App {
             self.update,
             Update::Available { .. } | Update::Installing(_) | Update::Opened
         );
-        if self.asking.is_some()
-            || dialog
-            || egui::Popup::is_any_open(ctx)
-            || ctx.memory(|m| m.focused().is_some())
-        {
+        if self.asking.is_some() || dialog || egui::Popup::is_any_open(ctx) {
+            return;
+        }
+        // The crop view has no text to type in; its shape buttons keep
+        // the focus once clicked, which mustn't stop Enter and Escape.
+        if self.cropper.is_some() {
+            self.cropper_shortcuts(ctx);
+            return;
+        }
+        if ctx.memory(|m| m.focused().is_some()) {
             return;
         }
         let pressed = |key| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
@@ -512,6 +517,7 @@ impl App {
             }
             RowAction::CopyFile(path) => self.copy_saved(path, ctx),
             RowAction::DragOut(i) => self.drag_out(i, ctx),
+            RowAction::Crop(i) => self.crop_row(i, ctx),
             RowAction::Convert(rows) => self.start_some(rows, ctx),
             RowAction::Remove(rows) => self.remove(rows, ctx),
         }
@@ -786,6 +792,8 @@ pub(crate) enum RowAction {
     /// Drag the row's image out of the window, with the other selected
     /// ones if it is selected.
     DragOut(usize),
+    /// Open the crop view on the row's image.
+    Crop(usize),
     Convert(Vec<usize>),
     Remove(Vec<usize>),
 }
@@ -955,6 +963,14 @@ fn one_row_menu(ui: &mut egui::Ui, i: usize, entry: &Entry, running: bool) -> Op
     }
     if matches!(entry.thumb, Thumb::Ready { .. }) && ui.button("View").clicked() {
         action = Some(RowAction::View(i));
+    }
+    if matches!(entry.thumb, Thumb::Ready { .. })
+        && ui
+            .button("Crop")
+            .on_hover_text(crate::crop::CROP_HINT)
+            .clicked()
+    {
+        action = Some(RowAction::Crop(i));
     }
     ui.separator();
     if ui.button("Show in folder").clicked() {

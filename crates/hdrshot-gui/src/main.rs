@@ -5,6 +5,7 @@ mod adding;
 mod assoc;
 mod background;
 mod convert;
+mod crop;
 mod dragout;
 mod events;
 mod files;
@@ -148,6 +149,19 @@ fn take_flag(args: &mut Vec<PathBuf>, flag: &str) -> bool {
     found
 }
 
+/// The app icon as a texture, for the header.
+fn logo(ctx: &egui::Context) -> egui::TextureHandle {
+    let icon = icon();
+    ctx.load_texture(
+        "logo",
+        egui::ColorImage::from_rgba_unmultiplied(
+            [icon.width as usize, icon.height as usize],
+            &icon.rgba,
+        ),
+        egui::TextureOptions::LINEAR,
+    )
+}
+
 #[expect(clippy::expect_used, reason = "the bundled icon is a fixed, valid PNG")]
 fn icon() -> egui::IconData {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(ICON_PNG));
@@ -206,6 +220,8 @@ struct App {
     removed: Option<Removed>,
     /// The large preview, while open.
     viewer: Option<Viewer>,
+    /// The crop view, while open.
+    cropper: Option<crop::Cropper>,
     /// The HDR viewer, while open.
     hdr_view: Option<hdr_view::HdrView>,
     previews: Previews,
@@ -324,17 +340,7 @@ impl App {
         inbox: Receiver<AppEvent>,
         hidden: bool,
     ) -> Self {
-        let logo = {
-            let icon = icon();
-            ctx.load_texture(
-                "logo",
-                egui::ColorImage::from_rgba_unmultiplied(
-                    [icon.width as usize, icon.height as usize],
-                    &icon.rgba,
-                ),
-                egui::TextureOptions::LINEAR,
-            )
-        };
+        let logo = logo(ctx);
         Self {
             settings,
             tuning: Tuning::default(),
@@ -355,6 +361,7 @@ impl App {
             selection: Selection::default(),
             removed: None,
             viewer: None,
+            cropper: None,
             hdr_view: None,
             previews: Previews::new(ctx.clone()),
             shown: None,
@@ -391,6 +398,7 @@ impl App {
                 }
                 AppEvent::Convert(path) => self.queue_convert(path, ctx),
                 AppEvent::Copied(copied) => self.copied_ui(copied, ctx),
+                AppEvent::Cropped(result) => self.cropped(result, ctx),
                 AppEvent::Update(message) => self.on_update(message, ctx),
                 AppEvent::Tray(event) => self.on_tray(event, ctx),
             }
@@ -536,6 +544,7 @@ impl App {
             self.add_paths(dropped);
             self.page = Page::Main;
             self.viewer = None;
+            self.cropper = None;
         }
     }
 }
@@ -603,6 +612,7 @@ impl window::App for App {
             self.settings_layer(&ctx, frame, settings);
         }
         self.viewer_ui(&ctx);
+        self.cropper_ui(&ctx);
         drop_overlay(&ctx);
         self.existing_dialog(&ctx);
         self.update_dialog(&ctx);

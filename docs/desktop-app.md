@@ -169,6 +169,26 @@ On Linux, and should the viewer fail to open, clicking an image shows
 the large SDR preview instead; on Windows and macOS its **View in HDR**
 button tries the HDR viewer again.
 
+## Cropping
+
+**Crop** in the right-click menu of an image in the list, or of a
+screenshot, opens the image with a frame over it. Drag inside the frame to
+move it, drag its corners or edges to resize it, or drag outside it to draw
+a new one. **Free**, **Original**, **16:9**, **4:3** and **1:1** set the
+frame's shape; with a fixed shape the corners resize it. The size of the
+part kept shows below the picture, in pixels.
+
+**Save** (or Enter) saves that part as a new image, in the output format
+chosen for converting (for screenshots, the screenshot output), next to
+the original or in the output folder. It is cut from the decoded image as
+it is, so an HDR image stays HDR and as bright as the original; only its
+peak brightness metadata describes the part kept. The file is named with
+`_crop`, such as `shot_crop_hdr.png`, and a new one gets a number rather
+than replacing an earlier crop. A screenshot is cropped from its JPEG XR
+original when it was kept, and with the default file names its crops show
+in the Screenshots tab with the screenshot's date. The Size choice for
+converting doesn't apply: a crop keeps the pixels in the frame. Esc closes the view without saving.
+
 ## Where each HDR format shows in HDR
 
 The app shows the same sentence under the HDR format choice. A viewer not

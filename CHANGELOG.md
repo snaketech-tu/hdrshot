@@ -11,6 +11,12 @@
   installs the ARM64 download; x64 builds keep getting the x64 one, also
   when Windows 11 on Arm runs them under emulation: download the ARM64
   build once to switch.
+- **Crop**: keep part of an image and save it as a new image that stays
+  HDR. **Crop** in the right-click menu of an image or a screenshot opens
+  it with a frame to drag, with **Free**, **Original**, **16:9**, **4:3**
+  and **1:1** shapes; **Save** writes the part in the frame, in the output
+  format, with `_crop` in its name (`shot_crop_hdr.png`), as bright as the
+  original. On the command line: `--crop X,Y,WIDTH,HEIGHT`.
 - A Microsoft Store package (MSIX) for x64 and ARM64, built by the release
   workflow. Store copies are updated by the Store: they skip hdrshot's own
   update check, and **Check for updates** opens the Store's downloads page.
