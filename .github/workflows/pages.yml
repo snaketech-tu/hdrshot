@@ -29,8 +29,8 @@ env:
   BINARYEN_SHA256: 2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489
   # The wasm-bindgen CLI must be the version of the crate in Cargo.lock;
   # updating that crate means updating these two.
-  WASM_BINDGEN: 0.2.130
-  WASM_BINDGEN_SHA256: 9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f
+  WASM_BINDGEN: 0.2.131
+  WASM_BINDGEN_SHA256: 98086fb6ceb07d67906c476c7d1ea86fa1a0c6b8ccf5d1023acdaf7088fec862
 
 jobs:
   build:
@@ -40,11 +40,12 @@ jobs:
        github.event.workflow_run.event != 'pull_request')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch; no release tags, so update by hand
         with:
+          toolchain: stable
           targets: wasm32-unknown-unknown
       - name: Install wasm-bindgen and wasm-opt
         # Both downloads are checked against the hashes above before use.
@@ -64,7 +65,7 @@ jobs:
           echo "$RUNNER_TEMP/$bindgen" >> "$GITHUB_PATH"
           echo "$RUNNER_TEMP/binaryen-$BINARYEN/bin" >> "$GITHUB_PATH"
       - run: web/build.sh
-      - uses: actions/upload-pages-artifact@v5
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: target/web
 
@@ -79,5 +80,5 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/deploy-pages@v5
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         id: deployment

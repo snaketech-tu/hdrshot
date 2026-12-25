@@ -608,10 +608,10 @@ const fn cursor(grip: Grip) -> egui::CursorIcon {
 /// image's pixels, kept inside `bounds` and, with a `ratio`, to that
 /// width over height.
 fn dragged(drag: Drag, to: Pos2, bounds: Rect, ratio: Option<f32>) -> Rect {
-    let to = bounds.clamp(to);
-    let from = bounds.clamp(drag.from);
     let start = drag.frame.intersect(bounds);
-    let delta = to - from;
+    // From the pointer as it is, so a press in the margin around the
+    // picture doesn't make the frame jump; each result is clamped below.
+    let delta = to - drag.from;
     // Within [low, high], or no move if the frame fills that way.
     let limit = |d: f32, low: f32, high: f32| if low <= high { d.clamp(low, high) } else { 0.0 };
     let (left, right) = (bounds.min.x, bounds.max.x);
@@ -621,7 +621,7 @@ fn dragged(drag: Drag, to: Pos2, bounds: Rect, ratio: Option<f32>) -> Rect {
             limit(delta.x, left - start.min.x, right - start.max.x),
             limit(delta.y, top - start.min.y, bottom - start.max.y),
         )),
-        Grip::New => from_corner(from, to, bounds, ratio),
+        Grip::New => from_corner(bounds.clamp(drag.from), bounds.clamp(to), bounds, ratio),
         Grip::Corner { right, bottom } => {
             let anchor = egui::pos2(
                 if right { start.min.x } else { start.max.x },
@@ -668,8 +668,12 @@ fn dragged(drag: Drag, to: Pos2, bounds: Rect, ratio: Option<f32>) -> Rect {
 /// `bounds`, at least a pixel in size; with a `ratio`, the largest frame of
 /// that shape the pointer reaches.
 fn from_corner(anchor: Pos2, to: Pos2, bounds: Rect, ratio: Option<f32>) -> Rect {
-    let right = to.x >= anchor.x;
-    let down = to.y >= anchor.y;
+    // From an anchor on the right or bottom edge the frame can only grow
+    // back into the picture, never a pixel past it.
+    let right =
+        (to.x >= anchor.x && bounds.max.x - anchor.x >= 1.0) || anchor.x - bounds.min.x < 1.0;
+    let down =
+        (to.y >= anchor.y && bounds.max.y - anchor.y >= 1.0) || anchor.y - bounds.min.y < 1.0;
     let room_x = if right {
         bounds.max.x - anchor.x
     } else {
@@ -906,5 +910,75 @@ mod tests {
                 height: 29
             }
         );
+    }
+
+    #[test]
+    fn edges_dragged_past_the_picture_stop_at_it() {
+        let frame = Rect::from_min_max(egui::pos2(100.0, 50.0), egui::pos2(200.0, 150.0));
+        // Pressed just inside the right edge, dragged far past the picture.
+        let right = drag(
+            Grip::Right,
+            frame,
+            egui::pos2(195.0, 100.0),
+            egui::pos2(999.0, 100.0),
+            None,
+        );
+        assert_eq!(right.max.x, 400.0);
+        let top = drag(
+            Grip::Top,
+            frame,
+            egui::pos2(150.0, 55.0),
+            egui::pos2(150.0, -99.0),
+            None,
+        );
+        assert_eq!(top.min.y, 0.0);
+    }
+
+    #[test]
+    fn edges_pressed_in_the_margin_dont_jump() {
+        let full = bounds();
+        // Pressed 10 pixels outside the right edge: the frame keeps its
+        // size on the press, then follows the pointer's movement.
+        let pressed = drag(
+            Grip::Right,
+            full,
+            egui::pos2(410.0, 100.0),
+            egui::pos2(410.0, 100.0),
+            None,
+        );
+        assert_eq!(pressed, full);
+        let moved = drag(
+            Grip::Right,
+            full,
+            egui::pos2(410.0, 100.0),
+            egui::pos2(380.0, 100.0),
+            None,
+        );
+        assert_eq!(moved.max.x, 370.0);
+        let corner = drag(
+            Grip::Corner {
+                right: true,
+                bottom: true,
+            },
+            full,
+            egui::pos2(410.0, 210.0),
+            egui::pos2(410.0, 210.0),
+            None,
+        );
+        assert_eq!(corner, full);
+    }
+
+    #[test]
+    fn new_frames_from_the_far_margin_stay_inside() {
+        // A click in the margin right of and below the picture.
+        let click = drag(
+            Grip::New,
+            bounds(),
+            egui::pos2(410.0, 210.0),
+            egui::pos2(410.0, 210.0),
+            None,
+        );
+        assert!(bounds().contains_rect(click));
+        assert_eq!(click.size(), Vec2::splat(1.0));
     }
 }

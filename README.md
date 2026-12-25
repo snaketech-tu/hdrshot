@@ -101,8 +101,10 @@ reach. See [the viewer docs](https://github.com/snaketech-tu/hdrshot/blob/main/d
 | Platform | Desktop app | Command line |
 | --- | --- | --- |
 | Windows 10/11 (x64) | [`hdrshot.exe`](https://github.com/snaketech-tu/hdrshot/releases/latest/download/hdrshot.exe) | [`hdrshot-cli.exe`](https://github.com/snaketech-tu/hdrshot/releases/latest/download/hdrshot-cli.exe) |
+| Windows 10/11 (ARM64) | [`hdrshot-arm64.exe`](https://github.com/snaketech-tu/hdrshot/releases/latest/download/hdrshot-arm64.exe) | [`hdrshot-cli-arm64.exe`](https://github.com/snaketech-tu/hdrshot/releases/latest/download/hdrshot-cli-arm64.exe) |
 | macOS 11+ (Apple silicon and Intel) | [`hdrshot-gui-macos.dmg`](https://github.com/snaketech-tu/hdrshot/releases/latest/download/hdrshot-gui-macos.dmg) | [`hdrshot-cli-macos.tar.gz`](https://github.com/snaketech-tu/hdrshot/releases/latest/download/hdrshot-cli-macos.tar.gz) |
 | Linux (x64) | [`hdrshot-gui-linux-x64.tar.gz`](https://github.com/snaketech-tu/hdrshot/releases/latest/download/hdrshot-gui-linux-x64.tar.gz) | [`hdrshot-cli-linux-x64.tar.gz`](https://github.com/snaketech-tu/hdrshot/releases/latest/download/hdrshot-cli-linux-x64.tar.gz) |
+| Linux (ARM64) | [`hdrshot-gui-linux-arm64.tar.gz`](https://github.com/snaketech-tu/hdrshot/releases/latest/download/hdrshot-gui-linux-arm64.tar.gz) | [`hdrshot-cli-linux-arm64.tar.gz`](https://github.com/snaketech-tu/hdrshot/releases/latest/download/hdrshot-cli-linux-arm64.tar.gz) |
 
 No installer. Checksums are in `SHA256SUMS.txt` on each release. The builds
 aren't signed with a paid certificate, so the first launch needs an extra

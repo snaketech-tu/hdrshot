@@ -299,7 +299,18 @@ impl App {
             dashed_outline(painter, rect.shrink(1.0), 12.0, stroke);
         }
 
-        let center = rect.center() - Vec2::new(0.0, 16.0);
+        // Everything moves up by half of any extra tag rows, so the whole
+        // stays centered, as far as the icon still fits below the top. In a
+        // drop area too short for it all, the tags are cut off at the
+        // bottom instead of drawing over what is below.
+        let painter = &painter.with_clip_rect(rect);
+        let tags = FormatTags::new(painter, visuals, rect.width());
+        // The icon's top is 76 above `center` and stays 4 inside the outline.
+        let lowest_center = rect.top() + 76.0 + 4.0;
+        let room_above = (rect.center().y - 16.0 - lowest_center).max(0.0);
+        let shift = (tags.extra_height() / 2.0).min(room_above);
+        let mut center = rect.center() - Vec2::new(0.0, 16.0 + shift);
+        center.y = center.y.max(lowest_center);
         let circle = center - Vec2::new(0.0, 46.0);
         painter.circle_filled(
             circle,
@@ -330,12 +341,7 @@ impl App {
             egui::FontId::proportional(13.0),
             visuals.weak_text_color(),
         );
-        format_tags(
-            painter,
-            center + Vec2::new(0.0, 58.0),
-            visuals,
-            rect.width(),
-        );
+        tags.paint(painter, visuals, center + Vec2::new(0.0, 58.0));
 
         if response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -435,35 +441,105 @@ pub(crate) fn drop_overlay(ctx: &egui::Context) {
     );
 }
 
-/// The input formats as small tags in a row centered on `center`, as many
-/// as fit in `width`.
-fn format_tags(painter: &egui::Painter, center: egui::Pos2, visuals: &egui::Visuals, width: f32) {
-    let font = egui::FontId::proportional(11.5);
-    let color = visuals.weak_text_color();
-    let gap = 6.0;
-    let mut galleys: Vec<_> = FORMATS
-        .iter()
-        .map(|f| painter.layout_no_wrap((*f).to_owned(), font.clone(), color))
-        .collect();
-    let row_width = |galleys: &[std::sync::Arc<egui::Galley>]| {
-        galleys.iter().map(|g| g.size().x + 16.0 + gap).sum::<f32>() - gap
-    };
-    while galleys.len() > 1 && row_width(&galleys) > width - 32.0 {
-        galleys.pop();
+/// Gap between the input format tags, across and down.
+const TAG_GAP: f32 = 6.0;
+
+/// The input formats as small tags, wrapped onto as many rows as the drop
+/// area's width needs, the rows as even as they can be.
+struct FormatTags {
+    galleys: Vec<std::sync::Arc<egui::Galley>>,
+    widths: Vec<f32>,
+    rows: Vec<std::ops::Range<usize>>,
+    row_height: f32,
+}
+
+impl FormatTags {
+    fn new(painter: &egui::Painter, visuals: &egui::Visuals, width: f32) -> Self {
+        let font = egui::FontId::proportional(11.5);
+        let galleys: Vec<_> = FORMATS
+            .iter()
+            .map(|f| {
+                painter.layout_no_wrap((*f).to_owned(), font.clone(), visuals.weak_text_color())
+            })
+            .collect();
+        let widths: Vec<f32> = galleys.iter().map(|g| g.size().x + 16.0).collect();
+        let rows = tag_rows(&widths, TAG_GAP, width - 32.0);
+        let row_height = galleys.iter().map(|g| g.size().y + 6.0).fold(0.0, f32::max);
+        Self {
+            galleys,
+            widths,
+            rows,
+            row_height,
+        }
     }
-    let mut x = center.x - row_width(&galleys) / 2.0;
-    for galley in galleys {
-        let size = galley.size() + Vec2::new(16.0, 6.0);
-        let rect = egui::Rect::from_min_size(egui::pos2(x, center.y - size.y / 2.0), size);
-        painter.rect(
-            rect,
-            size.y / 2.0,
-            visuals.widgets.inactive.bg_fill,
-            Stroke::NONE,
-            StrokeKind::Inside,
-        );
-        painter.galley(rect.center() - galley.size() / 2.0, galley, color);
-        x = rect.right() + gap;
+
+    /// How much taller the tags are than a single row.
+    fn extra_height(&self) -> f32 {
+        self.rows.len().saturating_sub(1) as f32 * (self.row_height + TAG_GAP)
+    }
+
+    /// Paints the tags with the first row centered on `first_row`.
+    fn paint(self, painter: &egui::Painter, visuals: &egui::Visuals, first_row: egui::Pos2) {
+        let color = visuals.weak_text_color();
+        let mut y = first_row.y;
+        for row in self.rows {
+            let row_width = self.widths[row.clone()]
+                .iter()
+                .map(|w| w + TAG_GAP)
+                .sum::<f32>()
+                - TAG_GAP;
+            let mut x = first_row.x - row_width / 2.0;
+            for galley in &self.galleys[row] {
+                let size = galley.size() + Vec2::new(16.0, 6.0);
+                let rect = egui::Rect::from_min_size(egui::pos2(x, y - size.y / 2.0), size);
+                painter.rect(
+                    rect,
+                    size.y / 2.0,
+                    visuals.widgets.inactive.bg_fill,
+                    Stroke::NONE,
+                    StrokeKind::Inside,
+                );
+                painter.galley(rect.center() - galley.size() / 2.0, galley.clone(), color);
+                x = rect.right() + TAG_GAP;
+            }
+            y += self.row_height + TAG_GAP;
+        }
+    }
+}
+
+/// Splits tags of the given `widths` into rows no wider than `max`: as few
+/// rows as wrapping needs, with the tags spread evenly over them when they
+/// still fit that way. A tag wider than `max` gets a row of its own.
+fn tag_rows(widths: &[f32], gap: f32, max: f32) -> Vec<std::ops::Range<usize>> {
+    let fits = |row: &[f32]| row.iter().map(|w| w + gap).sum::<f32>() - gap <= max;
+    let mut greedy = Vec::new();
+    let mut start = 0;
+    for end in 1..=widths.len() {
+        if end - start > 1 && !fits(&widths[start..end]) {
+            greedy.push(start..end - 1);
+            start = end - 1;
+        }
+    }
+    if start < widths.len() {
+        greedy.push(start..widths.len());
+    }
+    // The same number of rows, the first `widths.len() % rows` of them with
+    // one tag more than the rest.
+    let rows = greedy.len().max(1);
+    let (per_row, longer) = (widths.len() / rows, widths.len() % rows);
+    let mut even = Vec::with_capacity(rows);
+    let mut start = 0;
+    for row in 0..rows {
+        let end = start + per_row + usize::from(row < longer);
+        if end > start {
+            even.push(start..end);
+        }
+        start = end;
+    }
+    if even.len() == greedy.len() && even.iter().all(|row| fits(&widths[row.clone()])) {
+        even
+    } else {
+        greedy
     }
 }
 
@@ -633,5 +709,25 @@ mod tests {
             None
         );
         assert_eq!(choose_tip(&[], [None, None]), None);
+    }
+
+    #[test]
+    fn format_tags_wrap_instead_of_dropping() {
+        let widths = [60.0; 8];
+        // All fit on one row.
+        assert_eq!(tag_rows(&widths, 6.0, 600.0), vec![0..8]);
+        // Six fit on a row; the eight are spread four and four.
+        assert_eq!(tag_rows(&widths, 6.0, 400.0), vec![0..4, 4..8]);
+        // Seven over three rows: three, two and two, not three, three, one.
+        assert_eq!(tag_rows(&[60.0; 7], 6.0, 200.0), vec![0..3, 3..5, 5..7]);
+        // Uneven tags that don't fit evenly keep the greedy split.
+        let uneven = [20.0, 20.0, 200.0, 200.0];
+        assert_eq!(tag_rows(&uneven, 0.0, 250.0), vec![0..3, 3..4]);
+        // A tag wider than the room still shows, on a row of its own.
+        assert_eq!(tag_rows(&[500.0, 10.0], 6.0, 100.0), vec![0..1, 1..2]);
+        assert_eq!(
+            tag_rows(&[], 6.0, 100.0),
+            Vec::<std::ops::Range<usize>>::new()
+        );
     }
 }
