@@ -299,7 +299,10 @@ impl App {
             dashed_outline(painter, rect.shrink(1.0), 12.0, stroke);
         }
 
-        let center = rect.center() - Vec2::new(0.0, 16.0);
+        // Everything moves up by half of any extra tag rows, so the whole
+        // stays centered in the drop area.
+        let tags = FormatTags::new(painter, visuals, rect.width());
+        let center = rect.center() - Vec2::new(0.0, 16.0 + tags.extra_height() / 2.0);
         let circle = center - Vec2::new(0.0, 46.0);
         painter.circle_filled(
             circle,
@@ -330,12 +333,7 @@ impl App {
             egui::FontId::proportional(13.0),
             visuals.weak_text_color(),
         );
-        format_tags(
-            painter,
-            center + Vec2::new(0.0, 58.0),
-            visuals,
-            rect.width(),
-        );
+        tags.paint(painter, visuals, center + Vec2::new(0.0, 58.0));
 
         if response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -435,37 +433,69 @@ pub(crate) fn drop_overlay(ctx: &egui::Context) {
     );
 }
 
-/// The input formats as small tags, centered on `center` and wrapped onto
-/// as many rows as `width` needs, the rows as even as they can be.
-fn format_tags(painter: &egui::Painter, center: egui::Pos2, visuals: &egui::Visuals, width: f32) {
-    let font = egui::FontId::proportional(11.5);
-    let color = visuals.weak_text_color();
-    let gap = 6.0;
-    let galleys: Vec<_> = FORMATS
-        .iter()
-        .map(|f| painter.layout_no_wrap((*f).to_owned(), font.clone(), color))
-        .collect();
-    let widths: Vec<f32> = galleys.iter().map(|g| g.size().x + 16.0).collect();
-    let mut y = center.y;
-    for row in tag_rows(&widths, gap, width - 32.0) {
-        let row_width = widths[row.clone()].iter().map(|w| w + gap).sum::<f32>() - gap;
-        let mut x = center.x - row_width / 2.0;
-        let mut height = 0.0_f32;
-        for galley in &galleys[row] {
-            let size = galley.size() + Vec2::new(16.0, 6.0);
-            let rect = egui::Rect::from_min_size(egui::pos2(x, y - size.y / 2.0), size);
-            painter.rect(
-                rect,
-                size.y / 2.0,
-                visuals.widgets.inactive.bg_fill,
-                Stroke::NONE,
-                StrokeKind::Inside,
-            );
-            painter.galley(rect.center() - galley.size() / 2.0, galley.clone(), color);
-            x = rect.right() + gap;
-            height = height.max(size.y);
+/// Gap between the input format tags, across and down.
+const TAG_GAP: f32 = 6.0;
+
+/// The input formats as small tags, wrapped onto as many rows as the drop
+/// area's width needs, the rows as even as they can be.
+struct FormatTags {
+    galleys: Vec<std::sync::Arc<egui::Galley>>,
+    widths: Vec<f32>,
+    rows: Vec<std::ops::Range<usize>>,
+    row_height: f32,
+}
+
+impl FormatTags {
+    fn new(painter: &egui::Painter, visuals: &egui::Visuals, width: f32) -> Self {
+        let font = egui::FontId::proportional(11.5);
+        let galleys: Vec<_> = FORMATS
+            .iter()
+            .map(|f| {
+                painter.layout_no_wrap((*f).to_owned(), font.clone(), visuals.weak_text_color())
+            })
+            .collect();
+        let widths: Vec<f32> = galleys.iter().map(|g| g.size().x + 16.0).collect();
+        let rows = tag_rows(&widths, TAG_GAP, width - 32.0);
+        let row_height = galleys.iter().map(|g| g.size().y + 6.0).fold(0.0, f32::max);
+        Self {
+            galleys,
+            widths,
+            rows,
+            row_height,
         }
-        y += height + gap;
+    }
+
+    /// How much taller the tags are than a single row.
+    fn extra_height(&self) -> f32 {
+        self.rows.len().saturating_sub(1) as f32 * (self.row_height + TAG_GAP)
+    }
+
+    /// Paints the tags with the first row centered on `first_row`.
+    fn paint(self, painter: &egui::Painter, visuals: &egui::Visuals, first_row: egui::Pos2) {
+        let color = visuals.weak_text_color();
+        let mut y = first_row.y;
+        for row in self.rows {
+            let row_width = self.widths[row.clone()]
+                .iter()
+                .map(|w| w + TAG_GAP)
+                .sum::<f32>()
+                - TAG_GAP;
+            let mut x = first_row.x - row_width / 2.0;
+            for galley in &self.galleys[row] {
+                let size = galley.size() + Vec2::new(16.0, 6.0);
+                let rect = egui::Rect::from_min_size(egui::pos2(x, y - size.y / 2.0), size);
+                painter.rect(
+                    rect,
+                    size.y / 2.0,
+                    visuals.widgets.inactive.bg_fill,
+                    Stroke::NONE,
+                    StrokeKind::Inside,
+                );
+                painter.galley(rect.center() - galley.size() / 2.0, galley.clone(), color);
+                x = rect.right() + TAG_GAP;
+            }
+            y += self.row_height + TAG_GAP;
+        }
     }
 }
 

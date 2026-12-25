@@ -12,7 +12,6 @@ use std::process::Command;
 use std::time::Duration;
 
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
 const RELEASES_URL: &str = "https://api.github.com/repos/snaketech-tu/hdrshot/releases?per_page=30";
 
@@ -91,6 +90,14 @@ struct ApiAsset {
 }
 
 fn agent() -> ureq::Agent {
+    // ring does the TLS cryptography (see Cargo.toml). Installing it fails
+    // only when it is installed already, which is fine.
+    #[expect(
+        deprecated,
+        reason = "ring lacks post-quantum key exchange, which update checks don't need"
+    )]
+    let provider = rustls::crypto::ring::default_provider();
+    let _ = provider.install_default();
     // The system's certificates, so HTTPS also works behind proxies that
     // add their own.
     let tls = ureq::tls::TlsConfig::builder()
@@ -395,7 +402,7 @@ fn listed_sum(list: &str, name: &str) -> Option<String> {
 /// The SHA-256 of the file at `path`, in lowercase hex.
 fn sha256(path: &Path) -> io::Result<String> {
     let mut file = File::open(path)?;
-    let mut digest = Sha256::new();
+    let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
     let mut buffer = vec![0; 1 << 16];
     loop {
         let read = file.read(&mut buffer)?;
@@ -404,10 +411,14 @@ fn sha256(path: &Path) -> io::Result<String> {
         }
         digest.update(&buffer[..read]);
     }
-    Ok(digest.finalize().iter().fold(String::new(), |mut hex, b| {
-        let _ = write!(hex, "{b:02x}");
-        hex
-    }))
+    Ok(digest
+        .finish()
+        .as_ref()
+        .iter()
+        .fold(String::new(), |mut hex, b| {
+            let _ = write!(hex, "{b:02x}");
+            hex
+        }))
 }
 
 /// Starts the updated app, which waits for this one to quit.

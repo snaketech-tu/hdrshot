@@ -23,11 +23,15 @@ hdrshot-core = { version = "2.10.1", path = "../hdrshot-core", features = ["serd
 png = "0.18.1"
 rayon = "1.12.0"
 rfd = "0.18.0"
+ring = "0.17.14"
 ron = "0.12.3"
 serde = { version = "1.0.230", features = ["derive"] }
-sha2 = "0.11.3"
 softbuffer = "0.4"
-ureq = { version = "3.5.2", default-features = false, features = ["json", "platform-verifier", "rustls"] }
+# ureq's `rustls` feature uses aws-lc-rs since 3.6, which builds a large C
+# library; ring (already used for checksums) is installed as rustls's
+# provider in update.rs instead.
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+ureq = { version = "3.6.0", default-features = false, features = ["json", "platform-verifier", "rustls-no-provider", "rustls-webpki-roots"] }
 winit = "0.30.13"
 trash = "5.4"
 

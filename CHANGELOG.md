@@ -9,10 +9,8 @@
   of the page still link to the desktop app.
 - Dependencies updated: jxr 0.5.3, zune-jpegxl 0.5.5 (JPEG XL output),
   zune-jpeg 0.5.19, serde 1.0.230 (1.0.229 was yanked), ureq 3.6, notify
-  9.0.1, trash 5.4.2, wasm-bindgen 0.2.131 and others.
-- The updater checks downloads with the pure-Rust `sha2` crate instead of
-  `ring`, so building the app no longer needs a C compiler or assembler
-  for it.
+  9.0.1, trash 5.4.2, wasm-bindgen 0.2.131 and others. Update checks
+  keep using ring for HTTPS, where ureq 3.6 would switch to aws-lc-rs.
 - The GitHub Actions in the workflows are pinned to commit hashes.
 
 ### Fixed
