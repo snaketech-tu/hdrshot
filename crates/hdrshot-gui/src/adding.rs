@@ -54,7 +54,7 @@ fn choose_tip(hidden: &[String], tips: impl IntoIterator<Item = Option<Tip>>) ->
 }
 
 /// Smallest height of the empty window's drop area, which fits its text.
-const MIN_DROP_HEIGHT: f32 = 220.0;
+const MIN_DROP_HEIGHT: f32 = 180.0;
 
 /// Each file of `paths` once, however spelled, with its row among `rows`
 /// if it has one there. Each path is read once, so thousands of files on
@@ -300,9 +300,14 @@ impl App {
         }
 
         // Everything moves up by half of any extra tag rows, so the whole
-        // stays centered in the drop area.
+        // stays centered, as far as the icon still fits below the top. In a
+        // drop area too short for it all, the tags are cut off at the
+        // bottom instead of drawing over what is below.
+        let painter = &painter.with_clip_rect(rect);
         let tags = FormatTags::new(painter, visuals, rect.width());
-        let center = rect.center() - Vec2::new(0.0, 16.0 + tags.extra_height() / 2.0);
+        let room_above = (rect.height() / 2.0 - 16.0 - 84.0).max(0.0);
+        let shift = (tags.extra_height() / 2.0).min(room_above);
+        let center = rect.center() - Vec2::new(0.0, 16.0 + shift);
         let circle = center - Vec2::new(0.0, 46.0);
         painter.circle_filled(
             circle,

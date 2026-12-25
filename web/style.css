@@ -191,8 +191,10 @@ footer .made { display: inline-flex; align-items: center; gap: 5px; }
   .get { grid-template-columns: 1fr; }
 }
 
-/* Phones and tablets can't run the desktop app, and the header and the end
-   of the page link to it anyway: the converter comes first. */
-@media (hover: none) and (pointer: coarse) {
+/* Phones can't run the desktop app, and the header and the end of the page
+   link to it anyway: the converter comes first. A touch screen that is
+   narrow (upright) or short (sideways) is a phone; tablets and Windows
+   touch devices are larger both ways. */
+@media (pointer: coarse) and (max-width: 520px), (pointer: coarse) and (max-height: 520px) {
   .notice { display: none; }
 }
