@@ -513,7 +513,7 @@ impl Batch {
 
     /// Average time per file so far.
     fn seconds_per_file(&self) -> Option<f64> {
-        (self.done > 0).then(|| (self.last_finished - self.started) / self.done as f64)
+        (self.done > 0).then_some((self.last_finished - self.started) / self.done as f64)
     }
 
     /// How far along the batch is at `now`, from 0 to 1. The file being

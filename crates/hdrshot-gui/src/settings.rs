@@ -170,6 +170,11 @@ impl App {
             ui.label(RichText::new("Settings").font(theme::semibold(18.0)));
         });
         ui.add_space(4.0);
+        // The scroll bar floats over the content by default; keep the
+        // cards' right edge clear of it.
+        let scroll = &mut ui.spacing_mut().scroll;
+        scroll.floating_allocated_width =
+            scroll.bar_inner_margin + scroll.bar_width + scroll.bar_outer_margin;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| self.settings_sections(ui));
