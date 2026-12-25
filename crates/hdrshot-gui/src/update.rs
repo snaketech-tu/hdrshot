@@ -12,6 +12,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 const RELEASES_URL: &str = "https://api.github.com/repos/snaketech-tu/hdrshot/releases?per_page=30";
 
@@ -394,7 +395,7 @@ fn listed_sum(list: &str, name: &str) -> Option<String> {
 /// The SHA-256 of the file at `path`, in lowercase hex.
 fn sha256(path: &Path) -> io::Result<String> {
     let mut file = File::open(path)?;
-    let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut digest = Sha256::new();
     let mut buffer = vec![0; 1 << 16];
     loop {
         let read = file.read(&mut buffer)?;
@@ -403,14 +404,10 @@ fn sha256(path: &Path) -> io::Result<String> {
         }
         digest.update(&buffer[..read]);
     }
-    Ok(digest
-        .finish()
-        .as_ref()
-        .iter()
-        .fold(String::new(), |mut hex, b| {
-            let _ = write!(hex, "{b:02x}");
-            hex
-        }))
+    Ok(digest.finalize().iter().fold(String::new(), |mut hex, b| {
+        let _ = write!(hex, "{b:02x}");
+        hex
+    }))
 }
 
 /// Starts the updated app, which waits for this one to quit.

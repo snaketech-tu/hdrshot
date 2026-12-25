@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The browser version no longer shows the desktop app notice on phones,
+  so the converter is the first thing on the page. The header and the end
+  of the page still link to the desktop app.
+- Dependencies updated: jxr 0.5.3, zune-jpegxl 0.5.5 (JPEG XL output),
+  zune-jpeg 0.5.19, serde 1.0.230 (1.0.229 was yanked), ureq 3.6, notify
+  9.0.1, trash 5.4.2, wasm-bindgen 0.2.131 and others.
+- The updater checks downloads with the pure-Rust `sha2` crate instead of
+  `ring`, so building the app no longer needs a C compiler or assembler
+  for it.
+- The GitHub Actions in the workflows are pinned to commit hashes.
+
+### Fixed
+
+- The empty window's drop area listed only the input formats that fit on
+  one line, so at the default window size JPEG XL and HDR PNG were
+  missing. The formats now wrap onto a second line.
+- On the Settings page, the scroll bar no longer draws over the right
+  edge of the cards.
+
 ## [2.10.1] - 2026-12-11
 
 ### Added

@@ -17,6 +17,12 @@ repository = "https://github.com/snaketech-tu/hdrshot"
 keywords = ["hdr", "jxr", "avif", "ultrahdr", "png"]
 categories = ["multimedia::images", "command-line-utilities"]
 
+# Pinned exactly: hdrshot-core's jxl.rs rebuilds the image header this
+# version writes, bit for bit. Declared here once so an update changes one
+# line (hdrshot-core lists it twice, once with threads outside the browser).
+[workspace.dependencies]
+zune-jpegxl = { version = "=0.5.5", default-features = false, features = ["std"] }
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
