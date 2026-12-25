@@ -641,7 +641,8 @@ pub fn output_paths(input: &Path, options: &ConvertOptions) -> Outputs {
             // into that subfolder again, not one inside it.
             let made = options.crop.is_some()
                 && options.naming.subfolders
-                && parent.file_name().is_some_and(|n| n == "hdr" || n == "sdr");
+                && parent.file_name().is_some_and(|n| n == "hdr" || n == "sdr")
+                && crop::made_by_hdrshot(input);
             let originals = originals || made;
             match parent.parent() {
                 Some(above) if originals => Some(above.to_path_buf()),
@@ -1252,9 +1253,16 @@ mod tests {
 
         let mut sub = options;
         sub.naming.subfolders = true;
-        let made = dir.join("hdr").join("shot.png");
+        let made = dir.join("hdr").join("shot_hdr.png");
         let paths = output_paths(&made, &sub);
         assert_eq!(paths.hdr, Some(dir.join("hdr").join("shot_crop_hdr.png")));
+        // A folder of one's own named hdr is left as it is.
+        let own = dir.join("hdr").join("shot.jxr");
+        let paths = output_paths(&own, &sub);
+        assert_eq!(
+            paths.sdr,
+            Some(dir.join("hdr").join("sdr").join("shot_crop_sdr.png"))
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

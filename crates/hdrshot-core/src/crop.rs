@@ -113,12 +113,18 @@ pub fn crop(image: &ScRgbImage, area: Crop) -> ScRgbImage {
 /// or `_sdr` it had as an image made by hdrshot, so cropping `shot_hdr.png`
 /// saves `shot_crop_hdr.png` rather than `shot_hdr_crop_hdr.png`.
 pub fn cropped_stem(stem: &str) -> String {
-    // Without the number of a second file, as in `shot_hdr (2)`.
+    // Without the number of a second file made by hdrshot, as in
+    // `shot_hdr (2)`; the number of a second screenshot, as in `shot (2)`,
+    // stays, so it doesn't get the crop name of the first.
     let stem = stem
         .strip_suffix(')')
         .and_then(|s| s.rsplit_once(" ("))
         .filter(|(base, n)| {
-            !base.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+            !n.is_empty()
+                && n.bytes().all(|b| b.is_ascii_digit())
+                && ["_hdr", "_sdr", CROP_ENDING]
+                    .iter()
+                    .any(|e| base.ends_with(e))
         })
         .map_or(stem, |(base, _)| base);
     let base = stem
@@ -127,6 +133,20 @@ pub fn cropped_stem(stem: &str) -> String {
         .filter(|base| !base.is_empty())
         .unwrap_or(stem);
     format!("{base}{CROP_ENDING}")
+}
+
+/// Whether `path` is named like an image hdrshot made: ending in `_hdr`
+/// or `_sdr`, maybe with the number of a second file, as in `shot_hdr (2)`.
+pub fn made_by_hdrshot(path: &std::path::Path) -> bool {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let base = stem
+        .strip_suffix(')')
+        .and_then(|s| s.rsplit_once(" ("))
+        .map_or(stem, |(base, _)| base);
+    base.ends_with("_hdr") || base.ends_with("_sdr")
 }
 
 /// What [`cropped_stem`] puts at the end of a name.
@@ -205,7 +225,7 @@ mod tests {
         assert_eq!(cropped_stem("shot_crop_hdr"), "shot_crop_crop");
         assert_eq!(cropped_stem("shot_crop_hdr (2)"), "shot_crop_crop");
         assert_eq!(cropped_stem("shot_hdr (12)"), "shot_crop");
-        assert_eq!(cropped_stem("Game (2)"), "Game_crop");
+        assert_eq!(cropped_stem("Game (2)"), "Game (2)_crop");
         assert_eq!(cropped_stem("Game (x)"), "Game (x)_crop");
     }
 }

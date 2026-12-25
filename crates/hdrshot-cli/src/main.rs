@@ -194,7 +194,8 @@ struct Args {
     /// the top left corner, e.g. 100,50,1920,1080 (--info gives an image's
     /// size). An area reaching past an edge stops at it. The result stays
     /// HDR, as bright as the original, and is saved with _crop in its name,
-    /// e.g. shot_crop_hdr.png, so the full image is never replaced.
+    /// e.g. shot_crop_hdr.png, so the full image is never replaced; an
+    /// earlier crop is kept and the new one numbered, unless --overwrite.
     #[arg(long, value_name = "X,Y,W,H", conflicts_with_all = [
         "watch", "capture", "shortcuts", "trash_originals", "view", "info",
     ])]
@@ -541,8 +542,10 @@ impl Args {
             },
             max_height: self.max_height,
             crop: self.crop,
-            existing: match (self.overwrite, self.keep_both) {
+            existing: match (self.overwrite, self.keep_both || self.crop.is_some()) {
                 (true, _) => Existing::Replace,
+                // A crop's name doesn't say which part it holds, so a new
+                // one never stands in for an earlier one.
                 (false, true) => Existing::KeepBoth,
                 (false, false) => Existing::Skip,
             },

@@ -31,6 +31,9 @@ pub(crate) const CROP_HINT: &str = "Keep part of the image, saved as a new image
 /// The open crop view.
 pub(crate) struct Cropper {
     path: PathBuf,
+    /// The image made from it, cropped instead if `path` is moved to the
+    /// Recycle Bin while the view is open.
+    made: Option<PathBuf>,
     /// The options it is saved with; `crop` is filled in on saving.
     options: ConvertOptions,
     loaded: Receiver<Result<Loaded, String>>,
@@ -139,19 +142,21 @@ impl App {
             crate::Status::Done(outputs) => outputs.hdr.clone().or_else(|| outputs.sdr.clone()),
             crate::Status::Waiting | crate::Status::Converting | crate::Status::Failed(_) => None,
         };
-        let path = match made {
-            Some(made) if entry.original_gone => made,
+        let path = match &made {
+            Some(made) if entry.original_gone => made.clone(),
             _ => entry.path.clone(),
         };
         let screenshot = self.is_screenshot(&entry.path);
         let options = self.batch_options(crate::Existing::KeepBoth, screenshot);
-        self.open_cropper(path, options, ctx);
+        self.open_cropper(path, made, options, ctx);
     }
 
-    /// Opens the crop view on `path`, to save its crop with `options`.
+    /// Opens the crop view on `path`, to save its crop with `options`;
+    /// `made` is the image made from it, if any.
     pub(crate) fn open_cropper(
         &mut self,
         path: PathBuf,
+        made: Option<PathBuf>,
         options: ConvertOptions,
         ctx: &egui::Context,
     ) {
@@ -191,6 +196,7 @@ impl App {
         self.viewer = None;
         self.cropper = Some(Cropper {
             path,
+            made,
             options,
             loaded,
             picture: None,
@@ -221,10 +227,12 @@ impl App {
             return;
         };
         let (frame, size) = (picture.frame, picture.size);
-        let (path, options) = (cropper.path, cropper.options);
+        let (path, made, options) = (cropper.path, cropper.made, cropper.options);
         self.show_toast("Saving the cropped image…".to_owned(), ctx);
         self.events.in_background(move || {
-            AppEvent::Cropped(save(&path, frame, size, options).map_err(|e| e.to_string()))
+            AppEvent::Cropped(
+                save(&path, made.as_deref(), frame, size, options).map_err(|e| e.to_string()),
+            )
         });
     }
 
@@ -548,10 +556,11 @@ fn paint_frame(painter: &egui::Painter, shown: Rect, frame: Rect) {
 
 /// Saves the part `frame` of `path`, an image `size` big, with `options`.
 /// A JPEG XR moved to the Recycle Bin after converting while the view was
-/// open is cropped from the image made from it instead, the frame scaled
-/// to its size.
+/// open is cropped from `made`, the image made from it, instead, the frame
+/// scaled to its size.
 fn save(
     path: &std::path::Path,
+    made: Option<&std::path::Path>,
     frame: Rect,
     size: Vec2,
     options: ConvertOptions,
@@ -562,16 +571,23 @@ fn save(
     let _one = SAVING
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let made = hdrshot_core::output_paths(path, &options);
-    let source = match [made.hdr, made.sdr]
-        .into_iter()
-        .flatten()
-        .find(|p| p.exists())
-    {
-        Some(made) if !path.exists() => made,
-        _ => path.to_path_buf(),
+    let source = if path.exists() {
+        path.to_path_buf()
+    } else {
+        made.filter(|made| made.exists())
+            .map(std::path::Path::to_path_buf)
+            .ok_or_else(|| std::io::Error::other(format!("{} is gone", path.display())))?
     };
     let (width, height) = hdrshot_core::input::dimensions(&source)?;
+    // The same picture, maybe smaller: not another image.
+    let ratio = |w: f32, h: f32| w / h;
+    if (ratio(width as f32, height as f32) / ratio(size.x, size.y) - 1.0).abs() > 0.01 {
+        return Err(std::io::Error::other(format!(
+            "{} is gone, and the image made from it has another shape",
+            path.display()
+        ))
+        .into());
+    }
     let scale = Vec2::new(width as f32 / size.x, height as f32 / size.y);
     let frame = Rect::from_min_max(
         (frame.min.to_vec2() * scale).to_pos2(),

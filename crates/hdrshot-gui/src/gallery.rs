@@ -848,8 +848,8 @@ enum ShotAction {
     Open(PathBuf),
     ShowInFolder(PathBuf),
     Convert(PathBuf),
-    /// Open the crop view on this file.
-    Crop(PathBuf),
+    /// Open the crop view on this file; the image made from it, if any.
+    Crop(PathBuf, Option<PathBuf>),
     /// Move these files of a screenshot to the Recycle Bin.
     Trash(Vec<PathBuf>),
 }
@@ -1231,12 +1231,12 @@ impl App {
             ShotAction::ShowInFolder(path) => self.show_file_in_folder(&path, ctx),
             ShotAction::CopyFile(path) => self.copy_saved(path, ctx),
             ShotAction::Convert(path) => self.convert_shot(path, ctx),
-            ShotAction::Crop(path) => {
+            ShotAction::Crop(path, made) => {
                 let options = ConvertOptions {
                     existing: Existing::KeepBoth,
                     ..self.shot_options()
                 };
-                self.open_cropper(path, options, ctx);
+                self.open_cropper(path, made, options, ctx);
             }
             ShotAction::Trash(files) => self.trash_shot(files, ctx),
         }
@@ -1640,6 +1640,14 @@ fn tile_buttons(
     action
 }
 
+/// Crop for `shot`, whose images are `outputs`: from its JPEG XR if it
+/// was kept, so nothing is lost.
+fn crop_action(shot: &Shot, outputs: &Outputs) -> ShotAction {
+    let path = shot.original.clone().unwrap_or_else(|| shot.image.clone());
+    let made = (outputs.hdr.clone()).or_else(|| outputs.sdr.clone());
+    ShotAction::Crop(path, made)
+}
+
 /// The right-click menu of a screenshot's tile.
 fn shot_menu(ui: &mut egui::Ui, shot: &Shot, place: usize) -> Option<ShotAction> {
     let mut action = None;
@@ -1679,7 +1687,7 @@ fn shot_menu(ui: &mut egui::Ui, shot: &Shot, place: usize) -> Option<ShotAction>
         .add_enabled(outputs.sdr.is_some(), egui::Button::new("Open SDR image"))
         .clicked()
     {
-        action = outputs.sdr.map(ShotAction::Open);
+        action = outputs.sdr.clone().map(ShotAction::Open);
     }
     if ui.button("View").clicked() {
         action = Some(ShotAction::View(place));
@@ -1689,9 +1697,7 @@ fn shot_menu(ui: &mut egui::Ui, shot: &Shot, place: usize) -> Option<ShotAction>
         .on_hover_text(crate::crop::CROP_HINT)
         .clicked()
     {
-        // From the JPEG XR if it was kept, so nothing is lost.
-        let path = shot.original.clone().unwrap_or_else(|| shot.image.clone());
-        action = Some(ShotAction::Crop(path));
+        action = Some(crop_action(shot, &outputs));
     }
     ui.separator();
     if ui.button("Show in folder").clicked() {
