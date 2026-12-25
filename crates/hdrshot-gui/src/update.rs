@@ -90,18 +90,18 @@ struct ApiAsset {
 }
 
 fn agent() -> ureq::Agent {
-    // ring does the TLS cryptography (see Cargo.toml). Installing it fails
-    // only when it is installed already, which is fine.
+    // ring does the TLS cryptography (see Cargo.toml), given to this agent
+    // rather than installed for the whole process.
     #[expect(
         deprecated,
         reason = "ring lacks post-quantum key exchange, which update checks don't need"
     )]
     let provider = rustls::crypto::ring::default_provider();
-    let _ = provider.install_default();
     // The system's certificates, so HTTPS also works behind proxies that
     // add their own.
     let tls = ureq::tls::TlsConfig::builder()
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .unversioned_rustls_crypto_provider(std::sync::Arc::new(provider))
         .build();
     ureq::Agent::config_builder()
         .tls_config(tls)

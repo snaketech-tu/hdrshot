@@ -4,8 +4,8 @@
 
 ### Changed
 
-- The browser version no longer shows the desktop app notice on phones,
-  so the converter is the first thing on the page. The header and the end
+- The browser version no longer shows the desktop app notice on phones
+  and tablets, so the converter is the first thing on the page. The header and the end
   of the page still link to the desktop app.
 - Dependencies updated: jxr 0.5.3, zune-jpegxl 0.5.5 (JPEG XL output),
   zune-jpeg 0.5.19, serde 1.0.230 (1.0.229 was yanked), ureq 3.6, notify

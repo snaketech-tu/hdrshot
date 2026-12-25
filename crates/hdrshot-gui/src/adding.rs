@@ -54,7 +54,7 @@ fn choose_tip(hidden: &[String], tips: impl IntoIterator<Item = Option<Tip>>) ->
 }
 
 /// Smallest height of the empty window's drop area, which fits its text.
-const MIN_DROP_HEIGHT: f32 = 180.0;
+const MIN_DROP_HEIGHT: f32 = 220.0;
 
 /// Each file of `paths` once, however spelled, with its row among `rows`
 /// if it has one there. Each path is read once, so thousands of files on
@@ -515,11 +515,19 @@ fn tag_rows(widths: &[f32], gap: f32, max: f32) -> Vec<std::ops::Range<usize>> {
     if start < widths.len() {
         greedy.push(start..widths.len());
     }
-    let per_row = widths.len().div_ceil(greedy.len().max(1));
-    let even: Vec<_> = (0..widths.len())
-        .step_by(per_row.max(1))
-        .map(|start| start..(start + per_row).min(widths.len()))
-        .collect();
+    // The same number of rows, the first `widths.len() % rows` of them with
+    // one tag more than the rest.
+    let rows = greedy.len().max(1);
+    let (per_row, longer) = (widths.len() / rows, widths.len() % rows);
+    let mut even = Vec::with_capacity(rows);
+    let mut start = 0;
+    for row in 0..rows {
+        let end = start + per_row + usize::from(row < longer);
+        if end > start {
+            even.push(start..end);
+        }
+        start = end;
+    }
     if even.len() == greedy.len() && even.iter().all(|row| fits(&widths[row.clone()])) {
         even
     } else {
@@ -702,6 +710,8 @@ mod tests {
         assert_eq!(tag_rows(&widths, 6.0, 600.0), vec![0..8]);
         // Six fit on a row; the eight are spread four and four.
         assert_eq!(tag_rows(&widths, 6.0, 400.0), vec![0..4, 4..8]);
+        // Seven over three rows: three, two and two, not three, three, one.
+        assert_eq!(tag_rows(&[60.0; 7], 6.0, 200.0), vec![0..3, 3..5, 5..7]);
         // Uneven tags that don't fit evenly keep the greedy split.
         let uneven = [20.0, 20.0, 200.0, 200.0];
         assert_eq!(tag_rows(&uneven, 0.0, 250.0), vec![0..3, 3..4]);

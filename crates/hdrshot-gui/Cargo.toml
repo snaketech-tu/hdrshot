@@ -28,8 +28,8 @@ ron = "0.12.3"
 serde = { version = "1.0.230", features = ["derive"] }
 softbuffer = "0.4"
 # ureq's `rustls` feature uses aws-lc-rs since 3.6, which builds a large C
-# library; ring (already used for checksums) is installed as rustls's
-# provider in update.rs instead.
+# library; update.rs gives the agent ring (already used for checksums)
+# instead.
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 ureq = { version = "3.6.0", default-features = false, features = ["json", "platform-verifier", "rustls-no-provider", "rustls-webpki-roots"] }
 winit = "0.30.13"
