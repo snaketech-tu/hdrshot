@@ -11,6 +11,13 @@
   installs the ARM64 download; x64 builds keep getting the x64 one, also
   when Windows 11 on Arm runs them under emulation: download the ARM64
   build once to switch.
+- A Microsoft Store package (MSIX) for x64 and ARM64, built by the release
+  workflow. Store copies are updated by the Store: they skip hdrshot's own
+  update check, and **Check for updates** opens the Store's downloads page.
+  Start with Windows uses the package's startup task, and the file types
+  and **Convert with hdrshot** come from the package, so they are set up
+  as soon as it is installed. Settings stay in `%APPDATA%\hdrshot`; the
+  command line is available as `hdrshot-cli` in any terminal.
 
 ### Changed
 

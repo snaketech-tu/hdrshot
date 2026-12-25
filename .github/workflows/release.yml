@@ -17,6 +17,9 @@ name: Release
 #   hdrshot-gui-linux-arm64.tar.gz, hdrshot-cli-linux-arm64.tar.gz
 #                                         the same for Linux on Arm
 #   SHA256SUMS.txt
+# The Microsoft Store package (packaging/msix) is not a download: only the
+# Store can sign it. The store job leaves it as an artifact of the run, to
+# upload in Partner Center.
 # Arm builds run on GitHub's Arm runners, so their tests run natively too.
 # The tarballs keep the executable bit, which a bare binary loses when a
 # browser downloads it.
@@ -27,7 +30,7 @@ on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: [".github/workflows/release.yml"]
+    paths: [".github/workflows/release.yml", "packaging/msix/**"]
   workflow_dispatch:
     inputs:
       tag:
@@ -335,6 +338,37 @@ jobs:
           name: hdrshot ${{ env.TAG }}
           body_path: notes.md
           files: dist/*
+
+  # The Microsoft Store package for x64 and ARM64, from the same builds,
+  # as the run's "microsoft-store" artifact.
+  store:
+    needs: release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: windows-*
+          path: dist
+      - name: Package
+        shell: pwsh
+        run: |
+          foreach ($arch in @{ x64 = ''; arm64 = '-arm64' }.GetEnumerator()) {
+            $from = "dist/windows-$($arch.Key)"
+            $to = New-Item -ItemType Directory "bin/$($arch.Key)"
+            Copy-Item "$from/hdrshot$($arch.Value).exe" "$to/hdrshot.exe"
+            Copy-Item "$from/hdrshot-cli$($arch.Value).exe" "$to/hdrshot-cli.exe"
+          }
+          # Pull requests have no tag; they use the workspace version.
+          $version = if ($env:TAG -eq 'dev') {
+            (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          } else { $env:TAG }
+          packaging/msix/build.ps1 -Version $version -X64 bin/x64 -Arm64 bin/arm64 -Out store
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: microsoft-store
+          path: store/*.msixbundle
+          if-no-files-found: error
 
   # crates.io Trusted Publishing: each crate lists this repository and
   # release.yml as a trusted publisher, so the job signs in with GitHub's
