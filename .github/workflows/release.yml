@@ -59,6 +59,8 @@ jobs:
           - name: macos-universal
             os: macos-latest
           # The oldest supported runners, so the binaries run on older glibc.
+          # GitHub retires the Ubuntu 22.04 images in April 2027 (brownouts
+          # from March 23); move both to 24.04 before then (glibc 2.39).
           - name: linux-x64
             os: ubuntu-22.04
             arch: x64
