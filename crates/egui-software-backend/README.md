@@ -4,7 +4,7 @@ The CPU rasterizer from
 [egui_software_backend](https://github.com/DGriffin91/egui_software_backend)
 0.0.3 by DGriffin91, licensed MIT OR Apache-2.0 (see the license files in
 this folder). The published crate supports egui 0.34; this copy is ported to
-egui 0.37 for the hdrshot desktop app, and published as `hdrshot-egui-backend`:
+egui 0.38 for the hdrshot desktop app, and published as `hdrshot-egui-backend`:
 
 - `ahash` is a direct dependency, since egui no longer re-exports it.
 - Texture updates are applied per batch, since `TexturesDelta::set` now holds
