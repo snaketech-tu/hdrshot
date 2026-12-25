@@ -347,6 +347,23 @@ fn is_crop(image: &Path) -> bool {
         .ends_with(hdrshot_core::crop::CROP_ENDING)
 }
 
+/// The name of the screenshot, or for a crop of the crop, that an image
+/// named `stem` belongs to, and what its ending says the image is. A
+/// crop's HDR and SDR images saved as a second crop, `…_crop_hdr (2)` and
+/// `…_crop_sdr (2)`, belong to one crop, `…_crop (2)`.
+fn image_name(stem: &str, crop: bool) -> (String, Option<ImageKind>) {
+    if !crop {
+        let (name, named) = split_type(stem);
+        return (name.to_owned(), named);
+    }
+    let (base, number) = without_number(stem);
+    let (name, named) = split_type(base);
+    match number {
+        1 => (name.to_owned(), named),
+        n => (format!("{name} ({n})"), named),
+    }
+}
+
 /// `stem` without the number a second file of that name gets, as in
 /// `shot_hdr (2)`, and that number, 1 if none.
 fn without_number(stem: &str) -> (&str, u32) {
@@ -499,7 +516,8 @@ fn scan(dir: &Path, options: &ConvertOptions) -> Vec<Shot> {
         let Some(stem) = image.file_stem().and_then(|s| s.to_str()) else {
             continue;
         };
-        let (name, named) = split_type(stem);
+        let (name, named) = image_name(stem, is_crop(&image));
+        let name = name.as_str();
         let by_options = source_of(&image, options)
             .map(|(source, hdr)| {
                 let kind = if hdr { ImageKind::Hdr } else { ImageKind::Sdr };
@@ -1880,6 +1898,13 @@ mod tests {
         assert!(!is_crop(Path::new(
             "Farm_crop_Sim 2026-11-28 09-05-02_hdr.png"
         )));
+        assert_eq!(
+            image_name("G 2026-11-28 09-05-02_crop_sdr (2)", true),
+            (
+                "G 2026-11-28 09-05-02_crop (2)".to_owned(),
+                Some(ImageKind::Sdr)
+            )
+        );
         // Crops keep their screenshot's time.
         for crop in [
             "Some Game 2026-11-28 09-05-02_crop",

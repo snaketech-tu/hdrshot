@@ -165,6 +165,12 @@ impl App {
             (screen.x as u32).clamp(1, MAX_SIZE.0),
             (screen.y as u32).clamp(1, MAX_SIZE.1),
         );
+        // Saved at the size of the part kept, which the view shows, whatever
+        // the session's Size.
+        let options = ConvertOptions {
+            max_height: None,
+            ..options
+        };
         let (file, input, sdr) = (path.clone(), options.input, options.sdr);
         let ctx_ = ctx.clone();
         // Decoded as converting does, so the frame is measured in the
@@ -571,8 +577,15 @@ fn save(
         (frame.min.to_vec2() * scale).to_pos2(),
         (frame.max.to_vec2() * scale).to_pos2(),
     );
+    let crop = pixels(frame);
     let options = ConvertOptions {
-        crop: Some(pixels(frame)),
+        // Rounding at the right or bottom edge of a smaller image must not
+        // start the crop past it.
+        crop: Some(Crop {
+            x: crop.x.min(width.saturating_sub(1)),
+            y: crop.y.min(height.saturating_sub(1)),
+            ..crop
+        }),
         ..options
     };
     hdrshot_core::convert_file(&source, &options)
