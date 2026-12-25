@@ -148,6 +148,10 @@ impl App {
         options: ConvertOptions,
         ctx: &egui::Context,
     ) {
+        if self.settings.save_folder_missing() {
+            self.show_toast("Choose a folder to save into first".to_owned(), ctx);
+            return;
+        }
         let (sender, loaded) = channel();
         let screen = ctx.content_rect().size() * ctx.pixels_per_point();
         let size = (
@@ -203,16 +207,11 @@ impl App {
             self.cropper = Some(cropper);
             return;
         };
-        let options = ConvertOptions {
-            crop: Some(pixels(picture.frame)),
-            ..cropper.options
-        };
-        let path = cropper.path;
+        let (frame, size) = (picture.frame, picture.size);
+        let (path, options) = (cropper.path, cropper.options);
         self.show_toast("Saving the cropped image…".to_owned(), ctx);
         self.events.in_background(move || {
-            AppEvent::Cropped(
-                hdrshot_core::convert_file(&path, &options).map_err(|e| e.to_string()),
-            )
+            AppEvent::Cropped(save(&path, frame, size, options).map_err(|e| e.to_string()))
         });
     }
 
@@ -523,6 +522,38 @@ fn paint_frame(painter: &egui::Painter, shown: Rect, frame: Rect) {
         painter.line_segment([corner, corner + Vec2::new(dx * arm, 0.0)], handle);
         painter.line_segment([corner, corner + Vec2::new(0.0, dy * arm)], handle);
     }
+}
+
+/// Saves the part `frame` of `path`, an image `size` big, with `options`.
+/// A JPEG XR moved to the Recycle Bin after converting while the view was
+/// open is cropped from the image made from it instead, the frame scaled
+/// to its size.
+fn save(
+    path: &std::path::Path,
+    frame: Rect,
+    size: Vec2,
+    options: ConvertOptions,
+) -> hdrshot_core::Result<Outputs> {
+    let made = hdrshot_core::output_paths(path, &options);
+    let source = match [made.hdr, made.sdr]
+        .into_iter()
+        .flatten()
+        .find(|p| p.exists())
+    {
+        Some(made) if !path.exists() => made,
+        _ => path.to_path_buf(),
+    };
+    let (width, height) = hdrshot_core::input::dimensions(&source)?;
+    let scale = Vec2::new(width as f32 / size.x, height as f32 / size.y);
+    let frame = Rect::from_min_max(
+        (frame.min.to_vec2() * scale).to_pos2(),
+        (frame.max.to_vec2() * scale).to_pos2(),
+    );
+    let options = ConvertOptions {
+        crop: Some(pixels(frame)),
+        ..options
+    };
+    hdrshot_core::convert_file(&source, &options)
 }
 
 /// A round button on the dark view, drawn by `paint`; whether it was

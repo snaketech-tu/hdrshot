@@ -328,9 +328,22 @@ pub(crate) fn taken_from_name(image: &Path) -> Option<SystemTime> {
 fn newest_made(shots: &[Shot]) -> Option<(Stamp, PathBuf)> {
     shots
         .iter()
+        // A crop has its screenshot's time, but isn't the screenshot.
+        .filter(|shot| !is_crop(&shot.image))
         .filter_map(|shot| Some(((shot.taken?, shot.number), shot.images.first()?.1.clone())))
         .max_by(|(a, _), (b, _)| a.cmp(b))
         .map(|((taken, _), image)| (taken, image))
+}
+
+/// Whether `image` is a crop of a screenshot, named like
+/// `… 09-05-02_crop_hdr.png` or `… 09-05-02_crop_hdr (2).png`.
+fn is_crop(image: &Path) -> bool {
+    let stem = image
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let ending = hdrshot_core::crop::CROP_ENDING;
+    split_type(stem).0.ends_with(ending) || stem.contains(&format!("{ending}_"))
 }
 
 /// The name of the screenshot an image named `stem` was made from, and
@@ -1849,6 +1862,9 @@ mod tests {
         }
         // Not cut inside a character.
         assert_eq!(parse_stem("ééééééééééééé").taken, None);
+        assert!(is_crop(Path::new("G 2026-11-28 09-05-02_crop_hdr (2).png")));
+        assert!(is_crop(Path::new("G 2026-11-28 09-05-02_crop.png")));
+        assert!(!is_crop(Path::new("G 2026-11-28 09-05-02_hdr.png")));
         // Crops keep their screenshot's time.
         for crop in [
             "Some Game 2026-11-28 09-05-02_crop",
