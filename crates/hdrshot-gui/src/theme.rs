@@ -67,7 +67,7 @@ fn visuals(base: Visuals, p: &Palette) -> Visuals {
     v.window_fill = p.card;
     v.faint_bg_color = p.card;
     v.extreme_bg_color = p.extreme;
-    v.code_bg_color = p.inactive;
+    v.code.bg_color = p.inactive;
     v.window_stroke = Stroke::new(1.0, p.border);
     v.window_corner_radius = CornerRadius::same(12);
     v.menu_corner_radius = CornerRadius::same(10);

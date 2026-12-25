@@ -1489,7 +1489,7 @@ fn thumbnail_ui(ui: &egui::Ui, rect: egui::Rect, thumb: Option<&Thumbnail>) {
     let painter = ui.painter();
     let visuals = ui.visuals();
     if let Some(texture) = thumb.and_then(|t| t.texture.as_ref()) {
-        let [w, h] = texture.size();
+        let [w, h] = texture.resolution();
         let uv = cover_uv(w as f32 / h.max(1) as f32, rect.width() / rect.height());
         egui::Image::new((texture.id(), rect.size()))
             .uv(uv)

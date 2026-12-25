@@ -16,7 +16,7 @@ doctest = false
 [dependencies]
 ahash = { version = "0.8", default-features = false, features = ["no-rng", "std"] }
 constify = "0.0.1"
-egui = { version = "0.37.0", default-features = false }
+egui = { version = "0.38.1", default-features = false }
 strength_reduce = "0.2.4"
 
 [features]
