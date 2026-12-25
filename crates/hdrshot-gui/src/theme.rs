@@ -198,18 +198,29 @@ pub fn row_label(ui: &mut egui::Ui, text: &str) {
 
 /// A setting's control followed by an [`info_icon`] that explains it, the
 /// one way settings show their explanations: hovering the icon shows it,
-/// clicking it keeps it open. Returns the control's response.
-pub fn explained(
-    ui: &mut egui::Ui,
-    text: &str,
-    add: impl FnOnce(&mut egui::Ui) -> egui::Response,
-) -> egui::Response {
+/// clicking it keeps it open. The control's text wraps where the row is too
+/// narrow, leaving room for the icon, unless `ui` sets how text wraps: in
+/// a grid column other than the last, which is as wide as it was last frame,
+/// wrapping text would only get narrower. Returns what `add` returns.
+pub fn explained<R>(ui: &mut egui::Ui, text: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.horizontal(|ui| {
-        let response = add(ui);
+        let icon = info_icon_size(ui) + ui.spacing().item_spacing.x;
+        let inner = ui
+            .scope(|ui| {
+                ui.set_max_width(ui.available_width() - icon);
+                let wrap = &mut ui.style_mut().wrap_mode;
+                wrap.get_or_insert(egui::TextWrapMode::Wrap);
+                add(ui)
+            })
+            .inner;
         info_icon(ui, text);
-        response
+        inner
     })
     .inner
+}
+
+fn info_icon_size(ui: &egui::Ui) -> f32 {
+    ui.spacing().interact_size.y.min(16.0)
 }
 
 /// A small "i" in a circle, drawn rather than taken from a font, that
@@ -221,7 +232,7 @@ pub fn explained(
 /// menu the icon sits in. It also counts as that menu's open submenu, so
 /// the click that closes the box leaves the menu open.
 pub fn info_icon(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    let size = ui.spacing().interact_size.y.min(16.0);
+    let size = info_icon_size(ui);
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     let popup_id = response.id.with("info");
     let mut open = ui.data(|d| d.get_temp::<bool>(popup_id).unwrap_or(false));

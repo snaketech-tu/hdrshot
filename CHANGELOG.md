@@ -38,8 +38,11 @@
 - On the Settings page, the scroll bar no longer draws over the right
   edge of the cards.
 - At the smallest window size, Settings no longer sticks out past the
-  right edge: the HDR format choice, the watch folder row, the feedback
-  links and the info icons after them now fit.
+  right edge: long checkbox labels, such as those under **Background**,
+  wrap, and the HDR format choice, the screenshot output choice, the watch
+  folder row, the feedback links and the info icons after them fit.
+- A long game name in a gallery day heading ends in an ellipsis instead of
+  running off the side.
 - Under **Fine-tuning**, **SDR white** lines up with the checkbox labels
   around it.
 

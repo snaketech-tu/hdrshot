@@ -842,24 +842,23 @@ impl App {
         let s = &mut self.settings;
         theme::row_label(ui, "Output");
         let mut own = s.screenshot_output.is_some();
-        let mut changed = false;
-        ui.horizontal(|ui| {
-            changed = theme::segmented(
-                ui,
-                &mut own,
-                &[
-                    (false, "Same as converting files", ""),
-                    (true, "Own output", ""),
-                ],
-            );
-            theme::info_icon(
-                ui,
-                "Same as converting files: screenshots are saved like other images, as \
-                 set under Converting files below. Own output: choose what \
-                 screenshots become here, such as HDR AVIF for screenshots and HDR \
-                 PNG for everything else.",
-            );
-        });
+        let changed = theme::explained(
+            ui,
+            "Same as converting files: screenshots are saved like other images, as \
+             set under Converting files below. Own output: choose what \
+             screenshots become here, such as HDR AVIF for screenshots and HDR \
+             PNG for everything else.",
+            |ui| {
+                theme::segmented(
+                    ui,
+                    &mut own,
+                    &[
+                        (false, "Same as converting files", ""),
+                        (true, "Own output", ""),
+                    ],
+                )
+            },
+        );
         if changed {
             // Starts from the output chosen for converting.
             s.screenshot_output = own.then_some(s.output);

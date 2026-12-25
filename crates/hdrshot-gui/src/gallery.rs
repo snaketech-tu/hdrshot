@@ -1307,8 +1307,11 @@ fn lines(gallery: &Gallery, columns: usize) -> Vec<Line> {
         while end < gallery.len() && day(end) == today {
             end += 1;
         }
-        let game =
-            shared_game((start..end).filter_map(|p| gallery.shot(p).map(|s| s.game.as_str())));
+        // Shots without a time in their name are named after the whole
+        // name, so only dated shots have a game to share.
+        let game = today.and_then(|_| {
+            shared_game((start..end).filter_map(|p| gallery.shot(p).map(|s| s.game.as_str())))
+        });
         let caption = if game.is_some() {
             Caption::Time
         } else {
@@ -1434,12 +1437,17 @@ fn day_heading_ui(ui: &egui::Ui, at: egui::Pos2, day: Option<(u16, u8, u8)>, gam
     if let Some(game) = game {
         text = format!("{text} \u{00b7} {game}");
     }
-    ui.painter().text(
-        at + Vec2::new(2.0, HEADING_HEIGHT - 9.0),
-        egui::Align2::LEFT_BOTTOM,
-        text,
-        theme::semibold(13.5),
-        ui.visuals().text_color(),
+    let color = ui.visuals().text_color();
+    let mut job = egui::text::LayoutJob::simple_singleline(text, theme::semibold(13.5), color);
+    // A long game name ends in "…" rather than running off the side.
+    job.wrap = egui::text::TextWrapping::truncate_at_width(ui.max_rect().width() - 2.0);
+    let painter = ui.painter();
+    let heading = painter.layout_job(job);
+    let bottom_left = at + Vec2::new(2.0, HEADING_HEIGHT - 9.0);
+    painter.galley(
+        bottom_left - Vec2::new(0.0, heading.size().y),
+        heading,
+        color,
     );
 }
 
@@ -1905,6 +1913,28 @@ mod tests {
         // Shots of no window in particular have no game to name.
         assert_eq!(shared_game(["", ""].into_iter()), None);
         assert_eq!(shared_game(std::iter::empty()), None);
+    }
+
+    #[test]
+    fn undated_shots_keep_their_names_on_the_tiles() {
+        let path = PathBuf::from("vacation.jxr");
+        let (game, taken, number) = describe(&path);
+        let mut gallery = Gallery {
+            shots: vec![Shot {
+                original: None,
+                images: Vec::new(),
+                image: path,
+                game,
+                taken,
+                number,
+                modified: None,
+            }],
+            ..Default::default()
+        };
+        gallery.refilter();
+        let lines = lines(&gallery, 1);
+        assert!(matches!(&lines[0], Line::Heading(None, None)));
+        assert!(matches!(&lines[1], Line::Tiles(_, Caption::GameAndTime)));
     }
 
     #[test]
