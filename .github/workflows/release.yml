@@ -305,9 +305,13 @@ jobs:
       - name: Checksums
         working-directory: dist
         run: |
+          # Every download, by name: the app's updater looks for these
+          # (update.rs tests that its file is on this line).
+          expected="hdrshot.exe hdrshot-cli.exe hdrshot-arm64.exe hdrshot-cli-arm64.exe hdrshot-gui-macos.dmg hdrshot-cli-macos.tar.gz hdrshot-gui-linux-x64.tar.gz hdrshot-cli-linux-x64.tar.gz hdrshot-gui-linux-arm64.tar.gz hdrshot-cli-linux-arm64.tar.gz"
+          test "$(ls | sort)" = "$(printf '%s\n' $expected | sort)" || {
+            echo "Expected exactly: $expected"; ls; exit 1; }
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
-          test "$(wc -l < SHA256SUMS.txt)" -eq 10
       - name: Release notes from CHANGELOG.md
         if: github.event_name != 'pull_request'
         run: |

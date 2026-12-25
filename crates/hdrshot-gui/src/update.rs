@@ -634,11 +634,23 @@ mod tests {
 
     #[test]
     fn this_build_looks_for_a_released_file() {
-        // The names the release workflow uploads; renaming one there must
-        // not leave the Update button looking for a file that is gone.
+        // The names the release workflow checks it uploads; renaming one
+        // there must not leave the Update button looking for a file that is
+        // gone.
         let workflow = include_str!("../../../.github/workflows/release.yml");
+        let expected: Vec<&str> = workflow
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("expected=\""))
+            .and_then(|line| line.strip_suffix('"'))
+            .expect("release.yml lists the expected downloads")
+            .split(' ')
+            .collect();
+        assert!(expected.contains(&"hdrshot.exe"));
         if let Some(asset) = ASSET {
-            assert!(workflow.contains(asset), "release.yml doesn't make {asset}");
+            assert!(
+                expected.contains(&asset),
+                "release.yml doesn't make {asset}"
+            );
             assert!(
                 newer(&[api_release("v9.0.0")], "2.3.2", Some(asset))[0]
                     .download
