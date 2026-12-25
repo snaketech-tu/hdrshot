@@ -123,8 +123,9 @@ pub(crate) fn parse_stem(stem: &str) -> Name<'_> {
     while let Some(rest) = uncropped.strip_suffix(hdrshot_core::crop::CROP_ENDING) {
         uncropped = rest;
     }
+    // A crop of the second screenshot of a second, "… 09-05-02 (2)_crop".
     let base = if uncropped.len() < split_type(base).0.len() {
-        uncropped
+        without_number(uncropped).0
     } else {
         base
     };
@@ -1910,6 +1911,7 @@ mod tests {
             "Some Game 2026-11-28 09-05-02_crop",
             "Some Game 2026-11-28 09-05-02_crop_hdr (2)",
             "Some Game 2026-11-28 09-05-02_crop_crop",
+            "Some Game 2026-11-28 09-05-02 (2)_crop_hdr",
         ] {
             let name = parse_stem(crop);
             assert_eq!(

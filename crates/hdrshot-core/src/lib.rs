@@ -637,6 +637,12 @@ pub fn output_paths(input: &Path, options: &ConvertOptions) -> Outputs {
             let parent = input.parent()?;
             let originals = options.originals_folder
                 && parent.file_name().is_some_and(|n| n == ORIGINALS_FOLDER);
+            // A crop of an image made into an hdr or sdr subfolder goes
+            // into that subfolder again, not one inside it.
+            let made = options.crop.is_some()
+                && options.naming.subfolders
+                && parent.file_name().is_some_and(|n| n == "hdr" || n == "sdr");
+            let originals = originals || made;
             match parent.parent() {
                 Some(above) if originals => Some(above.to_path_buf()),
                 _ => Some(parent.to_path_buf()),
@@ -764,6 +770,34 @@ fn resolve_existing(path: PathBuf, existing: Existing) -> Option<PathBuf> {
                 .find(|candidate| !candidate.exists())
         }
     }
+}
+
+/// `hdr` and `sdr` as they are if neither exists, else both with the
+/// first number, as in `shot_crop_hdr (2).png`, that neither has yet.
+fn numbered_together(
+    hdr: Option<PathBuf>,
+    sdr: Option<PathBuf>,
+) -> (Option<PathBuf>, Option<PathBuf>) {
+    let numbered = |path: &Option<PathBuf>, n: u32| {
+        path.as_ref().map(|path| {
+            if n == 1 {
+                return path.clone();
+            }
+            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+            let ext = path.extension().unwrap_or_default().to_string_lossy();
+            path.with_file_name(format!("{stem} ({n}).{ext}"))
+        })
+    };
+    #[expect(clippy::maybe_infinite_iter, reason = "a free number turns up")]
+    let n = (1..)
+        .find(|&n| {
+            [numbered(&hdr, n), numbered(&sdr, n)]
+                .iter()
+                .flatten()
+                .all(|p| !p.exists())
+        })
+        .unwrap_or(1);
+    (numbered(&hdr, n), numbered(&sdr, n))
 }
 
 /// The temporary files being written, or `None` once
@@ -995,6 +1029,13 @@ fn planned_outputs(input: &Path, options: &ConvertOptions) -> Result<Outputs> {
         }
     }
     let mut outputs = Outputs::default();
+    if options.crop.is_some() && options.existing == Existing::KeepBoth {
+        // A crop's images share one number, so they stay a pair.
+        let (hdr, sdr) = numbered_together(planned.hdr, planned.sdr);
+        outputs.hdr = hdr;
+        outputs.sdr = sdr;
+        return Ok(outputs);
+    }
     outputs.hdr = planned
         .hdr
         .and_then(|path| outputs.resolve(path, options.existing));
@@ -1184,6 +1225,37 @@ mod tests {
             output_paths(Path::new("dir/shot_hdr.png"), &options).hdr,
             Some(PathBuf::from("dir/shot_crop_hdr.png"))
         );
+    }
+
+    #[test]
+    fn crops_are_numbered_as_a_pair_and_stay_in_their_subfolder() {
+        let dir = std::env::temp_dir().join(format!("hdrshot-crop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("hdr")).unwrap();
+        let options = ConvertOptions {
+            output: BOTH,
+            crop: Some(Crop {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            }),
+            existing: Existing::KeepBoth,
+            ..ConvertOptions::default()
+        };
+        let input = dir.join("shot.jxr");
+        // Only the HDR image of an earlier crop is there.
+        std::fs::write(dir.join("shot_crop_hdr.png"), b"x").unwrap();
+        let planned = planned_outputs(&input, &options).unwrap();
+        assert_eq!(planned.hdr, Some(dir.join("shot_crop_hdr (2).png")));
+        assert_eq!(planned.sdr, Some(dir.join("shot_crop_sdr (2).png")));
+
+        let mut sub = options;
+        sub.naming.subfolders = true;
+        let made = dir.join("hdr").join("shot.png");
+        let paths = output_paths(&made, &sub);
+        assert_eq!(paths.hdr, Some(dir.join("hdr").join("shot_crop_hdr.png")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
