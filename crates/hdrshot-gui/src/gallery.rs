@@ -122,6 +122,12 @@ pub(crate) fn parse_stem(stem: &str) -> Name<'_> {
         .filter(|(_, n)| n.bytes().all(|b| b.is_ascii_digit()))
         .and_then(|(base, n)| Some((base, n.parse().ok()?)))
         .unwrap_or((stem, 1));
+    // A crop, such as "… 09-05-02_crop_hdr (2)", shows on its own with
+    // the time of its screenshot.
+    let base = split_type(base)
+        .0
+        .strip_suffix(hdrshot_core::crop::CROP_ENDING)
+        .unwrap_or(base);
     // "YYYY-MM-DD HH-MM-SS"
     let len = 19;
     if let Some(at) = base.len().checked_sub(len)
@@ -1843,6 +1849,18 @@ mod tests {
         }
         // Not cut inside a character.
         assert_eq!(parse_stem("ééééééééééééé").taken, None);
+        // Crops keep their screenshot's time.
+        for crop in [
+            "Some Game 2026-11-28 09-05-02_crop",
+            "Some Game 2026-11-28 09-05-02_crop_hdr (2)",
+        ] {
+            let name = parse_stem(crop);
+            assert_eq!(
+                (name.game, name.taken),
+                ("Some Game", Some(stamp(time))),
+                "{crop}"
+            );
+        }
     }
 
     #[test]

@@ -118,8 +118,11 @@ pub fn cropped_stem(stem: &str) -> String {
         .or_else(|| stem.strip_suffix("_sdr"))
         .filter(|base| !base.is_empty())
         .unwrap_or(stem);
-    format!("{base}_crop")
+    format!("{base}{CROP_ENDING}")
 }
+
+/// What [`cropped_stem`] puts at the end of a name.
+pub const CROP_ENDING: &str = "_crop";
 
 #[cfg(test)]
 mod tests {

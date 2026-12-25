@@ -212,22 +212,21 @@ impl App {
     ///
     /// On the Settings page, Escape goes back to the files.
     pub(crate) fn shortcuts(&mut self, ctx: &egui::Context) {
+        // A menu or dialog gets the keys, so Escape closes it.
+        let dialog = matches!(
+            self.update,
+            Update::Available { .. } | Update::Installing(_) | Update::Opened
+        );
+        if self.asking.is_some() || dialog || egui::Popup::is_any_open(ctx) {
+            return;
+        }
         // The crop view has no text to type in; its shape buttons keep
         // the focus once clicked, which mustn't stop Enter and Escape.
         if self.cropper.is_some() {
             self.cropper_shortcuts(ctx);
             return;
         }
-        // A menu or dialog gets the keys, so Escape closes it.
-        let dialog = matches!(
-            self.update,
-            Update::Available { .. } | Update::Installing(_) | Update::Opened
-        );
-        if self.asking.is_some()
-            || dialog
-            || egui::Popup::is_any_open(ctx)
-            || ctx.memory(|m| m.focused().is_some())
-        {
+        if ctx.memory(|m| m.focused().is_some()) {
             return;
         }
         let pressed = |key| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));

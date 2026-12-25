@@ -136,7 +136,8 @@ impl App {
             Some(made) if entry.original_gone => made,
             _ => entry.path.clone(),
         };
-        let options = self.convert_options(crate::Existing::KeepBoth);
+        let screenshot = self.is_screenshot(&entry.path);
+        let options = self.batch_options(crate::Existing::KeepBoth, screenshot);
         self.open_cropper(path, options, ctx);
     }
 
@@ -278,10 +279,16 @@ impl Cropper {
             match loaded {
                 Ok(Loaded { image, size }) => {
                     let texture = ctx.load_texture("crop", image, egui::TextureOptions::LINEAR);
+                    let whole = Rect::from_min_size(Pos2::ZERO, size);
+                    // A shape may have been picked while it loaded.
+                    let frame = self
+                        .aspect
+                        .ratio(size)
+                        .map_or(whole, |ratio| fit_ratio(whole, ratio));
                     self.picture = Some(Picture {
                         texture,
                         size,
-                        frame: Rect::from_min_size(Pos2::ZERO, size),
+                        frame,
                     });
                 }
                 Err(e) => self.error = Some(e),
@@ -416,8 +423,11 @@ impl Cropper {
             });
         }
         if let Some(drag) = self.drag {
+            // A click outside the frame, without a drag, keeps it.
+            let waiting =
+                drag.grip == Grip::New && !ui.input(|i| i.pointer.is_decidedly_dragging());
             if ui.input(|i| i.pointer.primary_down()) {
-                if let Some(to) = pointer {
+                if let Some(to) = pointer.filter(|_| !waiting) {
                     let bounds = Rect::from_min_size(Pos2::ZERO, picture.size);
                     let ratio = self.aspect.ratio(picture.size);
                     picture.frame = dragged(drag, to_image(to), bounds, ratio);
@@ -599,21 +609,19 @@ const fn cursor(grip: Grip) -> egui::CursorIcon {
 /// width over height.
 fn dragged(drag: Drag, to: Pos2, bounds: Rect, ratio: Option<f32>) -> Rect {
     let to = bounds.clamp(to);
-    let start = drag.frame;
-    let delta = to - drag.from;
+    let from = bounds.clamp(drag.from);
+    let start = drag.frame.intersect(bounds);
+    let delta = to - from;
+    // Within [low, high], or no move if the frame fills that way.
+    let limit = |d: f32, low: f32, high: f32| if low <= high { d.clamp(low, high) } else { 0.0 };
+    let (left, right) = (bounds.min.x, bounds.max.x);
+    let (top, bottom) = (bounds.min.y, bounds.max.y);
     match drag.grip {
-        Grip::Move => {
-            let delta = Vec2::new(
-                delta
-                    .x
-                    .clamp(bounds.min.x - start.min.x, bounds.max.x - start.max.x),
-                delta
-                    .y
-                    .clamp(bounds.min.y - start.min.y, bounds.max.y - start.max.y),
-            );
-            start.translate(delta)
-        }
-        Grip::New => from_corner(bounds.clamp(drag.from), to, bounds, ratio),
+        Grip::Move => start.translate(Vec2::new(
+            limit(delta.x, left - start.min.x, right - start.max.x),
+            limit(delta.y, top - start.min.y, bottom - start.max.y),
+        )),
+        Grip::New => from_corner(from, to, bounds, ratio),
         Grip::Corner { right, bottom } => {
             let anchor = egui::pos2(
                 if right { start.min.x } else { start.max.x },
@@ -626,19 +634,31 @@ fn dragged(drag: Drag, to: Pos2, bounds: Rect, ratio: Option<f32>) -> Rect {
             from_corner(anchor, corner + delta, bounds, ratio)
         }
         Grip::Left => Rect {
-            min: egui::pos2((start.min.x + delta.x).min(start.max.x - 1.0), start.min.y),
+            min: egui::pos2(
+                (start.min.x + delta.x).clamp(left, (start.max.x - 1.0).max(left)),
+                start.min.y,
+            ),
             ..start
         },
         Grip::Right => Rect {
-            max: egui::pos2((start.max.x + delta.x).max(start.min.x + 1.0), start.max.y),
+            max: egui::pos2(
+                (start.max.x + delta.x).clamp((start.min.x + 1.0).min(right), right),
+                start.max.y,
+            ),
             ..start
         },
         Grip::Top => Rect {
-            min: egui::pos2(start.min.x, (start.min.y + delta.y).min(start.max.y - 1.0)),
+            min: egui::pos2(
+                start.min.x,
+                (start.min.y + delta.y).clamp(top, (start.max.y - 1.0).max(top)),
+            ),
             ..start
         },
         Grip::Bottom => Rect {
-            max: egui::pos2(start.max.x, (start.max.y + delta.y).max(start.min.y + 1.0)),
+            max: egui::pos2(
+                start.max.x,
+                (start.max.y + delta.y).clamp((start.min.y + 1.0).min(bottom), bottom),
+            ),
             ..start
         },
     }
@@ -797,6 +817,47 @@ mod tests {
         );
         let left = drag(Grip::Left, frame, frame.min, egui::pos2(300.0, 0.0), None);
         assert_eq!(left.width(), 1.0);
+    }
+
+    #[test]
+    fn edges_stop_at_the_picture_and_moving_never_fails() {
+        let whole = bounds();
+        // Grabbed just inside the left edge, pulled far off the picture.
+        let left = drag(
+            Grip::Left,
+            whole,
+            egui::pos2(20.0, 50.0),
+            egui::pos2(-500.0, 50.0),
+            None,
+        );
+        assert_eq!(left, whole);
+        // Grabbed in the margin outside the picture: no jump inward.
+        let outside = drag(
+            Grip::Left,
+            whole,
+            egui::pos2(-10.0, 50.0),
+            egui::pos2(-10.0, 50.0),
+            None,
+        );
+        assert_eq!(outside, whole);
+        let right = drag(
+            Grip::Right,
+            whole,
+            egui::pos2(390.0, 50.0),
+            egui::pos2(900.0, 50.0),
+            None,
+        );
+        assert_eq!(right, whole);
+        // Even a frame larger than the picture moves without a panic.
+        let big = whole.expand(30.0);
+        let moved = drag(
+            Grip::Move,
+            big,
+            egui::pos2(100.0, 100.0),
+            egui::pos2(150.0, 90.0),
+            None,
+        );
+        assert_eq!(moved, whole);
     }
 
     #[test]

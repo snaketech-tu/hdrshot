@@ -906,13 +906,18 @@ pub fn convert_image(image: ScRgbImage, options: &ConvertOptions) -> Result<Conv
     })
 }
 
+/// `image` cut to [`ConvertOptions::crop`], if one is set.
+pub(crate) fn cut(image: ScRgbImage, options: &ConvertOptions) -> Result<ScRgbImage> {
+    Ok(match options.crop {
+        Some(area) => crop::crop(&image, area.within(image.width, image.height)?),
+        None => image,
+    })
+}
+
 /// `image` cut to [`ConvertOptions::crop`], then scaled down to
 /// [`ConvertOptions::max_height`] if it is taller.
 fn reshape(image: ScRgbImage, options: &ConvertOptions) -> Result<ScRgbImage> {
-    let image = match options.crop {
-        Some(area) => crop::crop(&image, area.within(image.width, image.height)?),
-        None => image,
-    };
+    let image = cut(image, options)?;
     Ok(match options.max_height {
         Some(max_height) => {
             let (width, height) = resize::fit_height(image.width, image.height, max_height);
