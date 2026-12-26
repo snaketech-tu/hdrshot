@@ -561,14 +561,15 @@ impl window::App for App {
         let ctx = ui.ctx().clone();
         self.poll_job(&ctx);
         self.window_input(ui, &ctx);
+        // Before the shortcuts, which ignore a held Enter that saved a crop.
+        self.receive_hdr_view(&ctx);
+        self.receive_hdr_crop(&ctx);
         self.shortcuts(&ctx);
         self.receive_events(&ctx);
         self.sync_watch(&ctx);
         self.sync_screenshots(&ctx);
         self.sync_newest_made();
         self.receive_watched(&ctx);
-        self.receive_hdr_view(&ctx);
-        self.receive_hdr_crop(&ctx);
         self.sync_tray(&ctx);
         self.sync_gallery(&ctx);
         for (path, thumb) in self.previews.finished(&ctx) {

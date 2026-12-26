@@ -201,18 +201,6 @@ impl App {
         }
     }
 
-    /// The keyboard shortcuts of the list, not while a text field has
-    /// focus or a menu or dialog is open:
-    /// - Delete removes the selected rows and Ctrl+Z (Cmd+Z on macOS)
-    ///   brings them back; neither while a batch runs.
-    /// - Enter converts the files not converted yet.
-    /// - The arrow keys move the selection, Ctrl+A selects every row and
-    ///   Escape none.
-    /// - Space shows the large preview of the selected row.
-    /// - Ctrl+C copies the selected row's image for Discord, Ctrl+O adds
-    ///   files.
-    ///
-    /// On the Settings page, Escape goes back to the files.
     /// Whether Enter was pressed, taking the press (see [`EnterKey`]).
     fn enter_pressed(&mut self, ctx: &egui::Context) -> bool {
         let (pressed, down, released) = ctx.input_mut(|i| {
@@ -245,6 +233,18 @@ impl App {
         false
     }
 
+    /// The keyboard shortcuts of the list, not while a text field has
+    /// focus or a menu or dialog is open:
+    /// - Delete removes the selected rows and Ctrl+Z (Cmd+Z on macOS)
+    ///   brings them back; neither while a batch runs.
+    /// - Enter converts the files not converted yet.
+    /// - The arrow keys move the selection, Ctrl+A selects every row and
+    ///   Escape none.
+    /// - Space shows the large preview of the selected row.
+    /// - Ctrl+C copies the selected row's image for Discord, Ctrl+O adds
+    ///   files.
+    ///
+    /// On the Settings page, Escape goes back to the files.
     pub(crate) fn shortcuts(&mut self, ctx: &egui::Context) {
         // A menu or dialog gets the keys, so Escape closes it.
         let dialog = matches!(

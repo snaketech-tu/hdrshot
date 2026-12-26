@@ -162,7 +162,6 @@ impl App {
                 Err("The HDR viewer stopped unexpectedly".to_owned())
             }
         };
-        self.enter = crate::files::EnterKey::held();
         let Some(HdrCrop {
             path,
             made,
@@ -176,6 +175,8 @@ impl App {
             Ok(viewed) => {
                 self.settings.view_full_screen = viewed.full_screen;
                 if let Some(cropped) = viewed.cropped {
+                    // Saved, maybe with Enter, which may still be held.
+                    self.enter = crate::files::EnterKey::held();
                     let size = (cropped.size.0 as f32, cropped.size.1 as f32);
                     self.save_in_background(path, made, cropped.frame, size, options, ctx);
                 }
@@ -238,6 +239,9 @@ impl App {
             self.cropper = None;
         } else if pressed(egui::Key::Enter) {
             self.save_crop(ctx);
+            if self.cropper.is_none() {
+                self.enter = crate::files::EnterKey::held();
+            }
         }
     }
 
@@ -247,7 +251,6 @@ impl App {
         let Some(cropper) = self.cropper.take() else {
             return;
         };
-        self.enter = crate::files::EnterKey::held();
         let Some(picture) = &cropper.picture else {
             self.cropper = Some(cropper);
             return;
