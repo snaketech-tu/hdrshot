@@ -241,7 +241,7 @@ impl App {
         let pressed = |key| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
         if pressed(egui::Key::Escape) || pressed(egui::Key::Space) {
             self.viewer = None;
-        } else if hdrshot_core::view::AVAILABLE && pressed(egui::Key::F) {
+        } else if hdrshot_platform::view::AVAILABLE && pressed(egui::Key::F) {
             self.view_shown_in_hdr(ctx);
         } else if pressed(egui::Key::ArrowLeft) || pressed(egui::Key::ArrowUp) {
             self.viewer_step(-1, ctx);
@@ -282,7 +282,8 @@ impl App {
                     .rect_filled(screen, 0.0, Color32::from_rgb(12, 13, 16));
 
                 close |= viewer.header_ui(ui, screen, row, count);
-                hdr = hdrshot_core::view::AVAILABLE && row.is_some() && hdr_button_ui(ui, screen);
+                hdr =
+                    hdrshot_platform::view::AVAILABLE && row.is_some() && hdr_button_ui(ui, screen);
 
                 let area = egui::Rect::from_min_max(
                     screen.min + Vec2::new(SIDE, TOP),

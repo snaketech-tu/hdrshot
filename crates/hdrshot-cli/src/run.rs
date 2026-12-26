@@ -7,7 +7,8 @@ use std::process::ExitCode;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
-use hdrshot_core::{ConvertOptions, Outputs, capture};
+use hdrshot_core::{ConvertOptions, Outputs};
+use hdrshot_platform::capture;
 
 use crate::report::{self, Report};
 use crate::{Args, CaptureArea, ShortcutKeys, clipboard};
@@ -340,7 +341,7 @@ impl<'a> Run<'a> {
         let watching = match &self.args.watch {
             Some(dir) => {
                 let tx = tx.clone();
-                let watching = hdrshot_core::watch::watch_folder(dir, move |path| {
+                let watching = hdrshot_platform::watch::watch_folder(dir, move |path| {
                     let _ = tx.send(Event::File(path));
                 });
                 Some(watching.map_err(|e| format!("--watch: {}: {e}", dir.display()))?)
@@ -444,7 +445,7 @@ impl<'a> Run<'a> {
 
 /// What `--watch` and `--shortcuts` listen with; dropping it stops them.
 struct Listening {
-    _watching: Option<hdrshot_core::watch::FolderWatch>,
+    _watching: Option<hdrshot_platform::watch::FolderWatch>,
     _hotkeys: Vec<capture::Hotkey>,
     _controller: Option<capture::controller::Listener>,
 }
@@ -465,7 +466,7 @@ pub fn trash_original(input: &Path) -> bool {
 }
 
 /// Screenshots a run took and files it converted, by their exact
-/// [`capture::lexical`] path: another spelling isn't sure to be the same
+/// [`hdrshot_core::lexical`] path: another spelling isn't sure to be the same
 /// file, and its original stays. A watch folder that holds screenshots may
 /// report one before the screenshot's own event comes, or after: whichever
 /// comes second says it goes.
@@ -488,7 +489,7 @@ impl Captures {
     /// already, so its original goes now.
     fn taken(&mut self, path: &Path, now: Instant) -> bool {
         self.forget(now);
-        let path = capture::lexical(path);
+        let path = hdrshot_core::lexical(path);
         self.converted.remove(&path).is_some() || {
             self.taken.insert(path, now);
             false
@@ -499,7 +500,7 @@ impl Captures {
     /// screenshot, so its original goes now.
     fn converted(&mut self, path: &Path, now: Instant) -> bool {
         self.forget(now);
-        let path = capture::lexical(path);
+        let path = hdrshot_core::lexical(path);
         self.taken.remove(&path).is_some() || {
             self.converted.insert(path, now);
             false
@@ -509,7 +510,7 @@ impl Captures {
     /// The file at `path` wasn't converted: if this run took it, its
     /// original stays.
     fn failed(&mut self, path: &Path) {
-        self.taken.remove(&capture::lexical(path));
+        self.taken.remove(&hdrshot_core::lexical(path));
     }
 
     /// Forgets files converted long ago, and screenshots taken a while ago

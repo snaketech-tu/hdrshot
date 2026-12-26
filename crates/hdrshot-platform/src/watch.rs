@@ -5,7 +5,7 @@
 //! A new file is reported once, when it looks finished: its size hasn't
 //! changed for [`SETTLE`] and it can be opened. Only files that appear after
 //! watching starts are reported, never the folder's existing ones. PNGs are
-//! left out, as with [`find_inputs`](crate::find_inputs): they are both an
+//! left out, as with [`find_inputs`](hdrshot_core::find_inputs): they are both an
 //! input type and what hdrshot itself writes into the folder.
 
 use std::collections::{HashMap, HashSet};
@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher, event::ModifyKind};
 
-use crate::input::InputFormat;
+use hdrshot_core::input::InputFormat;
 
 /// How long a new file's size must stay the same before it is reported.
 pub const SETTLE: Duration = Duration::from_secs(1);
@@ -122,7 +122,7 @@ impl Tracker {
             self.reported.insert(path.clone());
             // A JPEG or AVIF, now complete, may turn out to be one hdrshot
             // wrote or one without a gain map.
-            if !crate::input::is_scan_input(path) {
+            if !hdrshot_core::input::is_scan_input(path) {
                 return false;
             }
             found(path.clone());
@@ -194,7 +194,7 @@ fn files_under(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Whether a new file at `path` may be one to report: JPEGs and AVIFs are
-/// checked once written ([`crate::input::is_scan_input`]).
+/// checked once written ([`hdrshot_core::input::is_scan_input`]).
 fn is_watched(path: &Path) -> bool {
     let hidden = path
         .file_name()

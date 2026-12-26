@@ -889,7 +889,7 @@ pub(crate) fn thumb_ui(ui: &mut egui::Ui, thumb: &Thumb, shown: Option<&Shown>) 
                 None => show(ui, &shown.auto),
             }
             ui.weak("SDR preview; the HDR image keeps the full brightness.");
-            ui.weak(if hdrshot_core::view::AVAILABLE {
+            ui.weak(if hdrshot_platform::view::AVAILABLE {
                 "Click to view it in HDR."
             } else {
                 "Click for a larger one."

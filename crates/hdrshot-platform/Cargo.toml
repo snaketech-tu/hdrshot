@@ -1,0 +1,39 @@
+[package]
+name = "hdrshot-platform"
+description = "Desktop parts of hdrshot: HDR screenshots, the full-screen HDR viewer and folder watching"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["hdr", "screenshot", "viewer", "jxr", "scrgb"]
+categories = ["multimedia::images"]
+readme = "README.md"
+
+[dependencies]
+half = "2.7.1"
+hdrshot-core = { version = "2.11.0", path = "../hdrshot-core" }
+notify = "9"
+rayon = "1.12.0"
+serde = { version = "1.0.230", features = ["derive"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101.0", features = ["Win32_Devices_Display", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D_Fxc", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dwm", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_Media_Audio", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Ole", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Time", "Win32_System_Variant", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_XboxController", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+dispatch2 = "0.3.1"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSColor", "NSCursor", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSResponder", "NSRunningApplication", "NSScreen", "NSView", "NSWindow", "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGColor", "CGColorSpace"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSError", "NSGeometry", "NSNotification", "NSObject", "NSString"] }
+objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLAllocation", "MTLBlitCommandEncoder", "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLDevice", "MTLDrawable", "MTLLibrary", "MTLPixelFormat", "MTLRenderCommandEncoder", "MTLRenderPass", "MTLRenderPipeline", "MTLResource", "MTLSampler", "MTLTexture", "MTLTypes"] }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "CALayer", "CAMetalLayer", "CATextLayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics", "objc2-metal"] }
+
+[features]
+# Serialize and Deserialize for the screenshot settings, as the app saves
+# them.
+serde = ["dep:serde"]
+
+[lints]
+workspace = true

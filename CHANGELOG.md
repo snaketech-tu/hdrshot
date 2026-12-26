@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Screenshots, the HDR viewer with its crop view, and folder watching
+  moved out of the `hdrshot-core` library into a new one,
+  `hdrshot-platform`, so the conversion library has no Windows- or
+  macOS-specific parts. The app and the command line work as before. For
+  users of the `hdrshot-core` crate: `capture`, `view`, `watch`,
+  `diagnostics` and `crop_frame` are now in `hdrshot-platform`;
+  `capture::lexical` is now `hdrshot_core::lexical`, and
+  `capture::fresh` is now `hdrshot_core::fresh`.
+
 ## [2.11.0] - 2026-12-26
 
 ### Added

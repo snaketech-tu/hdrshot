@@ -20,6 +20,7 @@ egui_system_font_provider = "0.38.1"
 half = "2.7.1"
 interprocess = "2.4.10"
 hdrshot-core = { version = "2.11.0", path = "../hdrshot-core", features = ["serde"] }
+hdrshot-platform = { version = "2.11.0", path = "../hdrshot-platform", features = ["serde"] }
 png = "0.18.1"
 rayon = "1.12.0"
 rfd = "0.18.0"

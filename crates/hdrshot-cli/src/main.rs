@@ -10,8 +10,9 @@ use std::process::ExitCode;
 use clap::{CommandFactory, FromArgMatches, Parser};
 use hdrshot_core::{
     AvifOptions, ConvertOptions, Crop, Existing, HdrFormat, InputOptions, Naming, Output, Outputs,
-    PngOptions, Precision, SdrFormat, SdrOptions, capture,
+    PngOptions, Precision, SdrFormat, SdrOptions,
 };
+use hdrshot_platform::capture;
 use rayon::prelude::*;
 
 use crate::report::Report;
@@ -642,7 +643,7 @@ fn main() -> ExitCode {
         ];
         println!(
             "{}",
-            hdrshot_core::diagnostics::report("Command line", &settings)
+            hdrshot_platform::diagnostics::report("Command line", &settings)
         );
         return ExitCode::SUCCESS;
     }
@@ -692,18 +693,18 @@ fn view(args: &Args, options: &ConvertOptions) -> ExitCode {
         missing = true;
     }
     let given: Vec<PathBuf> = args.inputs.iter().filter(|i| i.exists()).cloned().collect();
-    let files = hdrshot_core::view::files_to_show(&given);
+    let files = hdrshot_platform::view::files_to_show(&given);
     if files.is_empty() {
         eprintln!("No images to show");
         return ExitCode::from(1);
     }
-    let view_options = hdrshot_core::view::ViewOptions {
+    let view_options = hdrshot_platform::view::ViewOptions {
         input: options.input,
         sdr: options.sdr,
         full_screen: args.full_screen,
         crop: false,
     };
-    match hdrshot_core::view::show(files, 0, &view_options) {
+    match hdrshot_platform::view::show(files, 0, &view_options) {
         Ok(_) => exit_code(missing),
         Err(e) => {
             eprintln!("{e}");
@@ -763,13 +764,13 @@ fn crop_in_viewer(run: &Run, files: &[PathBuf]) -> bool {
             continue;
         }
         let options = run.shots.options_for(input, run.options);
-        let view_options = hdrshot_core::view::ViewOptions {
+        let view_options = hdrshot_platform::view::ViewOptions {
             input: options.input,
             sdr: options.sdr,
             full_screen,
             crop: true,
         };
-        match hdrshot_core::view::show(vec![input.clone()], 0, &view_options) {
+        match hdrshot_platform::view::show(vec![input.clone()], 0, &view_options) {
             Ok(viewed) => {
                 // The next image opens the way this one was left.
                 full_screen = viewed.full_screen;
@@ -798,8 +799,11 @@ fn check(args: &Args, options: &ConvertOptions, shots: &Shots) -> Result<(), Str
         return Err("--full-screen only works with --view or --crop view".to_owned());
     }
     if args.crop == Some(CropArg::View) {
-        if !hdrshot_core::view::AVAILABLE {
-            return Err(format!("--crop view: {}", hdrshot_core::view::UNAVAILABLE));
+        if !hdrshot_platform::view::AVAILABLE {
+            return Err(format!(
+                "--crop view: {}",
+                hdrshot_platform::view::UNAVAILABLE
+            ));
         }
         if args.dry_run || args.copies() || args.reveal {
             return Err(
@@ -1010,7 +1014,7 @@ mod tests {
         assert!(checked(&["hdrshot", "--full-screen", "a.jxr"]).is_err());
         assert!(checked(&["hdrshot", "--view", "--full-screen", "a.jxr"]).is_ok());
         let view = checked(&["hdrshot", "--crop", "view", "--full-screen", "a.jxr"]);
-        assert_eq!(view.is_ok(), hdrshot_core::view::AVAILABLE, "{view:?}");
+        assert_eq!(view.is_ok(), hdrshot_platform::view::AVAILABLE, "{view:?}");
         for other in ["--dry-run", "--copy", "--reveal"] {
             assert!(
                 checked(&["hdrshot", "--crop", "view", other, "a.jxr"]).is_err(),

@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/hdrshot-core",
+    "crates/hdrshot-platform",
     "crates/hdrshot-cli",
     "crates/hdrshot-gui",
     "crates/hdrshot-web",

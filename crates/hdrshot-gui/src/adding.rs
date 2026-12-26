@@ -63,7 +63,7 @@ fn rows_of<'a>(
     rows: impl Iterator<Item = &'a Path>,
     paths: Vec<PathBuf>,
 ) -> Vec<(PathBuf, Option<usize>)> {
-    use hdrshot_core::capture::lexical;
+    use hdrshot_core::lexical;
     // A row of the list, or a file of `paths` taken already.
     let mut known: std::collections::HashMap<PathBuf, Option<usize>> = rows
         .enumerate()

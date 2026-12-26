@@ -183,6 +183,14 @@ pub fn srgb_encode(v: f32) -> f32 {
     }
 }
 
+/// A half float of the screen as an 8-bit sRGB value, as an SDR
+/// screenshot is saved.
+pub fn sdr_byte(half: u16) -> u8 {
+    let linear = half::f16::from_bits(half).to_f32();
+    // Clamped to 0..1 first, so the cast can't overflow.
+    (srgb_encode(linear) * 255.0).round() as u8
+}
+
 /// sRGB EOTF: encoded 0..1 signal to linear 0..1.
 pub fn srgb_decode(v: f32) -> f32 {
     if v <= 0.040_45 {

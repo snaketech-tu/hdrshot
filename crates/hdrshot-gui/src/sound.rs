@@ -1,3 +1,3 @@
-//! The shutter sound of a screenshot, in `hdrshot_core::capture::sound`.
+//! The shutter sound of a screenshot, in `hdrshot_platform::capture::sound`.
 
-pub(crate) use hdrshot_core::capture::sound::set_shutter;
+pub(crate) use hdrshot_platform::capture::sound::set_shutter;

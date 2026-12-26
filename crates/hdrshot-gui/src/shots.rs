@@ -1061,7 +1061,8 @@ fn saved_note(shot: &screenshot::Shot, after: AfterShot, copy: CopyKind, convert
     }
 }
 
-use hdrshot_core::capture::{Folder, lexical};
+use hdrshot_core::lexical;
+use hdrshot_platform::capture::Folder;
 
 #[cfg(test)]
 mod tests {

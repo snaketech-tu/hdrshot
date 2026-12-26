@@ -75,8 +75,8 @@ use windows::core::{BOOL, HSTRING, Interface, PCSTR, PCWSTR, s, w};
 use super::crop::{Button, Cropping, Layout, Outcome, Placed, Pointing};
 use super::load::{Images, Pixels};
 use super::{Action, Camera, Cropped, Display, Tone, ViewOptions, Viewed, ZOOM_STEP};
-use crate::color::SCRGB_WHITE_NITS;
 use crate::crop_frame::{Area, Grip};
+use hdrshot_core::color::SCRGB_WHITE_NITS;
 
 /// Posted to the window: an image was decoded.
 const WM_LOADED: u32 = WM_APP + 1;

@@ -15,8 +15,10 @@ use std::path::PathBuf;
 
 use rayon::prelude::*;
 
+use hdrshot_core::color::sdr_byte;
+use hdrshot_core::lexical;
+
 pub mod controller;
-pub mod fresh;
 pub mod history;
 pub mod region;
 pub mod sound;
@@ -117,7 +119,7 @@ pub struct Options {
     pub delay: std::time::Duration,
     /// Keep the JPEG XR files once converted, in an `originals` folder
     /// inside the folder the screenshot's images go to (see
-    /// [`crate::ConvertOptions::originals_folder`]). Otherwise they are
+    /// [`hdrshot_core::ConvertOptions::originals_folder`]). Otherwise they are
     /// saved next to the images and deleted once converted.
     pub keep_originals: bool,
 }
@@ -246,29 +248,6 @@ impl Folder {
             .is_some_and(|e| e.eq_ignore_ascii_case("jxr"))
             && self.holds(path)
     }
-}
-
-/// `path` spelled so that two spellings of one file are equal, from its
-/// text alone: absolute, without `.` and `..`, and on Windows, where names
-/// are the same in any case, in lower case.
-pub fn lexical(path: &std::path::Path) -> PathBuf {
-    use std::path::{Component, PathBuf};
-    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    let mut clean = PathBuf::new();
-    for part in absolute.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                clean.pop();
-            }
-            part @ (Component::Prefix(_) | Component::RootDir | Component::Normal(_)) => {
-                clean.push(part);
-            }
-        }
-    }
-    #[cfg(windows)]
-    let clean = PathBuf::from(clean.to_string_lossy().to_lowercase());
-    clean
 }
 
 /// A path as Windows resolves it, `\\?\C:\…` or `\\?\UNC\server\…`, as
@@ -561,13 +540,6 @@ impl Frame {
     }
 }
 
-/// A half float of the screen as an 8-bit sRGB value.
-pub(crate) fn sdr_byte(half: u16) -> u8 {
-    let linear = half::f16::from_bits(half).to_f32();
-    // Clamped to 0..1 first, so the cast can't overflow.
-    (crate::color::srgb_encode(linear) * 255.0).round() as u8
-}
-
 /// The smallest rectangle that holds all of `rects`; `None` without any.
 pub fn union(rects: impl IntoIterator<Item = Rect>) -> Option<Rect> {
     rects.into_iter().reduce(|a, b| Rect {
@@ -726,7 +698,7 @@ pub fn shot_folder(options: &Options, game: &str, (year, month): (u16, u16)) -> 
         folder.push(month_folder(year, month));
     }
     if options.keep_originals {
-        folder.push(crate::ORIGINALS_FOLDER);
+        folder.push(hdrshot_core::ORIGINALS_FOLDER);
     }
     folder
 }
@@ -1037,7 +1009,7 @@ pub mod imp {
     /// The shutter sounds once the folder is there, before the file is
     /// encoded, so it comes right away but not for a capture that can't
     /// be kept. The frame is then kept in memory for converting the
-    /// screenshot (see `fresh`).
+    /// screenshot (see `hdrshot_core::fresh`).
     pub fn save(frame: Frame, options: &Options, game: String, area: Area) -> Result<Shot, String> {
         // SAFETY: fills a plain struct.
         let now = unsafe { GetLocalTime() };
@@ -1086,7 +1058,15 @@ pub mod imp {
             format!("Couldn't save the screenshot: {e}")
         })?;
         let hdr = frame.hdr;
-        super::fresh::keep(&path, frame);
+        hdrshot_core::fresh::keep(
+            &path,
+            hdrshot_core::fresh::Picture {
+                width: frame.width,
+                height: frame.height,
+                pixels: frame.pixels,
+                hdr,
+            },
+        );
         Ok(Shot {
             path,
             game,
@@ -1754,7 +1734,7 @@ pub mod imp {
                 std::env::temp_dir().join(format!("hdrshot-shot-{}.jxr", std::process::id()));
             save_jxr(&frame, &path).unwrap();
             let bytes = std::fs::read(&path).unwrap();
-            let image = crate::decode::decode(&bytes).unwrap();
+            let image = hdrshot_core::decode::decode(&bytes).unwrap();
             let _ = std::fs::remove_file(&path);
             assert_eq!((image.width, image.height), (16, 8));
             for (i, p) in image.pixels.iter().enumerate() {
@@ -1771,9 +1751,6 @@ pub mod imp {
         /// the kept picture is that SDR picture too.
         #[test]
         fn kept_picture_is_the_saved_file() {
-            let _lock = crate::capture::fresh::TEST_LOCK
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
             kept_picture_matches(true);
             kept_picture_matches(false);
         }
@@ -1811,8 +1788,8 @@ pub mod imp {
             let path = save(frame, &options, "Kept".to_owned(), Area::Screen)
                 .unwrap()
                 .path;
-            let decoded = crate::decode::decode(&std::fs::read(&path).unwrap()).unwrap();
-            let kept = crate::capture::fresh::image(&path).unwrap();
+            let decoded = hdrshot_core::decode::decode(&std::fs::read(&path).unwrap()).unwrap();
+            let kept = hdrshot_core::fresh::image(&path).unwrap();
             let _ = std::fs::remove_dir_all(&dir);
             assert_eq!((kept.width, kept.height), (decoded.width, decoded.height));
             assert_eq!(kept.alpha, decoded.alpha);

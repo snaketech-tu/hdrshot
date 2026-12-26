@@ -1,5 +1,5 @@
 //! HDR screenshots on Windows, as the app takes them. The capturing and
-//! saving is in `hdrshot_core::capture`, shared with the command line; a
+//! saving is in `hdrshot_platform::capture`, shared with the command line; a
 //! shortcut that works in games, or the tray menu or the window's camera
 //! button, takes them, and the app then converts each with the current
 //! settings. A second shortcut takes a part of the screen (see `region`).
@@ -7,13 +7,13 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-pub(crate) use hdrshot_core::capture::controller::Buttons;
+pub(crate) use hdrshot_platform::capture::controller::Buttons;
 #[cfg(test)]
-pub(crate) use hdrshot_core::capture::file_stem;
-pub(crate) use hdrshot_core::capture::{
+pub(crate) use hdrshot_platform::capture::file_stem;
+pub(crate) use hdrshot_platform::capture::{
     Area, Options, SUPPORTED, Shortcut, Shot, Taken, Target, default_folder,
 };
-use hdrshot_core::capture::{Hotkey as CoreHotkey, HotkeyKind};
+use hdrshot_platform::capture::{Hotkey as CoreHotkey, HotkeyKind};
 
 /// The shortcut, registered with the system while this exists. Each press
 /// saves a screenshot with the options it shares with the app and sends
@@ -37,7 +37,7 @@ impl Hotkey {
                 return;
             }
             let options = options.lock().map_or_default(|o| o.clone());
-            let outcome = hdrshot_core::capture::take(Target::Foreground, &options);
+            let outcome = hdrshot_platform::capture::take(Target::Foreground, &options);
             if taken.send(outcome).is_ok() {
                 ctx.request_repaint();
             }
@@ -70,7 +70,7 @@ impl Hotkey {
 /// Listens for `buttons` on game controllers while this exists. Each
 /// press saves a screenshot like the keyboard shortcut does.
 pub(crate) struct Controller {
-    _listener: hdrshot_core::capture::controller::Listener,
+    _listener: hdrshot_platform::capture::controller::Listener,
 }
 
 impl Controller {
@@ -81,13 +81,13 @@ impl Controller {
         taken: std::sync::mpsc::Sender<Taken>,
         ctx: egui::Context,
     ) -> Result<Self, String> {
-        hdrshot_core::capture::controller::Listener::start(buttons, move || {
+        hdrshot_platform::capture::controller::Listener::start(buttons, move || {
             // It would capture the overlay, dimmed.
             if crate::region::showing() {
                 return;
             }
             let options = options.lock().map_or_default(|o| o.clone());
-            let outcome = hdrshot_core::capture::take(Target::Foreground, &options);
+            let outcome = hdrshot_platform::capture::take(Target::Foreground, &options);
             if taken.send(outcome).is_ok() {
                 ctx.request_repaint();
             }
@@ -121,7 +121,7 @@ impl Recording {
         let (tx, result) = std::sync::mpsc::channel();
         let stop = cancel.clone();
         std::thread::spawn(move || {
-            let buttons = hdrshot_core::capture::controller::record(RECORD_FOR, &stop);
+            let buttons = hdrshot_platform::capture::controller::record(RECORD_FOR, &stop);
             if tx.send(buttons).is_ok() {
                 ctx.request_repaint();
             }
@@ -158,7 +158,7 @@ pub(crate) fn take_later(
         if crate::region::showing() {
             return;
         }
-        let outcome = hdrshot_core::capture::take(target, &options);
+        let outcome = hdrshot_platform::capture::take(target, &options);
         if taken.send(outcome).is_ok() {
             ctx.request_repaint();
         }

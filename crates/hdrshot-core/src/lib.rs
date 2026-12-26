@@ -17,15 +17,12 @@ use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
 pub mod avif;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod capture;
 pub mod color;
 pub mod crop;
-pub mod crop_frame;
 pub mod decode;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod diagnostics;
 pub mod encode;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod fresh;
 pub mod icc;
 mod idat;
 pub mod input;
@@ -34,10 +31,6 @@ pub mod jxl;
 pub mod resize;
 pub mod share;
 pub mod ultrahdr;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod view;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod watch;
 
 pub use avif::{AvifOptions, write_hdr_avif};
 use color::SCRGB_WHITE_NITS;
@@ -596,6 +589,29 @@ impl Outputs {
 /// Whether `path` names a JPEG XR file (`.jxr` or `.wdp`).
 pub fn is_jxr(path: &Path) -> bool {
     InputFormat::from_path(path) == Some(InputFormat::Jxr)
+}
+
+/// `path` spelled so that two spellings of one file are equal, from its
+/// text alone: absolute, without `.` and `..`, and on Windows, where names
+/// are the same in any case, in lower case.
+pub fn lexical(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut clean = PathBuf::new();
+    for part in absolute.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                clean.pop();
+            }
+            part @ (Component::Prefix(_) | Component::RootDir | Component::Normal(_)) => {
+                clean.push(part);
+            }
+        }
+    }
+    #[cfg(windows)]
+    let clean = PathBuf::from(clean.to_string_lossy().to_lowercase());
+    clean
 }
 
 /// The images in `dir` to convert, sorted by path; with `recursive`, also

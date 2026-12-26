@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use rayon::prelude::*;
 
 use super::{Camera, Display, Shown, ViewOptions};
-use crate::color::{SCRGB_WHITE_NITS, srgb_decode};
-use crate::{ScRgbImage, input, light_levels, resize, sdr_rgb8};
+use hdrshot_core::color::{SCRGB_WHITE_NITS, srgb_decode};
+use hdrshot_core::{ScRgbImage, input, light_levels, resize, sdr_rgb8};
 
 /// The largest texture Direct3D 11 and Metal take on every GPU.
 const MAX_TEXTURE: u32 = 16_384;
@@ -142,7 +142,7 @@ fn prepare(path: &Path, options: &ViewOptions, display: &Display) -> Result<Pixe
     let image = input::read_to_show(path, &options.input).map_err(|e| e.to_string())?;
     // The SDR picture needs the full light levels; HDR only the peak.
     let levels = if display.hdr {
-        crate::LightLevels {
+        hdrshot_core::LightLevels {
             max: brightest(&image),
             average: 0.0,
             p999: 0.0,
@@ -209,7 +209,11 @@ fn hdr_pixels(image: &ScRgbImage) -> Vec<u16> {
 
 /// The tone-mapped SDR picture, as the SDR outputs are made, linear;
 /// transparent parts over black, as in [`hdr_pixels`].
-fn sdr_pixels(image: &ScRgbImage, levels: &crate::LightLevels, options: &ViewOptions) -> Vec<u16> {
+fn sdr_pixels(
+    image: &ScRgbImage,
+    levels: &hdrshot_core::LightLevels,
+    options: &ViewOptions,
+) -> Vec<u16> {
     let rgb = sdr_rgb8(image, levels, &options.sdr);
     let table: Vec<f32> = (0..=255u8)
         .map(|v| srgb_decode(f32::from(v) / 255.0))

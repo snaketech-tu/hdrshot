@@ -98,7 +98,7 @@ impl Stamp {
     pub(crate) fn start(self) -> Option<SystemTime> {
         let [month, day, hour, minute, second] =
             [self.month, self.day, self.hour, self.minute, self.second].map(u16::from);
-        hdrshot_core::capture::local_time([self.year, month, day, hour, minute, second])
+        hdrshot_platform::capture::local_time([self.year, month, day, hour, minute, second])
     }
 }
 
@@ -196,7 +196,8 @@ pub(crate) fn describe(relative: &Path) -> (String, Option<Stamp>, u32) {
         .flat_map(Path::components)
         .map(|part| part.as_os_str().to_string_lossy().into_owned())
         .find(|name| {
-            !hdrshot_core::capture::is_month_folder(name) && name != hdrshot_core::ORIGINALS_FOLDER
+            !hdrshot_platform::capture::is_month_folder(name)
+                && name != hdrshot_core::ORIGINALS_FOLDER
         });
     let game = match (folder, name.taken) {
         (Some(folder), _) => folder,

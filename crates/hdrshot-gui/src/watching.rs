@@ -6,7 +6,7 @@
 use std::sync::OnceLock;
 use std::time::SystemTime;
 
-use hdrshot_core::watch::{FolderWatch, watch_folder};
+use hdrshot_platform::watch::{FolderWatch, watch_folder};
 
 use super::{
     App, AppEvent, Color32, Path, PathBuf, Sense, Settings, Vec2, folder_name, gallery, ok_color,
@@ -57,7 +57,7 @@ impl Watch {
 pub(crate) struct Watching {
     pub(crate) dir: PathBuf,
     /// `dir`, looked up once.
-    pub(crate) folder: hdrshot_core::capture::Folder,
+    pub(crate) folder: hdrshot_platform::capture::Folder,
     _watch: FolderWatch,
 }
 
@@ -82,7 +82,7 @@ impl App {
             events.send(AppEvent::Convert(path));
         }) {
             Ok(watch) => {
-                let folder = hdrshot_core::capture::Folder::new(&dir);
+                let folder = hdrshot_platform::capture::Folder::new(&dir);
                 self.watch = Watch::On(Box::new(Watching {
                     dir,
                     folder,

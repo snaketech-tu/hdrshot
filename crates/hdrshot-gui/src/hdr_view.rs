@@ -1,5 +1,5 @@
 //! The HDR viewer: images in true HDR on an HDR display, in a window or
-//! full screen (see `hdrshot_core::view`). On Windows and macOS, opening
+//! full screen (see `hdrshot_platform::view`). On Windows and macOS, opening
 //! an image opens it; elsewhere, and if it can't open, the large SDR
 //! preview shows instead. It has a window of its own (on Windows on a
 //! thread of its own), so this window keeps its CPU renderer; when it
@@ -7,7 +7,7 @@
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-use hdrshot_core::view::{self, ViewOptions};
+use hdrshot_platform::view::{self, ViewOptions};
 
 use super::{App, Existing, PathBuf};
 use crate::viewer::Source;

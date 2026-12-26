@@ -1346,6 +1346,7 @@ dependencies = [
  "clap_mangen",
  "ctrlc",
  "hdrshot-core",
+ "hdrshot-platform",
  "rayon",
  "serde_json",
  "trash",
@@ -1357,7 +1358,6 @@ name = "hdrshot-core"
 version = "2.11.0"
 dependencies = [
  "avif-serialize",
- "dispatch2",
  "exr",
  "flate2",
  "half",
@@ -1367,21 +1367,12 @@ dependencies = [
  "jpeg-encoder",
  "jxl-oxide",
  "jxr",
- "notify",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-foundation 0.3.2",
- "objc2-metal 0.3.2",
- "objc2-quartz-core 0.3.2",
  "png",
  "rav1d",
  "rav1e",
  "rayon",
  "serde",
  "thiserror 2.0.24",
- "windows 0.101.0",
  "zune-core",
  "zune-jpeg",
  "zune-jpegxl",
@@ -1409,6 +1400,7 @@ dependencies = [
  "half",
  "hdrshot-core",
  "hdrshot-egui-backend",
+ "hdrshot-platform",
  "interprocess",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
@@ -1429,6 +1421,26 @@ dependencies = [
  "winit",
  "winreg",
  "winresource",
+]
+
+[[package]]
+name = "hdrshot-platform"
+version = "2.11.0"
+dependencies = [
+ "dispatch2",
+ "half",
+ "hdrshot-core",
+ "notify",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "objc2-metal 0.3.2",
+ "objc2-quartz-core 0.3.2",
+ "rayon",
+ "serde",
+ "windows 0.101.0",
 ]
 
 [[package]]

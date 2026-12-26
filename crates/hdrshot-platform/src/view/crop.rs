@@ -236,7 +236,7 @@ impl Cropping {
     }
 
     /// The frame as whole pixels, once there is one.
-    pub fn pixels(&self) -> Option<crate::Crop> {
+    pub fn pixels(&self) -> Option<hdrshot_core::Crop> {
         self.frame.map(crop_frame::pixels)
     }
 

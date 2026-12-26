@@ -218,7 +218,7 @@ impl App {
             theme::section(ui, "Watch folder");
             theme::card(ui, |ui| self.watch_ui(ui));
         });
-        if hdrshot_core::view::AVAILABLE || ALL_SECTIONS {
+        if hdrshot_platform::view::AVAILABLE || ALL_SECTIONS {
             theme::section(ui, "Viewing");
             theme::card(ui, |ui| {
                 settings_grid(ui, "viewing", |ui| self.viewing_rows(ui));
@@ -338,7 +338,8 @@ impl App {
 
     /// Puts the details a bug report needs on the clipboard, and says so.
     pub(crate) fn copy_diagnostics(&mut self, ctx: &egui::Context) {
-        let report = hdrshot_core::diagnostics::report("Desktop app", &self.diagnostic_settings());
+        let report =
+            hdrshot_platform::diagnostics::report("Desktop app", &self.diagnostic_settings());
         ctx.copy_text(report);
         self.show_toast(
             "Copied the diagnostics. Paste them into the bug report.".to_owned(),

@@ -277,7 +277,7 @@ pub fn decode_file(path: &Path, options: &InputOptions) -> Result<ScRgbImage> {
 
 /// Reads and decodes an image file as [`decode_file`] does, or for a
 /// screenshot hdrshot just saved, takes its picture from memory (see
-/// [`crate::capture::fresh`]).
+/// [`crate::fresh`]).
 pub fn read_image(path: &Path, options: &InputOptions) -> Result<ScRgbImage> {
     match fresh(path) {
         Some(image) => Ok(image),
@@ -299,7 +299,7 @@ pub fn read_to_show(path: &Path, options: &InputOptions) -> Result<ScRgbImage> {
 /// has it; never in the browser version, which takes none.
 fn fresh(path: &Path) -> Option<ScRgbImage> {
     #[cfg(not(target_arch = "wasm32"))]
-    return crate::capture::fresh::image(path);
+    return crate::fresh::image(path);
     #[cfg(target_arch = "wasm32")]
     {
         let _ = path;

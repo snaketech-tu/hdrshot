@@ -12,13 +12,23 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rayon::prelude::*;
 
-use crate::capture::{Frame, sdr_byte};
-use crate::color::srgb_decode;
+use crate::color::{sdr_byte, srgb_decode};
 use crate::decode::ScRgbImage;
+
+/// A screenshot's picture as the screen gave it: half floats, red, green,
+/// blue and alpha.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picture {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<[u16; 4]>,
+    /// Whether the screen showed HDR. An SDR screen's picture is saved as
+    /// 8-bit sRGB.
+    pub hdr: bool,
+}
 
 /// How many screenshots' pictures are kept: the newest. One of a 4K screen
 /// takes about 66 MB.
-#[cfg_attr(not(windows), allow(dead_code, reason = "used by the Windows capture"))]
 const KEEP: usize = 2;
 
 /// How long a picture is kept: long enough to convert, preview and copy a
@@ -26,20 +36,20 @@ const KEEP: usize = 2;
 const KEEP_FOR: Duration = Duration::from_secs(60);
 
 struct Kept {
-    /// As [`crate::capture::lexical`] spells it.
+    /// As [`crate::lexical`] spells it.
     path: PathBuf,
     /// The file's size and time when saved.
     stamp: (u64, SystemTime),
     /// When it was kept.
     at: Instant,
-    frame: Arc<Frame>,
+    picture: Arc<Picture>,
 }
 
 static KEPT: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
 
 /// Held by tests that keep pictures, as they share [`KEPT`].
 #[cfg(test)]
-pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
+static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 /// The file's size and time, if it is there.
 fn stamp(path: &Path) -> Option<(u64, SystemTime)> {
@@ -52,12 +62,11 @@ fn expire(kept: &mut Vec<Kept>, now: Instant) {
     kept.retain(|k| now.saturating_duration_since(k.at) < KEEP_FOR);
 }
 
-/// Keeps `frame`, just saved to `path`, as the newest screenshot's, for
-/// [`KEEP_FOR`].
-#[cfg_attr(not(windows), allow(dead_code, reason = "used by the Windows capture"))]
-pub(crate) fn keep(path: &Path, frame: Frame) {
+/// Keeps `picture`, just saved to `path`, as the newest screenshot's, for
+/// a minute.
+pub fn keep(path: &Path, picture: Picture) {
     let Some(stamp) = stamp(path) else { return };
-    let path = crate::capture::lexical(path);
+    let path = crate::lexical(path);
     let at = Instant::now();
     let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
     kept.retain(|k| k.path != path);
@@ -68,7 +77,7 @@ pub(crate) fn keep(path: &Path, frame: Frame) {
         path,
         stamp,
         at,
-        frame: Arc::new(frame),
+        picture: Arc::new(picture),
     });
     drop(kept);
     // Nothing may ask for it again, so a timer lets go of it. Should the
@@ -85,38 +94,38 @@ pub(crate) fn keep(path: &Path, frame: Frame) {
 /// The picture of the screenshot saved to `path`, if it is one of the
 /// last ones and the file is still the one saved.
 pub fn image(path: &Path) -> Option<ScRgbImage> {
-    let frame = {
-        let lexical = crate::capture::lexical(path);
+    let picture = {
+        let lexical = crate::lexical(path);
         let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
         expire(&mut kept, Instant::now());
         let found = kept.iter().find(|k| k.path == lexical)?;
-        (stamp(path)? == found.stamp).then(|| found.frame.clone())?
+        (stamp(path)? == found.stamp).then(|| found.picture.clone())?
     };
-    Some(to_image(&frame))
+    Some(to_image(&picture))
 }
 
-/// `frame` as the image its JPEG XR file decodes to: opaque, as the
+/// `picture` as the image its JPEG XR file decodes to: opaque, as the
 /// screen's alpha is set to one when captured. An HDR screen's is the half
-/// floats; an SDR screen's is saved as 8-bit sRGB (see
-/// [`Frame::sdr_bgr`]), so it is those values, read as SDR.
-fn to_image(frame: &Frame) -> ScRgbImage {
-    let pixels = if frame.hdr {
+/// floats; an SDR screen's is saved as 8-bit sRGB ([`sdr_byte`]), so it is
+/// those values, read as SDR.
+fn to_image(picture: &Picture) -> ScRgbImage {
+    let pixels = if picture.hdr {
         let half = |bits: u16| half::f16::from_bits(bits).to_f32();
-        frame
+        picture
             .pixels
             .par_iter()
             .map(|&[r, g, b, _]| [half(r), half(g), half(b)])
             .collect()
     } else {
         let sdr = |bits: u16| srgb_decode(f32::from(sdr_byte(bits)) / 255.0);
-        frame
+        picture
             .pixels
             .par_iter()
             .map(|&[r, g, b, _]| [sdr(r), sdr(g), sdr(b)])
             .collect()
     };
-    let mut image = ScRgbImage::new(frame.width as u32, frame.height as u32, pixels);
-    image.hdr = frame.hdr;
+    let mut image = ScRgbImage::new(picture.width as u32, picture.height as u32, pixels);
+    image.hdr = picture.hdr;
     image
 }
 
@@ -135,20 +144,22 @@ mod tests {
                 [v(7), v(13), v(29), 0x3c00]
             })
             .collect();
-        let frame = Frame {
+        let picture = Picture {
             width: 16,
             height: 16,
             pixels,
-            left: 0,
-            top: 0,
             hdr: false,
         };
-        let bgr = frame.sdr_bgr();
+        let bgr: Vec<u8> = picture
+            .pixels
+            .iter()
+            .flat_map(|&[r, g, b, _]| [sdr_byte(b), sdr_byte(g), sdr_byte(r)])
+            .collect();
         let format = jxr::PixelFormat::U8(jxr::ChannelLayout::Bgr);
         let source = jxr::SourceImage::new(16, 16, format, jxr::SourceSamples::U8(&bgr)).unwrap();
         let file = jxr::encode(&source, &jxr::EncodeRequest::lossless()).unwrap();
         let decoded = crate::decode::decode(&file).unwrap();
-        let kept = to_image(&frame);
+        let kept = to_image(&picture);
         assert!(!kept.hdr && !decoded.hdr);
         let bits =
             |p: &[[f32; 3]]| -> Vec<[u32; 3]> { p.iter().map(|c| c.map(f32::to_bits)).collect() };
@@ -172,13 +183,11 @@ mod tests {
         assert_eq!(sdr_byte(0xc000), 0);
     }
 
-    fn frame(value: u16) -> Frame {
-        Frame {
+    fn picture(value: u16) -> Picture {
+        Picture {
             width: 2,
             height: 1,
             pixels: vec![[0x3c00, 0x4000, value, 0x3c00], [0xc000, 0, 0x3800, 0x3c00]],
-            left: 0,
-            top: 0,
             hdr: true,
         }
     }
@@ -190,7 +199,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("Game 2026-12-08 01-00-00.jxr");
         std::fs::write(&path, b"saved").unwrap();
-        keep(&path, frame(0x4400));
+        keep(&path, picture(0x4400));
         let image = image(&path).unwrap();
         assert_eq!((image.width, image.height), (2, 1));
         assert_eq!(image.pixels, vec![[1.0, 2.0, 4.0], [-2.0, 0.0, 0.5]]);
@@ -203,13 +212,13 @@ mod tests {
             .map(|n| {
                 let other = dir.join(format!("Other {n}.jxr"));
                 std::fs::write(&other, b"x").unwrap();
-                keep(&other, frame(0));
+                keep(&other, picture(0));
                 other
             })
             .collect();
         assert!(super::image(&others[KEEP - 1]).is_some());
         std::fs::write(&path, b"saved").unwrap();
-        keep(&path, frame(0));
+        keep(&path, picture(0));
         assert!(super::image(&others[0]).is_none());
         // Let go of after a while.
         assert!(super::image(&path).is_some());
