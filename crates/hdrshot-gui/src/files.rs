@@ -286,7 +286,7 @@ impl App {
             let rows = self.selection.rows().to_vec();
             self.remove(rows, ctx);
         }
-        if pressed(egui::Key::Enter) && self.can_convert() {
+        if fresh_enter(ctx) && self.can_convert() {
             let pending = self.pending();
             if !pending.is_empty() {
                 self.start_some(pending, ctx);
@@ -1270,6 +1270,26 @@ pub(crate) fn show_in_folder(file: &Path) {
     if let Some(dir) = file.parent() {
         reveal(dir);
     }
+}
+
+/// Whether Enter was pressed anew, not held: a held Enter that just saved a
+/// crop, in its view or the HDR viewer, mustn't start converting. Takes the
+/// press either way.
+fn fresh_enter(ctx: &egui::Context) -> bool {
+    ctx.input_mut(|i| {
+        let fresh = i.events.iter().any(|e| {
+            matches!(
+                e,
+                egui::Event::Key {
+                    key: egui::Key::Enter,
+                    pressed: true,
+                    repeat: false,
+                    ..
+                }
+            )
+        });
+        i.consume_key(egui::Modifiers::NONE, egui::Key::Enter) && fresh
+    })
 }
 
 #[cfg(test)]
