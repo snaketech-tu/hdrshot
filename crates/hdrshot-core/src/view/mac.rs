@@ -481,6 +481,12 @@ define_class!(
                 control: flags.contains(NSEventModifierFlags::Control),
             };
             let code = event.keyCode();
+            // A held Enter or Esc that closed the last crop view mustn't
+            // save or close the next one.
+            let repeat = event.isARepeat() && matches!(code, 36 | 53 | 76);
+            if repeat && with(|v| v.crop.is_some()) == Some(true) {
+                return;
+            }
             if with(|v| v.crop_key(code, &text, held)) == Some(true) {
                 return;
             }

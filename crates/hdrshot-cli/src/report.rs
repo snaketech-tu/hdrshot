@@ -156,7 +156,7 @@ impl<'a> Report<'a> {
             .unwrap_or_else(PoisonError::into_inner);
         if failed > 0 && !self.args.json {
             eprintln!("{failed} of {} files failed", self.total);
-        } else if skipped > 0 && self.args.chatty() {
+        } else if skipped > 0 && self.total > 1 && self.args.chatty() {
             eprintln!("Cropped {} of {} files", self.total - skipped, self.total);
         } else if self.total > 1 && self.args.chatty() {
             eprintln!("Converted {} files", self.total);

@@ -66,8 +66,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_STYLE, WM_APP,
     WM_CAPTURECHANGED, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE,
     WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_MOVE, WM_PAINT, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SYSKEYDOWN,
-    WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
+    WM_MOVE, WM_PAINT, WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR,
+    WM_SIZE, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW, WS_POPUP,
+    WS_VISIBLE,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCSTR, PCWSTR, s, w};
 
@@ -1188,6 +1189,13 @@ impl Viewer {
             i32::from((msg.lParam.0 & 0xffff) as u16 as i16),
             i32::from(((msg.lParam.0 >> 16) & 0xffff) as u16 as i16),
         );
+        // A held Enter or Esc that closed the last crop view mustn't save
+        // or close the next one.
+        let repeat = msg.message == WM_KEYDOWN && msg.lParam.0 & (1 << 30) != 0;
+        let enter_or_esc = [VK_RETURN, VK_ESCAPE].map(|k| usize::from(k.0));
+        if self.crop.is_some() && repeat && enter_or_esc.contains(&msg.wParam.0) {
+            return true;
+        }
         if self.crop.is_some() && self.handle_crop(msg.message, msg.wParam.0, point) {
             return true;
         }
@@ -1402,8 +1410,8 @@ impl Viewer {
             WM_MOUSELEAVE if !crop.busy() => crop.moved((-1.0, -1.0), &layout, None, size),
             // The right button pans a zoomed picture, but not in the middle
             // of a drag of the frame.
-            WM_RBUTTONDOWN if crop.busy() => Outcome::None,
-            WM_RBUTTONDOWN => {
+            WM_RBUTTONDOWN | WM_RBUTTONDBLCLK if crop.busy() => Outcome::None,
+            WM_RBUTTONDOWN | WM_RBUTTONDBLCLK => {
                 self.press = Some((point, false));
                 self.pointer = point;
                 // SAFETY: as above.

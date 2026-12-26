@@ -727,8 +727,9 @@ fn stop_on_ctrl_c(say_stopped: bool) {
 /// keep, then saves that part. An image closed without saving is skipped.
 /// Returns whether anything failed.
 fn crop_in_viewer(run: &Run, files: &[PathBuf]) -> bool {
-    // A crop's name doesn't depend on its area, so any area finds the
-    // inputs that would make the same file.
+    // Crops are numbered rather than replacing each other, unless
+    // --overwrite is given: then two inputs must not make the same file. A
+    // crop's name doesn't depend on its area, so any area finds them.
     let any_area = Crop {
         x: 0,
         y: 0,
@@ -740,9 +741,14 @@ fn crop_in_viewer(run: &Run, files: &[PathBuf]) -> bool {
         ..options.clone()
     };
     let (given, shot) = (with_area(run.options), with_area(&run.shots.convert));
-    let conflicts = hdrshot_core::output_conflicts_by(files, |f| {
-        if run.shots.contains(f) { &shot } else { &given }
-    });
+    let conflicts =
+        if run.args.overwrite {
+            hdrshot_core::output_conflicts_by(files, |f| {
+                if run.shots.contains(f) { &shot } else { &given }
+            })
+        } else {
+            vec![None; files.len()]
+        };
     let report = Report::new(run.args, files.len()).without_progress();
     stop_on_ctrl_c(run.args.chatty());
     let mut full_screen = run.args.full_screen;
