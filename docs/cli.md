@@ -198,6 +198,13 @@ With `--info`:
 {"input":"shot_hdr.png","format":"PNG","width":3840,"height":2160,"hdr":true,"encoding":"PQ (BT.2100), 16-bit","peak_nits":913,"stated_peak_nits":913,"warnings":[]}
 ```
 
+With `--crop view`, an image closed without saving writes nothing and
+says why in `skipped_because`:
+
+```json
+{"input":"shot.jxr","written":[],"skipped":[],"sdr_input":false,"black":false,"skipped_because":"closed without saving, so nothing was cropped"}
+```
+
 An input that failed or was not found has an `error` instead:
 
 ```json

@@ -1370,6 +1370,10 @@ impl Viewer {
                     _ => return false,
                 },
             },
+            // The left button does nothing while the right one pans.
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP if self.press.is_some() => {
+                Outcome::None
+            }
             // A double-click is a press here: it doesn't switch full screen.
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 // SAFETY: captures the mouse for this window while dragging.
@@ -1406,10 +1410,13 @@ impl Viewer {
                 unsafe { SetCapture(self.hwnd) };
                 Outcome::None
             }
-            WM_RBUTTONUP => {
+            // Only a pan started by the right button ends with it, so it
+            // can't end a drag of the frame.
+            WM_RBUTTONUP if self.press.is_some() => {
                 self.release();
                 Outcome::None
             }
+            WM_RBUTTONUP => Outcome::None,
             _ => return false,
         };
         self.crop_outcome(outcome);

@@ -22,7 +22,9 @@
   On Linux, where there is no HDR viewer, the crop view opens in the
   window, tone-mapped to SDR. On the command line:
   `--crop X,Y,WIDTH,HEIGHT`, or `--crop view` to pick the part in the HDR
-  viewer. SDR PNG and
+  viewer (`--full-screen` opens it full screen). Like the app, a crop
+  keeps the pixels in the frame, so `--crop` can't be combined with
+  `--max-height`. SDR PNG and
   JPEG files, such as screenshots taken with HDR off, can be cropped too:
   their crop is an SDR image with the same pixels (`shot_crop_sdr.png`).
 - A Microsoft Store package (MSIX) for x64 and ARM64, built by the release

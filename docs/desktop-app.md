@@ -196,8 +196,8 @@ in the Screenshots tab with the screenshot's date. The Size choice for
 converting doesn't apply: a crop keeps the pixels in the frame. SDR PNG
 and JPEG files, such as screenshots taken with HDR off, can be cropped
 too: their crop is an SDR image with the same pixels, such as
-`shot_crop_sdr.png`. Esc (or **Cancel**) closes the view without saving,
-also in full screen.
+`shot_crop_sdr.png`. Esc, **Cancel** or the close button closes the view
+without saving, also in full screen.
 
 ## Where each HDR format shows in HDR
 
