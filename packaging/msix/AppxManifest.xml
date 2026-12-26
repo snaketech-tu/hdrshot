@@ -37,7 +37,8 @@
   </Resources>
 
   <Applications>
-    <Application Id="hdrshot" Executable="hdrshot.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="hdrshot" Executable="hdrshot.exe" EntryPoint="Windows.FullTrustApplication"
+      desktop4:SupportsMultipleInstances="true">
       <uap:VisualElements
         DisplayName="hdrshot"
         Description="Take, convert and view HDR screenshots and images."
@@ -142,20 +143,9 @@
             </uap:SupportedFileTypes>
           </uap3:FileTypeAssociation>
         </uap3:Extension>
-      </Extensions>
-    </Application>
 
-    <!-- The command line, as hdrshot-cli in any terminal. No Start menu entry. -->
-    <Application Id="cli" Executable="hdrshot-cli.exe" EntryPoint="Windows.FullTrustApplication"
-      desktop4:Subsystem="console" desktop4:SupportsMultipleInstances="true">
-      <uap:VisualElements
-        DisplayName="hdrshot command line"
-        Description="The hdrshot command line."
-        BackgroundColor="transparent"
-        Square150x150Logo="Assets\Square150x150Logo.png"
-        Square44x44Logo="Assets\Square44x44Logo.png"
-        AppListEntry="none" />
-      <Extensions>
+        <!-- The command line, as hdrshot-cli in any terminal. It belongs to
+             this app: the Store refuses apps without a Start menu entry. -->
         <uap5:Extension Category="windows.appExecutionAlias" Executable="hdrshot-cli.exe" EntryPoint="Windows.FullTrustApplication">
           <uap5:AppExecutionAlias desktop4:Subsystem="console">
             <uap5:ExecutionAlias Alias="hdrshot-cli.exe" />
