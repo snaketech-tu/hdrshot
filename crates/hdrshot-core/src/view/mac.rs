@@ -463,6 +463,13 @@ define_class!(
             true
         }
 
+        // The first click on a window in the background already presses a
+        // button or drags the frame.
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
+            true
+        }
+
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
             let flags = event.modifierFlags();
@@ -679,7 +686,8 @@ struct Bar {
 impl Bar {
     fn new(layout: &Layout) -> Self {
         let strip = CALayer::new();
-        strip.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(0.0, 0.7).CGColor()));
+        // Opaque, so a zoomed picture doesn't show behind the buttons.
+        strip.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(0.0, 1.0).CGColor()));
         let text = label_layer();
         strip.addSublayer(&text);
         let buttons = layout
@@ -921,6 +929,11 @@ impl Viewer {
             self.crop_outcome(Outcome::Save);
             return true;
         }
+        // Esc cancels, also full screen.
+        if code == 53 {
+            self.crop_outcome(Outcome::Cancel);
+            return true;
+        }
         matches!(
             super::mac_key_action(code, text, held),
             Some(
@@ -942,13 +955,10 @@ impl Viewer {
         let Some(crop) = &mut self.crop else { return };
         let outcome = match event {
             CropEvent::Press => crop.press(p, &layout, placed.as_ref(), size),
-            CropEvent::Move => {
-                let outcome = crop.moved(p, &layout, placed.as_ref(), size);
-                set_cursor(crop.pointing(p, &layout, placed.as_ref(), size));
-                outcome
-            }
+            CropEvent::Move => crop.moved(p, &layout, placed.as_ref(), size),
             CropEvent::Release => crop.release(p, &layout, size),
         };
+        set_cursor(crop.pointing(p, &layout, placed.as_ref(), size));
         self.crop_outcome(outcome);
     }
 

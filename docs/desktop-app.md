@@ -179,7 +179,8 @@ Linux it opens in hdrshot's window, tone-mapped to SDR. Drag inside the
 frame to move it, drag its corners or edges to resize it, or drag outside
 it to draw a new one. **Free**, **Original**, **16:9**, **4:3** and **1:1**
 set the frame's shape; with a fixed shape the corners resize it. The size
-of the part kept shows with the buttons, in pixels. In the HDR viewer the
+of the part kept shows in pixels, above the buttons in the HDR viewer and
+below the picture on Linux. In the HDR viewer the
 wheel zooms, the right button drags a zoomed picture, F switches full
 screen and T fits highlights brighter than the display to it.
 
@@ -195,7 +196,8 @@ in the Screenshots tab with the screenshot's date. The Size choice for
 converting doesn't apply: a crop keeps the pixels in the frame. SDR PNG
 and JPEG files, such as screenshots taken with HDR off, can be cropped
 too: their crop is an SDR image with the same pixels, such as
-`shot_crop_sdr.png`. Esc closes the view without saving.
+`shot_crop_sdr.png`. Esc (or **Cancel**) closes the view without saving,
+also in full screen.
 
 ## Where each HDR format shows in HDR
 

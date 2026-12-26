@@ -67,6 +67,24 @@ impl<'a> Report<'a> {
         }
     }
 
+    /// Leaves out the progress line, e.g. while a window is open for each
+    /// file.
+    pub const fn without_progress(mut self) -> Self {
+        self.progress = false;
+        self
+    }
+
+    /// Notes a file that was left alone on purpose: not a failure.
+    pub fn skipped(&self, input: &Path, why: &str) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.0 += 1;
+        if self.args.json {
+            json_line(&json!({ "input": path(input), "written": [], "skipped_because": why }));
+        } else if !self.args.quiet {
+            println!("{}: {why}", input.display());
+        }
+    }
+
     fn progress_line(&self, done: usize) -> String {
         format!("[{done}/{}] converting...", self.total)
     }

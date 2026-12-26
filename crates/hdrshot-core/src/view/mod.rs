@@ -694,6 +694,50 @@ pub const HINT: &str = "Esc closes  ·  Left/Right: previous/next  ·  wheel: zo
 mod tests {
     use super::*;
 
+    #[test]
+    fn cropping_opens_only_the_image_to_crop() {
+        let files: Vec<PathBuf> = ["a.jxr", "b.jxr", "c.jxr"].map(PathBuf::from).into();
+        let crop = ViewOptions {
+            input: InputOptions::default(),
+            sdr: SdrOptions::default(),
+            full_screen: false,
+            crop: true,
+        };
+        let (opened, start, offset) = to_open(files.clone(), 2, &crop);
+        assert_eq!(
+            (opened, start, offset),
+            (vec![PathBuf::from("c.jxr")], 0, 2)
+        );
+        let view = ViewOptions {
+            crop: false,
+            ..crop
+        };
+        assert_eq!(to_open(files.clone(), 1, &view), (files, 1, 0));
+        let viewed = Viewed {
+            index: 0,
+            full_screen: false,
+            cropped: None,
+        };
+        assert_eq!(offset_by(viewed, 2).index, 2);
+    }
+
+    #[test]
+    fn a_cropped_frame_gives_whole_pixels_inside_the_image() {
+        let cropped = Cropped {
+            frame: crate::crop_frame::Area {
+                left: 10.4,
+                top: 0.0,
+                right: 99.6,
+                bottom: 50.0,
+            },
+            size: (100, 50),
+        };
+        let crop = cropped.crop();
+        assert_eq!((crop.x, crop.y), (10, 0));
+        assert!(crop.x + crop.width <= 100 && crop.y + crop.height <= 50);
+        assert!(crop.width >= 90 && crop.height == 50);
+    }
+
     const HDR_DISPLAY: Display = Display {
         hdr: true,
         peak: 12.5,

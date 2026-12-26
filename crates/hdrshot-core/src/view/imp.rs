@@ -53,7 +53,9 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetThreadDpiAwarenessContext,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_RETURN};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE, VK_RETURN,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWL_STYLE,
     GetClientRect, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW,
@@ -86,6 +88,8 @@ const WM_DISPLAY: u32 = WM_APP + 5;
 /// Posted by the window procedure: another window took the mouse, so a
 /// drag in progress ends.
 const WM_LOST: u32 = WM_APP + 6;
+/// Sent once the pointer leaves the window, after `TrackMouseEvent`.
+const WM_MOUSELEAVE: u32 = 0x02a3;
 
 /// The timer that hides the info line.
 const INFO_TIMER: usize = 1;
@@ -1350,8 +1354,10 @@ impl Viewer {
         };
         let outcome = match message {
             WM_KEYDOWN => match key {
-                // Enter saves; Space, stepping and the info line do nothing.
-                0x0d => Outcome::Save,
+                // Enter saves and Esc cancels, also full screen; Space,
+                // stepping and the info line do nothing.
+                k if k == usize::from(VK_RETURN.0) => Outcome::Save,
+                k if k == usize::from(VK_ESCAPE.0) => Outcome::Cancel,
                 _ => match super::key_action(key as u16) {
                     Some(
                         Action::Close
@@ -1371,6 +1377,15 @@ impl Viewer {
                 crop.press(p, &layout, placed.as_ref(), size)
             }
             WM_MOUSEMOVE if self.press.is_none() => {
+                let mut track = TRACKMOUSEEVENT {
+                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: self.hwnd,
+                    dwHoverTime: 0,
+                };
+                // SAFETY: asks for WM_MOUSELEAVE, so a button's highlight
+                // goes when the pointer leaves the window.
+                let _ = unsafe { TrackMouseEvent(&raw mut track) };
                 let outcome = crop.moved(p, &layout, placed.as_ref(), size);
                 set_cursor(crop.pointing(p, &layout, placed.as_ref(), size));
                 outcome
@@ -1380,7 +1395,10 @@ impl Viewer {
                 let _ = unsafe { ReleaseCapture() };
                 crop.release(p, &layout, size)
             }
-            // The right button pans a zoomed picture.
+            WM_MOUSELEAVE if !crop.busy() => crop.moved((-1.0, -1.0), &layout, None, size),
+            // The right button pans a zoomed picture, but not in the middle
+            // of a drag of the frame.
+            WM_RBUTTONDOWN if crop.busy() => Outcome::None,
             WM_RBUTTONDOWN => {
                 self.press = Some((point, false));
                 self.pointer = point;
@@ -1626,7 +1644,8 @@ impl Viewer {
                 false,
             );
         }
-        if self.info_visible() {
+        // The crop view has its own line of text, in its bar.
+        if self.crop.is_none() && self.info_visible() {
             self.draw_info(screen);
         }
         if self.gpu.present() {
@@ -1731,7 +1750,8 @@ impl Viewer {
             layout.bar.top + size.1 as f32,
         ];
         let params = Params {
-            text: [self.white(), 0.7, 0.0, 0.0],
+            // Opaque, so a zoomed picture doesn't show behind the buttons.
+            text: [self.white(), 1.0, 0.0, 0.0],
             ..Params::at(clip_rect(rect, screen))
         };
         self.gpu

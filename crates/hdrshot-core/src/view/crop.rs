@@ -67,7 +67,8 @@ pub struct Layout {
 impl Layout {
     pub fn new(screen: (u32, u32), unit: f32) -> Self {
         let (w, h) = (screen.0 as f32, screen.1 as f32);
-        let bar_top = (h - BAR * unit).max(0.0);
+        // On whole pixels, so the bar's text is drawn sharp.
+        let bar_top = (h - (BAR * unit).round()).max(0.0);
         let bar = Area {
             left: 0.0,
             top: bar_top,
@@ -266,6 +267,12 @@ impl Cropping {
     ) -> Pointing {
         if let Some(drag) = &self.drag {
             return Pointing::Frame(drag.grip);
+        }
+        // The bar spans the window, so its sides and bottom are the window's.
+        let on_window =
+            p.0 >= 0.0 && p.1 >= 0.0 && p.0 < layout.bar.right && p.1 < layout.bar.bottom;
+        if !on_window {
+            return Pointing::Nothing;
         }
         if layout.bar.contains(p) {
             return if layout.button_at(p).is_some() {
