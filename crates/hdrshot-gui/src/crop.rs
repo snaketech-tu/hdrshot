@@ -162,6 +162,7 @@ impl App {
                 Err("The HDR viewer stopped unexpectedly".to_owned())
             }
         };
+        self.enter = crate::files::EnterKey::held();
         let Some(HdrCrop {
             path,
             made,
@@ -246,6 +247,7 @@ impl App {
         let Some(cropper) = self.cropper.take() else {
             return;
         };
+        self.enter = crate::files::EnterKey::held();
         let Some(picture) = &cropper.picture else {
             self.cropper = Some(cropper);
             return;
