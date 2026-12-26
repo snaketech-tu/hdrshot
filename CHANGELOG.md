@@ -15,10 +15,14 @@
   build once to switch.
 - **Crop**: keep part of an image and save it as a new image that stays
   HDR. **Crop** in the right-click menu of an image or a screenshot opens
-  it with a frame to drag, with **Free**, **Original**, **16:9**, **4:3**
-  and **1:1** shapes; **Save** writes the part in the frame, in the output
-  format, with `_crop` in its name (`shot_crop_hdr.png`), as bright as the
-  original. On the command line: `--crop X,Y,WIDTH,HEIGHT`. SDR PNG and
+  it in the HDR viewer, in true HDR on an HDR display, with a frame to
+  drag and **Free**, **Original**, **16:9**, **4:3** and **1:1** shapes;
+  **Save** writes the part in the frame, in the output format, with
+  `_crop` in its name (`shot_crop_hdr.png`), as bright as the original.
+  On Linux, where there is no HDR viewer, the crop view opens in the
+  window, tone-mapped to SDR. On the command line:
+  `--crop X,Y,WIDTH,HEIGHT`, or `--crop view` to pick the part in the HDR
+  viewer. SDR PNG and
   JPEG files, such as screenshots taken with HDR off, can be cropped too:
   their crop is an SDR image with the same pixels (`shot_crop_sdr.png`).
 - A Microsoft Store package (MSIX) for x64 and ARM64, built by the release

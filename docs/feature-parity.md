@@ -36,6 +36,7 @@ feature lives when it isn't a saved setting.
 | Whether a file is HDR, how, and its peak | `--info` | The line under the large preview |
 | Where each HDR format shows in HDR | `docs/desktop-app.md` table | Under the HDR format choice |
 | Crop: keep part of an image, still HDR, saved with `_crop` | `--crop` | Crop in the right-click menu of a row or a screenshot |
+| Crop in true HDR, in the HDR viewer (Windows and macOS) | `--crop view` | Crop in the right-click menu opens it there |
 | Largest output height | `--max-height` | Size, above the Convert button (for the session) |
 | Limit HDR peak | `--hdr-peak` | Fine-tuning (for the session) |
 | SDR white | `--sdr-white` | Fine-tuning (for the session) |

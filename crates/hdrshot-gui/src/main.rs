@@ -224,6 +224,8 @@ struct App {
     cropper: Option<crop::Cropper>,
     /// The HDR viewer, while open.
     hdr_view: Option<hdr_view::HdrView>,
+    /// The HDR viewer opened to crop, while open.
+    hdr_crop: Option<crop::HdrCrop>,
     previews: Previews,
     shown: Option<Shown>,
     /// A batch waiting for the user to say what to do with PNGs that
@@ -363,6 +365,7 @@ impl App {
             viewer: None,
             cropper: None,
             hdr_view: None,
+            hdr_crop: None,
             previews: Previews::new(ctx.clone()),
             shown: None,
             asking: None,
@@ -561,6 +564,7 @@ impl window::App for App {
         self.sync_newest_made();
         self.receive_watched(&ctx);
         self.receive_hdr_view(&ctx);
+        self.receive_hdr_crop(&ctx);
         self.sync_tray(&ctx);
         self.sync_gallery(&ctx);
         for (path, thumb) in self.previews.finished(&ctx) {

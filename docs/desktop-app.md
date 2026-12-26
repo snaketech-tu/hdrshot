@@ -172,11 +172,16 @@ button tries the HDR viewer again.
 ## Cropping
 
 **Crop** in the right-click menu of an image in the list, or of a
-screenshot, opens the image with a frame over it. Drag inside the frame to
-move it, drag its corners or edges to resize it, or drag outside it to draw
-a new one. **Free**, **Original**, **16:9**, **4:3** and **1:1** set the
-frame's shape; with a fixed shape the corners resize it. The size of the
-part kept shows below the picture, in pixels.
+screenshot, opens the image with a frame over it. On Windows and macOS it
+opens in the [HDR viewer](#hdr-viewer-windows-and-macos), in true HDR on
+an HDR display, in a window or full screen as the viewer last was; on
+Linux it opens in hdrshot's window, tone-mapped to SDR. Drag inside the
+frame to move it, drag its corners or edges to resize it, or drag outside
+it to draw a new one. **Free**, **Original**, **16:9**, **4:3** and **1:1**
+set the frame's shape; with a fixed shape the corners resize it. The size
+of the part kept shows with the buttons, in pixels. In the HDR viewer the
+wheel zooms, the right button drags a zoomed picture, F switches full
+screen and T fits highlights brighter than the display to it.
 
 **Save** (or Enter) saves that part as a new image, in the output format
 chosen for converting (for screenshots, the screenshot output), next to

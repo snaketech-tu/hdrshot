@@ -42,10 +42,11 @@ use windows::Win32::Graphics::Dxgi::{
 };
 use windows::Win32::Graphics::Gdi::{
     ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CLIP_DEFAULT_PRECIS,
-    CreateCompatibleDC, CreateDIBSection, CreateFontW, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CENTER,
-    DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW,
-    FW_NORMAL, GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
-    MonitorFromWindow, OUT_DEFAULT_PRECIS, ScreenToClient, SelectObject, SetBkMode, SetTextColor,
+    CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET,
+    DIB_RGB_COLORS, DT_CENTER, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC,
+    DeleteObject, DrawTextW, FW_NORMAL, GetMonitorInfoW, GetStockObject, HDC, HMONITOR,
+    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow, NULL_PEN,
+    OUT_DEFAULT_PRECIS, RoundRect, ScreenToClient, SelectObject, SetBkMode, SetTextColor,
     TRANSPARENT, ValidateRect,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -56,19 +57,23 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWL_STYLE,
     GetClientRect, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW,
-    GetWindowRect, HWND_TOP, IDC_ARROW, IsZoomed, KillTimer, LoadCursorW, LoadIconW, MSG,
+    GetWindowRect, HTCLIENT, HWND_TOP, IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_SIZEALL, IDC_SIZENESW,
+    IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IsZoomed, KillTimer, LoadCursorW, LoadIconW, MSG,
     PostMessageW, PostQuitMessage, RegisterClassExW, SW_RESTORE, SW_SHOW, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
-    SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_PAINT, WM_QUIT, WM_SIZE, WM_SYSKEYDOWN,
+    SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SetCursor, SetForegroundWindow, SetTimer,
+    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_STYLE, WM_APP,
+    WM_CAPTURECHANGED, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE,
+    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_MOVE, WM_PAINT, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SYSKEYDOWN,
     WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCSTR, PCWSTR, s, w};
 
+use super::crop::{Button, Cropping, Layout, Outcome, Placed, Pointing};
 use super::load::{Images, Pixels};
-use super::{Action, Camera, Display, Tone, ViewOptions, Viewed, ZOOM_STEP};
+use super::{Action, Camera, Cropped, Display, Tone, ViewOptions, Viewed, ZOOM_STEP};
 use crate::color::SCRGB_WHITE_NITS;
+use crate::crop_frame::{Area, Grip};
 
 /// Posted to the window: an image was decoded.
 const WM_LOADED: u32 = WM_APP + 1;
@@ -78,6 +83,9 @@ const WM_REDRAW: u32 = WM_APP + 2;
 const WM_CLOSED: u32 = WM_APP + 3;
 const WM_RESIZED: u32 = WM_APP + 4;
 const WM_DISPLAY: u32 = WM_APP + 5;
+/// Posted by the window procedure: another window took the mouse, so a
+/// drag in progress ends.
+const WM_LOST: u32 = WM_APP + 6;
 
 /// The timer that hides the info line.
 const INFO_TIMER: usize = 1;
@@ -157,6 +165,7 @@ fn run(files: Vec<PathBuf>, start: usize, options: &ViewOptions) -> Result<Viewe
             Ok(Viewed {
                 index: viewer.images.index,
                 full_screen: viewer.full_screen(),
+                cropped: viewer.cropped,
             })
         }
         Err(e) => Err(failed(e)),
@@ -284,6 +293,8 @@ unsafe extern "system" fn window_proc(
             post(WM_REDRAW)
         }
         WM_ERASEBKGND => LRESULT(1),
+        // The loop sets the cursor as the pointer moves over the picture.
+        WM_SETCURSOR if (lparam.0 & 0xffff) as u32 == HTCLIENT => LRESULT(1),
         WM_CLOSE => post(WM_CLOSED),
         // After a drag of the window's edge or title bar too, as what is
         // posted during it goes to the drag's own loop.
@@ -310,6 +321,7 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_DISPLAYCHANGE => post(WM_DISPLAY),
+        WM_CAPTURECHANGED if lparam.0 != hwnd.0 as isize => post(WM_LOST),
         // SAFETY: the default handling, as for any message.
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
@@ -362,6 +374,7 @@ struct Gpu {
     vertex: ID3D11VertexShader,
     image_shader: ID3D11PixelShader,
     text_shader: ID3D11PixelShader,
+    overlay_shader: ID3D11PixelShader,
     smooth: ID3D11SamplerState,
     sharp: ID3D11SamplerState,
     blend: ID3D11BlendState,
@@ -375,6 +388,9 @@ cbuffer Params : register(b0) {
     float4 dest;  // left, top, right, bottom in clip space
     float4 tone;  // scale, knee, source peak, target peak
     float4 text;  // brightness of white text, backdrop opacity
+    float4 frame; // the crop frame on the screen, in pixels
+    float4 shown; // the picture on the screen, in pixels
+    float4 style; // brightness of white lines, pixels per point
 };
 Texture2D picture : register(t0);
 SamplerState picked : register(s0);
@@ -405,6 +421,37 @@ float4 label(V v) : SV_Target {
     float o = text.y + (1 - text.y) * a;
     return float4(text.xxx * a, o);
 }
+bool inside(float2 p, float4 r) { return p.x >= r.x && p.x <= r.z && p.y >= r.y && p.y <= r.w; }
+// The crop frame over the picture: the parts cut away dimmed, the
+// frame's edge, thirds and corner handles in white.
+float4 overlay(V v) : SV_Target {
+    float2 p = v.pos.xy;
+    float u = style.y;
+    float4 f = frame;
+    float2 size = f.zw - f.xy;
+    float line_ = 0;
+    // The edge, 1.5 points wide, centred on it.
+    float h = 0.75 * u;
+    if (inside(p, f + float4(-h, -h, h, h)) && !inside(p, f + float4(h, h, -h, -h))) line_ = 1;
+    // Thirds.
+    if (inside(p, f) && min(size.x, size.y) > 24 * u) {
+        float2 t1 = f.xy + size / 3, t2 = f.xy + size * 2 / 3;
+        float d = min(min(abs(p.x - t1.x), abs(p.x - t2.x)), min(abs(p.y - t1.y), abs(p.y - t2.y)));
+        if (d <= 0.5 * u) line_ = max(line_, 0.3);
+    }
+    // Corner handles: two arms 4 points thick from each corner, inward.
+    float arm = min(14 * u, min(size.x, size.y) / 2);
+    float t = 2 * u;
+    for (int i = 0; i < 4; i++) {
+        float2 c = float2(i & 1 ? f.z : f.x, i & 2 ? f.w : f.y);
+        float2 s = float2(i & 1 ? -1 : 1, i & 2 ? -1 : 1);
+        float2 q = (p - c) * s;
+        if ((q.x >= -t && q.x <= arm && abs(q.y) <= t) || (q.y >= -t && q.y <= arm && abs(q.x) <= t)) line_ = 1;
+    }
+    if (line_ > 0) return float4(style.xxx * line_, line_);
+    if (inside(p, shown) && !inside(p, f)) return float4(0, 0, 0, 0.6);
+    return float4(0, 0, 0, 0);
+}
 ";
 
 /// The constant buffer, as `Params` above.
@@ -414,6 +461,24 @@ struct Params {
     dest: [f32; 4],
     tone: [f32; 4],
     text: [f32; 4],
+    frame: [f32; 4],
+    shown: [f32; 4],
+    style: [f32; 4],
+}
+
+impl Params {
+    /// Only where to draw, with the rest left alone: no tone, text or
+    /// frame.
+    const fn at(dest: [f32; 4]) -> Self {
+        Self {
+            dest,
+            tone: [1.0, f32::MAX, 1.0, 1.0],
+            text: [0.0; 4],
+            frame: [0.0; 4],
+            shown: [0.0; 4],
+            style: [0.0; 4],
+        }
+    }
 }
 
 fn compile(entry: PCSTR, target: PCSTR) -> windows::core::Result<Vec<u8>> {
@@ -482,6 +547,7 @@ struct Shared {
     vertex: ID3D11VertexShader,
     image_shader: ID3D11PixelShader,
     text_shader: ID3D11PixelShader,
+    overlay_shader: ID3D11PixelShader,
     smooth: ID3D11SamplerState,
     sharp: ID3D11SamplerState,
     blend: ID3D11BlendState,
@@ -516,13 +582,16 @@ impl Shared {
         let vs = compile(s!("vs"), s!("vs_4_0"))?;
         let ps_image = compile(s!("image"), s!("ps_4_0"))?;
         let ps_text = compile(s!("label"), s!("ps_4_0"))?;
+        let ps_overlay = compile(s!("overlay"), s!("ps_4_0"))?;
         let (mut vertex, mut image_shader, mut text_shader) = (None, None, None);
+        let mut overlay_shader = None;
         let mut params = None;
         // SAFETY: valid bytecode, descriptions and out pointers.
         unsafe {
             device.CreateVertexShader(&vs, None, Some(&raw mut vertex))?;
             device.CreatePixelShader(&ps_image, None, Some(&raw mut image_shader))?;
             device.CreatePixelShader(&ps_text, None, Some(&raw mut text_shader))?;
+            device.CreatePixelShader(&ps_overlay, None, Some(&raw mut overlay_shader))?;
             let desc = D3D11_BUFFER_DESC {
                 ByteWidth: size_of::<Params>() as u32,
                 Usage: D3D11_USAGE_DEFAULT,
@@ -541,6 +610,7 @@ impl Shared {
             vertex: vertex.ok_or_else(none)?,
             image_shader: image_shader.ok_or_else(none)?,
             text_shader: text_shader.ok_or_else(none)?,
+            overlay_shader: overlay_shader.ok_or_else(none)?,
             params: params.ok_or_else(none)?,
         })
     }
@@ -554,6 +624,7 @@ impl Gpu {
             vertex,
             image_shader,
             text_shader,
+            overlay_shader,
             smooth,
             sharp,
             blend,
@@ -569,6 +640,7 @@ impl Gpu {
             vertex,
             image_shader,
             text_shader,
+            overlay_shader,
             smooth,
             sharp,
             blend,
@@ -703,6 +775,26 @@ impl Gpu {
         }
     }
 
+    /// Draws the rectangle `params.dest` with `shader`, which samples
+    /// nothing.
+    fn draw_plain(&self, shader: &ID3D11PixelShader, params: &Params, blend: bool) {
+        // SAFETY: as in `draw`.
+        unsafe {
+            let c = &self.context;
+            c.UpdateSubresource(
+                &self.params,
+                0,
+                None,
+                std::ptr::from_ref(params).cast(),
+                0,
+                0,
+            );
+            c.PSSetShader(shader, None);
+            c.OMSetBlendState(blend.then_some(&self.blend), None, u32::MAX);
+            c.Draw(4, 0);
+        }
+    }
+
     /// Starts a frame of `size`: black, ready to draw on.
     fn begin(&self, size: (u32, u32)) {
         let Some(target) = &self.target else { return };
@@ -827,6 +919,88 @@ fn blend_state(device: &ID3D11Device) -> windows::core::Result<ID3D11BlendState>
 fn text_strip(lines: &[&str], width: u32, dpi: u32) -> Option<(Vec<u8>, u32)> {
     let line_height = 26 * dpi / 96;
     let height = line_height * lines.len() as u32 + 12 * dpi / 96;
+    let pixels = gdi_strip((width, height), dpi, |dc| {
+        let top = 6 * dpi / 96;
+        for (i, line) in lines.iter().enumerate() {
+            let y = (top + line_height * i as u32) as i32;
+            let rect = RECT {
+                left: 16,
+                top: y,
+                right: width as i32 - 16,
+                bottom: y + line_height as i32,
+            };
+            draw_text(dc, line, rect);
+        }
+    })?;
+    Some((pixels, height))
+}
+
+/// The crop bar drawn by GDI, `size` large: its line of text and its
+/// buttons, each `(button, where, (pressed or chosen, under the pointer))`,
+/// in white and greys, as the text shader takes them. `top` is where the
+/// bar starts in the window, which the layout is measured from.
+fn crop_bar(
+    text: &str,
+    text_area: Area,
+    buttons: &[(Button, Area, (bool, bool))],
+    (size, top): ((u32, u32), f32),
+    dpi: u32,
+) -> Option<Vec<u8>> {
+    let rect = |a: Area| RECT {
+        left: a.left.round() as i32,
+        top: (a.top - top).round() as i32,
+        right: a.right.round() as i32,
+        bottom: (a.bottom - top).round() as i32,
+    };
+    gdi_strip(size, dpi, |dc| {
+        draw_text(dc, text, rect(text_area));
+        let radius = (8 * dpi / 96) as i32;
+        for &(button, area, (on, hover)) in buttons {
+            // Grey levels: the text shader shows them as white this bright.
+            let level: u32 = match (button, on, hover) {
+                (_, true, _) => 0x80,
+                (Button::Save, false, true) => 0x78,
+                (Button::Save, false, false) => 0x58,
+                (_, false, true) => 0x48,
+                (_, false, false) => 0x26,
+            };
+            let r = rect(area);
+            // SAFETY: a brush made, selected, and freed here, on `dc`.
+            unsafe {
+                let brush = CreateSolidBrush(windows::Win32::Foundation::COLORREF(
+                    level | (level << 8) | (level << 16),
+                ));
+                let old_brush = SelectObject(dc, brush.into());
+                let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
+                let _ = RoundRect(dc, r.left, r.top, r.right, r.bottom, radius, radius);
+                SelectObject(dc, old_pen);
+                SelectObject(dc, old_brush);
+                let _ = DeleteObject(brush.into());
+            }
+            draw_text(dc, button.label(), r);
+        }
+    })
+}
+
+/// Draws `text` in white, centred in `rect`, ending in an ellipsis if it
+/// doesn't fit, on a DC set up by [`gdi_strip`].
+fn draw_text(dc: HDC, text: &str, mut rect: RECT) {
+    let mut text: Vec<u16> = text.encode_utf16().collect();
+    // SAFETY: draws on a live DC within `rect`.
+    unsafe {
+        DrawTextW(
+            dc,
+            &mut text,
+            &raw mut rect,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+        );
+    }
+}
+
+/// A black BGRA bitmap `size` large that `draw` draws on with GDI, in
+/// white Segoe UI at the window's scale `dpi`; its pixels.
+fn gdi_strip(size: (u32, u32), dpi: u32, draw: impl FnOnce(HDC)) -> Option<Vec<u8>> {
+    let (width, height) = size;
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -876,23 +1050,7 @@ fn text_strip(lines: &[&str], width: u32, dpi: u32) -> Option<(Vec<u8>, u32)> {
         let old_font = SelectObject(dc, font.into());
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, windows::Win32::Foundation::COLORREF(0x00ff_ffff));
-        let top = 6 * dpi / 96;
-        for (i, line) in lines.iter().enumerate() {
-            let y = (top + line_height * i as u32) as i32;
-            let mut rect = RECT {
-                left: 16,
-                top: y,
-                right: width as i32 - 16,
-                bottom: y + line_height as i32,
-            };
-            let mut text: Vec<u16> = line.encode_utf16().collect();
-            DrawTextW(
-                dc,
-                &mut text,
-                &raw mut rect,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-            );
-        }
+        draw(dc);
         let len = (width * height * 4) as usize;
         let pixels = std::slice::from_raw_parts(bits.cast::<u8>(), len).to_vec();
         SelectObject(dc, old_font);
@@ -900,7 +1058,7 @@ fn text_strip(lines: &[&str], width: u32, dpi: u32) -> Option<(Vec<u8>, u32)> {
         SelectObject(dc, old);
         let _ = DeleteObject(bitmap.into());
         let _ = DeleteDC(dc);
-        Some((pixels, height))
+        Some(pixels)
     }
 }
 
@@ -936,6 +1094,12 @@ struct Viewer {
     press: Option<((i32, i32), bool)>,
     pointer: (i32, i32),
     closed: bool,
+    /// Cropping, when the viewer was opened to crop.
+    crop: Option<Cropping>,
+    /// The crop bar's texture, its size and what it shows.
+    bar: Option<(ID3D11ShaderResourceView, (u32, u32), String)>,
+    /// The part to keep, once Save is chosen.
+    cropped: Option<Cropped>,
 }
 
 impl Viewer {
@@ -981,6 +1145,9 @@ impl Viewer {
             press: None,
             pointer: (0, 0),
             closed: false,
+            crop: options.crop.then(Cropping::default),
+            bar: None,
+            cropped: None,
         })
     }
 
@@ -1017,6 +1184,9 @@ impl Viewer {
             i32::from((msg.lParam.0 & 0xffff) as u16 as i16),
             i32::from(((msg.lParam.0 >> 16) & 0xffff) as u16 as i16),
         );
+        if self.crop.is_some() && self.handle_crop(msg.message, msg.wParam.0, point) {
+            return true;
+        }
         match msg.message {
             WM_SYSKEYDOWN if msg.wParam.0 == usize::from(VK_RETURN.0) => {
                 self.act(Action::FullScreen);
@@ -1036,7 +1206,7 @@ impl Viewer {
                 };
                 // SAFETY: converts a point for this window.
                 let _ = unsafe { ScreenToClient(self.hwnd, &raw mut p) };
-                let at = (p.x as f32, p.y as f32);
+                let at = self.in_view((p.x as f32, p.y as f32));
                 self.zoom(ZOOM_STEP.powf(notches), at);
             }
             WM_LBUTTONDOWN => {
@@ -1045,7 +1215,10 @@ impl Viewer {
                 // SAFETY: captures the mouse for this window while dragging.
                 unsafe { SetCapture(self.hwnd) };
             }
-            WM_MOUSEMOVE => self.drag(point),
+            WM_MOUSEMOVE => {
+                set_cursor(Pointing::Nothing);
+                self.drag(point);
+            }
             WM_LBUTTONUP => self.release(),
             WM_LBUTTONDBLCLK => self.act(Action::FullScreen),
             WM_CLOSED => self.closed = true,
@@ -1057,6 +1230,15 @@ impl Viewer {
                 self.render();
             }
             WM_DISPLAY => self.display_changed(),
+            WM_LOST => {
+                self.press = None;
+                if let Some(crop) = &mut self.crop
+                    && crop.busy()
+                {
+                    crop.lost();
+                    self.render();
+                }
+            }
             WM_REDRAW => self.render(),
             _ => return false,
         }
@@ -1065,7 +1247,7 @@ impl Viewer {
 
     fn act(&mut self, action: Action) {
         let center = {
-            let (w, h) = client_size(self.hwnd);
+            let (w, h) = self.view_size();
             (w as f32 / 2.0, h as f32 / 2.0)
         };
         match action {
@@ -1091,9 +1273,8 @@ impl Viewer {
                 self.render();
             }
             Action::Actual => {
-                if let Some(image) = self.images.image() {
-                    let size = image.size;
-                    self.camera.actual_at(center, size, client_size(self.hwnd));
+                if let Some(size) = self.picture_size() {
+                    self.camera.actual_at(center, size, self.view_size());
                     self.render();
                 }
             }
@@ -1110,11 +1291,126 @@ impl Viewer {
     }
 
     fn zoom(&mut self, factor: f32, at: (f32, f32)) {
-        if let Some(image) = self.images.image() {
-            let size = image.size;
-            self.camera
-                .zoom_at(factor, at, size, client_size(self.hwnd));
+        if let Some(size) = self.picture_size() {
+            self.camera.zoom_at(factor, at, size, self.view_size());
             self.render();
+        }
+    }
+
+    /// The size the camera measures the picture in: the image's own when
+    /// cropping, so the frame is in its pixels; else the texture's.
+    fn picture_size(&self) -> Option<(u32, u32)> {
+        let image = self.images.image()?;
+        Some(if self.crop.is_some() {
+            image.full
+        } else {
+            image.size
+        })
+    }
+
+    /// Where the crop bar and the picture go, when cropping.
+    fn layout(&self) -> Layout {
+        // SAFETY: reads this window's scale.
+        let dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(96);
+        Layout::new(client_size(self.hwnd), dpi as f32 / 96.0)
+    }
+
+    /// The size of what the camera shows the picture in: the window, or
+    /// above the crop bar when cropping.
+    fn view_size(&self) -> (u32, u32) {
+        if self.crop.is_some() {
+            self.layout().room_size()
+        } else {
+            client_size(self.hwnd)
+        }
+    }
+
+    /// `p`, in the window, as the camera takes it.
+    fn in_view(&self, p: (f32, f32)) -> (f32, f32) {
+        if self.crop.is_some() {
+            self.layout().in_room(p)
+        } else {
+            p
+        }
+    }
+
+    /// Where the picture is on the screen when cropping, once it is there.
+    fn placed(&self, layout: &Layout) -> Option<Placed> {
+        Some(layout.placed(&self.camera, self.picture_size()?))
+    }
+
+    /// Handles what the crop view does differently; whether it did.
+    fn handle_crop(&mut self, message: u32, key: usize, point: (i32, i32)) -> bool {
+        let layout = self.layout();
+        let placed = self.placed(&layout);
+        let size = self.picture_size().unwrap_or((1, 1));
+        let p = (point.0 as f32, point.1 as f32);
+        let Some(crop) = &mut self.crop else {
+            return false;
+        };
+        let outcome = match message {
+            WM_KEYDOWN => match key {
+                // Enter saves; Space, stepping and the info line do nothing.
+                0x0d => Outcome::Save,
+                _ => match super::key_action(key as u16) {
+                    Some(
+                        Action::Close
+                        | Action::Previous
+                        | Action::Next
+                        | Action::First
+                        | Action::Last
+                        | Action::Info,
+                    ) => Outcome::None,
+                    _ => return false,
+                },
+            },
+            // A double-click is a press here: it doesn't switch full screen.
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                // SAFETY: captures the mouse for this window while dragging.
+                unsafe { SetCapture(self.hwnd) };
+                crop.press(p, &layout, placed.as_ref(), size)
+            }
+            WM_MOUSEMOVE if self.press.is_none() => {
+                let outcome = crop.moved(p, &layout, placed.as_ref(), size);
+                set_cursor(crop.pointing(p, &layout, placed.as_ref(), size));
+                outcome
+            }
+            WM_LBUTTONUP => {
+                // SAFETY: ends the capture started on the press.
+                let _ = unsafe { ReleaseCapture() };
+                crop.release(p, &layout, size)
+            }
+            // The right button pans a zoomed picture.
+            WM_RBUTTONDOWN => {
+                self.press = Some((point, false));
+                self.pointer = point;
+                // SAFETY: as above.
+                unsafe { SetCapture(self.hwnd) };
+                Outcome::None
+            }
+            WM_RBUTTONUP => {
+                self.release();
+                Outcome::None
+            }
+            _ => return false,
+        };
+        self.crop_outcome(outcome);
+        true
+    }
+
+    /// Does what the crop view asked for.
+    fn crop_outcome(&mut self, outcome: Outcome) {
+        match outcome {
+            Outcome::None => {}
+            Outcome::Redraw => self.render(),
+            Outcome::Cancel => self.closed = true,
+            Outcome::Save => {
+                let frame = self.crop.as_ref().and_then(|c| c.frame);
+                if let (Some(frame), Some(size)) = (frame, self.picture_size()) {
+                    self.cropped = Some(Cropped { frame, size });
+                    self.closed = true;
+                }
+            }
         }
     }
 
@@ -1132,11 +1428,10 @@ impl Viewer {
         );
         self.pointer = point;
         self.press = Some((start, true));
-        if let Some(image) = self.images.image()
+        if let Some(size) = self.picture_size()
             && self.camera.zoom.is_some()
         {
-            let size = image.size;
-            self.camera.pan(delta, size, client_size(self.hwnd));
+            self.camera.pan(delta, size, self.view_size());
             self.render();
         }
     }
@@ -1214,7 +1509,8 @@ impl Viewer {
     }
 
     fn set_title(&self) {
-        let title = format!("{} - hdrshot", self.images.name());
+        let verb = if self.crop.is_some() { "Crop " } else { "" };
+        let title = format!("{verb}{} - hdrshot", self.images.name());
         // SAFETY: sets this window's title.
         let _ = unsafe { SetWindowTextW(self.hwnd, &HSTRING::from(title)) };
     }
@@ -1232,6 +1528,9 @@ impl Viewer {
             .map_err(|e| e.message())
         };
         if self.images.receive(upload) {
+            if let (Some(crop), Some(image)) = (&mut self.crop, self.images.image()) {
+                crop.start(image.full);
+            }
             self.render();
         }
     }
@@ -1298,7 +1597,9 @@ impl Viewer {
     fn render(&mut self) {
         let screen = client_size(self.hwnd);
         self.gpu.begin(screen);
-        if let Some(image) = self.images.image() {
+        if self.crop.is_some() {
+            self.render_crop(screen);
+        } else if let Some(image) = self.images.image() {
             let rect = self.camera.rect(image.size, screen);
             let scale = image.look.scale(&self.images.display);
             let tone = Tone::new(
@@ -1308,9 +1609,8 @@ impl Viewer {
                 self.roll_off,
             );
             let params = Params {
-                dest: clip_rect(rect, screen),
                 tone: [tone.scale, tone.knee, tone.source_peak, tone.target_peak],
-                text: [0.0; 4],
+                ..Params::at(clip_rect(rect, screen))
             };
             // Pixel for pixel or closer: sharp pixels, not blurred.
             let sampler = if self.camera.scale(image.size, screen) >= 2.0 {
@@ -1336,6 +1636,108 @@ impl Viewer {
         }
     }
 
+    /// Draws the crop view: the picture above the bar, the frame over it,
+    /// and the bar.
+    fn render_crop(&mut self, screen: (u32, u32)) {
+        let layout = self.layout();
+        if let (Some(image), Some(placed)) = (self.images.image(), self.placed(&layout)) {
+            let scale = image.look.scale(&self.images.display);
+            let tone = Tone::new(
+                scale,
+                image.look.max * scale,
+                &self.images.display,
+                self.roll_off,
+            );
+            let shown = placed.shown;
+            let rect = [shown.left, shown.top, shown.right, shown.bottom];
+            let params = Params {
+                tone: [tone.scale, tone.knee, tone.source_peak, tone.target_peak],
+                ..Params::at(clip_rect(rect, screen))
+            };
+            let on_screen = image.size.0 as f32 / (shown.right - shown.left).max(1.0);
+            let sampler = if on_screen <= 0.5 {
+                &self.gpu.sharp
+            } else {
+                &self.gpu.smooth
+            };
+            self.gpu.draw(
+                &self.gpu.image_shader,
+                &image.texture,
+                sampler,
+                &params,
+                false,
+            );
+            if let Some(frame) = self.crop.as_ref().and_then(|c| c.frame) {
+                let f = placed.to_screen(frame);
+                let whole = [0.0, 0.0, screen.0 as f32, screen.1 as f32];
+                let params = Params {
+                    frame: [f.left, f.top, f.right, f.bottom],
+                    shown: rect,
+                    style: [self.white(), layout.unit, 0.0, 0.0],
+                    ..Params::at(clip_rect(whole, screen))
+                };
+                self.gpu.draw_plain(&self.gpu.overlay_shader, &params, true);
+            }
+        }
+        self.draw_bar(&layout, screen);
+    }
+
+    /// White for lines and text: at SDR white, as Windows shows white in
+    /// apps.
+    fn white(&self) -> f32 {
+        if self.images.display.hdr {
+            self.images.display.sdr_white
+        } else {
+            1.0
+        }
+    }
+
+    /// The crop bar along the bottom.
+    fn draw_bar(&mut self, layout: &Layout, screen: (u32, u32)) {
+        let Some(crop) = &self.crop else { return };
+        let error = self.images.error().cloned();
+        let text = crop.text(&self.images.name(), error.as_deref());
+        let buttons: Vec<(Button, Area, (bool, bool))> = layout
+            .buttons
+            .iter()
+            .map(|&(button, area)| (button, area, crop.looks(button)))
+            .collect();
+        let size = (screen.0, layout.bar.height().max(1.0) as u32);
+        let key = format!("{text}|{buttons:?}|{size:?}");
+        if self.bar.as_ref().is_none_or(|(_, _, k)| *k != key) {
+            // SAFETY: reads this window's scale.
+            let dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(96);
+            self.bar = crop_bar(&text, layout.text, &buttons, (size, layout.bar.top), dpi)
+                .and_then(|pixels| {
+                    let view = self
+                        .gpu
+                        .texture(
+                            size,
+                            DXGI_FORMAT_B8G8R8A8_UNORM,
+                            (pixels.as_ptr().cast(), 4),
+                            false,
+                        )
+                        .ok()?;
+                    Some((view, size, key))
+                });
+        }
+        let Some((view, size, _)) = &self.bar else {
+            return;
+        };
+        let rect = [
+            0.0,
+            layout.bar.top,
+            size.0 as f32,
+            layout.bar.top + size.1 as f32,
+        ];
+        let params = Params {
+            text: [self.white(), 0.7, 0.0, 0.0],
+            ..Params::at(clip_rect(rect, screen))
+        };
+        self.gpu
+            .draw(&self.gpu.text_shader, view, &self.gpu.sharp, &params, true);
+    }
+
     /// Makes the GPU objects again after the GPU was reset, and the images
     /// with them. Closes the viewer if that fails twice in a row.
     fn recover(&mut self) {
@@ -1349,6 +1751,7 @@ impl Viewer {
         };
         self.gpu = gpu;
         self.strip = None;
+        self.bar = None;
         self.images.reset();
         self.request();
         // SAFETY: posts to this window; drawn by the loop.
@@ -1390,9 +1793,8 @@ impl Viewer {
             1.0
         };
         let params = Params {
-            dest: clip_rect(rect, screen),
-            tone: [1.0, f32::MAX, 1.0, 1.0],
             text: [white, 0.55, 0.0, 0.0],
+            ..Params::at(clip_rect(rect, screen))
         };
         self.gpu
             .draw(&self.gpu.text_shader, view, &self.gpu.sharp, &params, true);
@@ -1418,4 +1820,26 @@ fn client_size(hwnd: HWND) -> (u32, u32) {
         (rect.right - rect.left).max(1) as u32,
         (rect.bottom - rect.top).max(1) as u32,
     )
+}
+
+/// Shows the cursor for what the pointer points at.
+fn set_cursor(pointing: Pointing) {
+    let cursor = match pointing {
+        Pointing::Nothing => IDC_ARROW,
+        Pointing::Button => IDC_HAND,
+        Pointing::Frame(grip) => match grip {
+            Grip::Move => IDC_SIZEALL,
+            Grip::New => IDC_CROSS,
+            Grip::Corner { right, bottom } if right == bottom => IDC_SIZENWSE,
+            Grip::Corner { .. } => IDC_SIZENESW,
+            Grip::Left | Grip::Right => IDC_SIZEWE,
+            Grip::Top | Grip::Bottom => IDC_SIZENS,
+        },
+    };
+    // SAFETY: a system cursor, shared, never freed.
+    unsafe {
+        if let Ok(cursor) = LoadCursorW(None, cursor) {
+            SetCursor(Some(cursor));
+        }
+    }
 }
