@@ -88,7 +88,7 @@ values are in nits and must be above 0.
 | `--name <PATTERN>` | Output file name without extension: `{name}` is the input's name, `{type}` is `hdr` or `sdr` (default `{name}_{type}`). The pattern needs `{name}` and can't contain folders; when both images go to one folder, it also needs `{type}` |
 | `--subfolders` | Put the images in `hdr` and `sdr` subfolders of the output folder |
 | `--max-height <PIXELS>` | Scale images taller than this down to this height, keeping the aspect ratio and averaging in linear light (default: keep the source resolution) |
-| `--crop <X,Y,W,H>` | Keep only this part of each image, in pixels from the top left corner (`--info` gives the size). An area reaching past an edge stops at it. The result keeps the original's brightness and is named with `_crop`, e.g. `shot_crop_hdr.png` (an `_hdr` or `_sdr` already in the input's name is dropped), so the full image is never replaced. An earlier crop is kept and the new one numbered, e.g. `shot_crop_hdr (2).png`, unless `--overwrite` is given. Can't be used with `--watch`, `--capture`, `--shortcuts`, `--trash-originals`, `--view` or `--info` |
+| `--crop <X,Y,W,H>`, `--crop view` | Keep only this part of each image, in pixels from the top left corner (`--info` gives the size). An area reaching past an edge stops at it. The result keeps the original's brightness and is named with `_crop`, e.g. `shot_crop_hdr.png` (an `_hdr` or `_sdr` already in the input's name is dropped), so the full image is never replaced. SDR PNG and JPEG files can be cropped too, into an SDR image with the same pixels, e.g. `photo_crop_sdr.png`. `--crop view` opens each image in the HDR viewer instead (Windows and macOS), with a frame to drag: Enter or **Save** saves the part in it, Esc skips the image (not an error). It can't be used with `--dry-run`, the copy options or `--reveal`. A crop keeps the pixels in the frame, so `--crop` can't be used with `--max-height`. An earlier crop is kept and the new one numbered, e.g. `shot_crop_hdr (2).png`, unless `--overwrite` is given. Can't be used with `--watch`, `--capture`, `--shortcuts`, `--trash-originals`, `--view` or `--info` |
 | `--overwrite` | Replace files that already exist; by default they are skipped |
 | `--keep-both` | Keep files that already exist and save the new ones next to them with a number, e.g. `shot_hdr (2).png` |
 | `--no-keep-date` | Give the files the current time instead of the input's modified date |
@@ -178,7 +178,7 @@ line before its conversion:
 | `--json` | Print one JSON object per input file instead of text |
 | `--info` | Say what each input is instead of converting it: format, size, whether it is HDR and how (PQ, HLG, gain map), its peak brightness, where its format shows in HDR, and anything that makes viewers show it in SDR, such as a PNG without `cICP`. Works on any image hdrshot reads or writes; with `--json`, one object per file |
 | `--view` | Show the inputs in a window in true HDR on an HDR display instead of converting them (Windows and macOS). Folders show every image in them, converted ones too. Keys as in the [desktop app's viewer](desktop-app.md#hdr-viewer-windows-and-macos); with HDR off, the picture is tone-mapped as `--sdr-white` and `--sdr-peak` say |
-| `--full-screen` | With `--view`, open full screen rather than in a window |
+| `--full-screen` | With `--view` or `--crop view`, open full screen rather than in a window |
 | `--diagnostics` | Print the details a bug report needs and exit: the version, the system, each screen's HDR state and the options given |
 | `-h, --help` | Print the help |
 | `-V, --version` | Print the version |
@@ -198,6 +198,13 @@ With `--info`:
 {"input":"shot_hdr.png","format":"PNG","width":3840,"height":2160,"hdr":true,"encoding":"PQ (BT.2100), 16-bit","peak_nits":913,"stated_peak_nits":913,"warnings":[]}
 ```
 
+With `--crop view`, an image closed without saving writes nothing and
+says why in `skipped_because`:
+
+```json
+{"input":"shot.jxr","written":[],"skipped":[],"sdr_input":false,"black":false,"skipped_because":"closed without saving, so nothing was cropped"}
+```
+
 An input that failed or was not found has an `error` instead:
 
 ```json
@@ -208,7 +215,7 @@ An input that failed or was not found has an `error` instead:
 
 | Code | Meaning |
 | --- | --- |
-| 0 | All files converted (or skipped because they already existed) |
+| 0 | All files converted (or skipped because they already existed, or closed without saving with `--crop view`) |
 | 1 | At least one file failed or was not found, the copy or the move to the Recycle Bin failed, or `--capture` took no screenshot (also when a region was cancelled) |
 | 2 | Invalid arguments, such as an unknown option, a value out of range, an unusable `--name` pattern or screenshot options off Windows |
 | 130 | Stopped with Ctrl+C |

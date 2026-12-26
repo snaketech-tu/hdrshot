@@ -80,8 +80,8 @@ Other things it does:
 
 - Watches a folder (such as your Game Bar captures) and converts new files
   as they appear
-- Crops an image and keeps it HDR (**Crop** in the right-click menu,
-  `--crop`)
+- Crops an image and keeps it HDR, picking the part in true HDR on
+  Windows and macOS (**Crop** in the right-click menu, `--crop`)
 - Adds **Convert with hdrshot** to the right-click menu on Windows
 - Copies or drags images into Discord in a form Discord displays correctly
 - Shows whether a file is actually HDR and how bright it gets (`--info`)

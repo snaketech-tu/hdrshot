@@ -3,10 +3,11 @@
 //! converts that part with the current output settings, so it stays HDR,
 //! into a new file named with `_crop`.
 
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use egui::{Pos2, Rect};
-use hdrshot_core::Crop;
+use hdrshot_core::crop_frame::{self, Area, Drag, Grip, Shape as Aspect};
+use hdrshot_core::view::{self, ViewOptions};
 
 use super::{
     App, AppEvent, Color32, ConvertOptions, Outputs, PathBuf, Sense, Vec2, previews, theme,
@@ -26,7 +27,18 @@ const LIGHT: Color32 = Color32::from_rgb(232, 234, 238);
 const DIM: Color32 = Color32::from_rgb(150, 155, 165);
 
 /// What Crop in the right-click menus does.
-pub(crate) const CROP_HINT: &str = "Keep part of the image, saved as a new image that stays HDR";
+pub(crate) const CROP_HINT: &str =
+    "Keep part of the image, saved as a new image that stays HDR (or SDR, for an SDR image)";
+
+/// The HDR viewer opened to crop, while it is open: what it crops and how
+/// the crop is saved.
+pub(crate) struct HdrCrop {
+    path: PathBuf,
+    /// The image made from it; see [`Cropper::made`].
+    made: Option<PathBuf>,
+    options: ConvertOptions,
+    closed: Receiver<Result<view::Viewed, String>>,
+}
 
 /// The open crop view.
 pub(crate) struct Cropper {
@@ -53,82 +65,7 @@ struct Picture {
     texture: egui::TextureHandle,
     size: Vec2,
     /// The part to keep, in the image's pixels.
-    frame: Rect,
-}
-
-/// A drag of the frame that is under way.
-#[derive(Clone, Copy)]
-struct Drag {
-    grip: Grip,
-    /// The frame and the pointer, in the image's pixels, when it began.
-    frame: Rect,
-    from: Pos2,
-    /// Whether the pointer has moved [`CLICK`] points from where it was
-    /// pressed: until then a new frame doesn't replace the old one.
-    moved: bool,
-}
-
-/// How far, in points, the pointer moves before a press outside the frame
-/// draws a new one, so a click there keeps it.
-const CLICK: f32 = 4.0;
-
-/// The part of the frame being dragged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Grip {
-    /// The whole frame, from inside it.
-    Move,
-    /// A new frame, drawn from outside the old one.
-    New,
-    /// A corner: whether it is the right one, and the bottom one.
-    Corner {
-        right: bool,
-        bottom: bool,
-    },
-    Left,
-    Right,
-    Top,
-    Bottom,
-}
-
-/// The shape the frame keeps.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Aspect {
-    Free,
-    Original,
-    Wide,
-    Classic,
-    Square,
-}
-
-impl Aspect {
-    const ALL: [Self; 5] = [
-        Self::Free,
-        Self::Original,
-        Self::Wide,
-        Self::Classic,
-        Self::Square,
-    ];
-
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Free => "Free",
-            Self::Original => "Original",
-            Self::Wide => "16:9",
-            Self::Classic => "4:3",
-            Self::Square => "1:1",
-        }
-    }
-
-    /// Width over height, for an image `size`; `None` for any shape.
-    fn ratio(self, size: Vec2) -> Option<f32> {
-        match self {
-            Self::Free => None,
-            Self::Original => Some(size.x / size.y),
-            Self::Wide => Some(16.0 / 9.0),
-            Self::Classic => Some(4.0 / 3.0),
-            Self::Square => Some(1.0),
-        }
-    }
+    frame: Area,
 }
 
 impl App {
@@ -164,24 +101,113 @@ impl App {
             self.show_toast("Choose a folder to save into first".to_owned(), ctx);
             return;
         }
-        let (sender, loaded) = channel();
-        let screen = ctx.content_rect().size() * ctx.pixels_per_point();
-        let size = (
-            (screen.x as u32).clamp(1, MAX_SIZE.0),
-            (screen.y as u32).clamp(1, MAX_SIZE.1),
-        );
         // Saved at the size of the part kept, which the view shows, whatever
         // the session's Size.
         let options = ConvertOptions {
             max_height: None,
             ..options
         };
+        if view::AVAILABLE {
+            self.open_hdr_cropper(path, made, options, ctx);
+        } else {
+            self.open_sdr_cropper(path, made, options, ctx);
+        }
+    }
+
+    /// Opens the crop view in the HDR viewer, in true HDR on an HDR
+    /// display; the view in this window if it can't open.
+    fn open_hdr_cropper(
+        &mut self,
+        path: PathBuf,
+        made: Option<PathBuf>,
+        options: ConvertOptions,
+        ctx: &egui::Context,
+    ) {
+        if self.hdr_view.is_some() || self.hdr_crop.is_some() {
+            self.show_toast("The HDR viewer is already open".to_owned(), ctx);
+            return;
+        }
+        let view_options = ViewOptions {
+            input: options.input,
+            sdr: options.sdr,
+            full_screen: self.settings.view_full_screen,
+            crop: true,
+        };
+        let (send, closed) = channel();
+        let repaint = ctx.clone();
+        view::open(vec![path.clone()], 0, view_options, move |result| {
+            let _ = send.send(result);
+            repaint.request_repaint();
+        });
+        self.viewer = None;
+        self.hdr_crop = Some(HdrCrop {
+            path,
+            made,
+            options,
+            closed,
+        });
+    }
+
+    /// Once the HDR crop view closes, saves what was picked in it; if it
+    /// couldn't open, opens the crop view in this window instead.
+    pub(crate) fn receive_hdr_crop(&mut self, ctx: &egui::Context) {
+        let Some(open) = &self.hdr_crop else {
+            return;
+        };
+        let result = match open.closed.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return,
+            // Its thread ended without a word: it panicked.
+            Err(TryRecvError::Disconnected) => {
+                Err("The HDR viewer stopped unexpectedly".to_owned())
+            }
+        };
+        let Some(HdrCrop {
+            path,
+            made,
+            options,
+            ..
+        }) = self.hdr_crop.take()
+        else {
+            return;
+        };
+        match result {
+            Ok(viewed) => {
+                self.settings.view_full_screen = viewed.full_screen;
+                if let Some(cropped) = viewed.cropped {
+                    // Saved, maybe with Enter, which may still be held.
+                    self.enter = crate::files::EnterKey::held();
+                    let size = (cropped.size.0 as f32, cropped.size.1 as f32);
+                    self.save_in_background(path, made, cropped.frame, size, options, ctx);
+                }
+            }
+            Err(e) => {
+                self.show_toast(e, ctx);
+                self.open_sdr_cropper(path, made, options, ctx);
+            }
+        }
+    }
+
+    /// Opens the crop view in this window: the picture tone-mapped to SDR.
+    fn open_sdr_cropper(
+        &mut self,
+        path: PathBuf,
+        made: Option<PathBuf>,
+        options: ConvertOptions,
+        ctx: &egui::Context,
+    ) {
+        let (sender, loaded) = channel();
+        let screen = ctx.content_rect().size() * ctx.pixels_per_point();
+        let size = (
+            (screen.x as u32).clamp(1, MAX_SIZE.0),
+            (screen.y as u32).clamp(1, MAX_SIZE.1),
+        );
         let (file, input, sdr) = (path.clone(), options.input, options.sdr);
         let ctx_ = ctx.clone();
-        // Decoded as converting does, so the frame is measured in the
-        // pixels that are cut.
+        // Decoded as saving the crop does (an SDR PNG or JPEG too), so the
+        // frame is measured in the pixels that are cut.
         std::thread::spawn(move || {
-            let loaded = hdrshot_core::input::read_image(&file, &input)
+            let loaded = hdrshot_core::input::read_to_show(&file, &input)
                 .map(|image| {
                     let preview = hdrshot_core::preview_image(&image, size.0, size.1);
                     Loaded {
@@ -213,6 +239,9 @@ impl App {
             self.cropper = None;
         } else if pressed(egui::Key::Enter) {
             self.save_crop(ctx);
+            if self.cropper.is_none() {
+                self.enter = crate::files::EnterKey::held();
+            }
         }
     }
 
@@ -226,8 +255,22 @@ impl App {
             self.cropper = Some(cropper);
             return;
         };
-        let (frame, size) = (picture.frame, picture.size);
+        let (frame, size) = (picture.frame, (picture.size.x, picture.size.y));
         let (path, made, options) = (cropper.path, cropper.made, cropper.options);
+        self.save_in_background(path, made, frame, size, options, ctx);
+    }
+
+    /// Saves the part `frame` of `path`, an image `size` big, as [`save`]
+    /// does, in the background; a toast says what was saved.
+    fn save_in_background(
+        &mut self,
+        path: PathBuf,
+        made: Option<PathBuf>,
+        frame: Area,
+        size: (f32, f32),
+        options: ConvertOptions,
+        ctx: &egui::Context,
+    ) {
         self.show_toast("Saving the cropped image…".to_owned(), ctx);
         self.events.in_background(move || {
             AppEvent::Cropped(
@@ -304,12 +347,8 @@ impl Cropper {
             match loaded {
                 Ok(Loaded { image, size }) => {
                     let texture = ctx.load_texture("crop", image, egui::TextureOptions::LINEAR);
-                    let whole = Rect::from_min_size(Pos2::ZERO, size);
                     // A shape may have been picked while it loaded.
-                    let frame = self
-                        .aspect
-                        .ratio(size)
-                        .map_or(whole, |ratio| fit_ratio(whole, ratio));
+                    let frame = crop_frame::first_frame((size.x, size.y), self.aspect);
                     self.picture = Some(Picture {
                         texture,
                         size,
@@ -395,9 +434,9 @@ impl Cropper {
     fn set_aspect(&mut self, aspect: Aspect) {
         self.aspect = aspect;
         if let Some(picture) = &mut self.picture
-            && let Some(ratio) = aspect.ratio(picture.size)
+            && let Some(ratio) = aspect.ratio((picture.size.x, picture.size.y))
         {
-            picture.frame = fit_ratio(picture.frame, ratio);
+            picture.frame = crop_frame::fit_ratio(picture.frame, ratio);
         }
     }
 
@@ -422,18 +461,26 @@ impl Cropper {
         };
         let scale = (area.width() / picture.size.x).min(area.height() / picture.size.y);
         let shown = Rect::from_center_size(area.center(), picture.size * scale);
-        let to_screen = |p: Pos2| shown.min + p.to_vec2() * scale;
-        let to_image = |p: Pos2| ((p - shown.min) / scale).to_pos2();
+        let on_screen = |a: Area| {
+            Rect::from_min_max(
+                shown.min + Vec2::new(a.left, a.top) * scale,
+                shown.min + Vec2::new(a.right, a.bottom) * scale,
+            )
+        };
+        let to_image = |p: Pos2| {
+            let p = (p - shown.min) / scale;
+            (p.x, p.y)
+        };
+        let size = (picture.size.x, picture.size.y);
 
         // Drags anywhere over the picture, and a bit around it, so the
         // frame can be pulled right up to the edges.
         let response = ui.allocate_rect(shown.expand(GRAB), Sense::drag());
-        let frame_on_screen =
-            Rect::from_min_max(to_screen(picture.frame.min), to_screen(picture.frame.max));
-        let fixed = self.aspect.ratio(picture.size).is_some();
+        let frame_on_screen = to_area(on_screen(picture.frame));
+        let ratio = self.aspect.ratio(size);
         let pointed = response
             .hover_pos()
-            .map(|p| grip_at(frame_on_screen, p, fixed));
+            .map(|p| crop_frame::grip_at(frame_on_screen, (p.x, p.y), ratio.is_some(), GRAB));
         if let Some(grip) = self.drag.map(|d| d.grip).or(pointed) {
             response.on_hover_cursor(cursor(grip));
         }
@@ -449,17 +496,12 @@ impl Cropper {
             });
         }
         if let Some(drag) = &mut self.drag {
-            if let Some(to) = pointer {
-                drag.moved |= (to_image(to) - drag.from).length() * scale >= CLICK;
-            }
-            let drag = *drag;
-            // A click outside the frame, without a drag, keeps it.
-            let waiting = drag.grip == Grip::New && !drag.moved;
             if ui.input(|i| i.pointer.primary_down()) {
-                if let Some(to) = pointer.filter(|_| !waiting) {
-                    let bounds = Rect::from_min_size(Pos2::ZERO, picture.size);
-                    let ratio = self.aspect.ratio(picture.size);
-                    picture.frame = dragged(drag, to_image(to), bounds, ratio);
+                // A click outside the frame, without a drag, keeps it.
+                if let Some(to) = pointer
+                    && let Some(frame) = drag.to(to_image(to), Area::sized(size), ratio, scale)
+                {
+                    picture.frame = frame;
                 }
             } else {
                 self.drag = None;
@@ -467,15 +509,14 @@ impl Cropper {
         }
 
         egui::Image::new((picture.texture.id(), shown.size())).paint_at(ui, shown);
-        let frame = Rect::from_min_max(to_screen(picture.frame.min), to_screen(picture.frame.max));
-        paint_frame(ui.painter(), shown, frame);
+        paint_frame(ui.painter(), shown, on_screen(picture.frame));
     }
 
     /// The frame's size in pixels and what saving makes.
     fn footer_ui(&self, ui: &egui::Ui, screen: Rect) {
         let size = match &self.picture {
             Some(picture) => {
-                let crop = pixels(picture.frame);
+                let crop = crop_frame::pixels(picture.frame);
                 format!("{} × {} pixels", crop.width, crop.height)
             }
             None => "Reading the image…".to_owned(),
@@ -561,8 +602,8 @@ fn paint_frame(painter: &egui::Painter, shown: Rect, frame: Rect) {
 fn save(
     path: &std::path::Path,
     made: Option<&std::path::Path>,
-    frame: Rect,
-    size: Vec2,
+    frame: Area,
+    size: (f32, f32),
     options: ConvertOptions,
 ) -> hdrshot_core::Result<Outputs> {
     // One at a time: two crops of one image saved together would both
@@ -581,27 +622,15 @@ fn save(
     let (width, height) = hdrshot_core::input::dimensions(&source)?;
     // The same picture, maybe smaller: not another image.
     let ratio = |w: f32, h: f32| w / h;
-    if (ratio(width as f32, height as f32) / ratio(size.x, size.y) - 1.0).abs() > 0.01 {
+    if (ratio(width as f32, height as f32) / ratio(size.0, size.1) - 1.0).abs() > 0.01 {
         return Err(std::io::Error::other(format!(
             "{} is gone, and the image made from it has another shape",
             path.display()
         ))
         .into());
     }
-    let scale = Vec2::new(width as f32 / size.x, height as f32 / size.y);
-    let frame = Rect::from_min_max(
-        (frame.min.to_vec2() * scale).to_pos2(),
-        (frame.max.to_vec2() * scale).to_pos2(),
-    );
-    let crop = pixels(frame);
     let options = ConvertOptions {
-        // Rounding at the right or bottom edge of a smaller image must not
-        // start the crop past it.
-        crop: Some(Crop {
-            x: crop.x.min(width.saturating_sub(1)),
-            y: crop.y.min(height.saturating_sub(1)),
-            ..crop
-        }),
+        crop: Some(crop_frame::scaled_crop(frame, size, (width, height))),
         ..options
     };
     hdrshot_core::convert_file(&source, &options)
@@ -630,51 +659,6 @@ fn round_button(
     response.clicked()
 }
 
-/// The frame `frame`, in the image's pixels, as whole pixels to cut.
-fn pixels(frame: Rect) -> Crop {
-    let x = frame.min.x.round().max(0.0);
-    let y = frame.min.y.round().max(0.0);
-    Crop {
-        x: x as u32,
-        y: y as u32,
-        width: ((frame.max.x.round() - x) as u32).max(1),
-        height: ((frame.max.y.round() - y) as u32).max(1),
-    }
-}
-
-/// The part of the frame `frame` (on screen) that a press at `p` grabs.
-/// With a `fixed` shape only the corners resize it.
-fn grip_at(frame: Rect, p: Pos2, fixed: bool) -> Grip {
-    let near = |a: f32, b: f32| (a - b).abs() <= GRAB;
-    let (left, right) = (near(p.x, frame.left()), near(p.x, frame.right()));
-    let (top, bottom) = (near(p.y, frame.top()), near(p.y, frame.bottom()));
-    let across = p.x >= frame.left() - GRAB && p.x <= frame.right() + GRAB;
-    let along = p.y >= frame.top() - GRAB && p.y <= frame.bottom() + GRAB;
-    match (left || right, top || bottom) {
-        (true, true) => Grip::Corner {
-            right: right && (!left || p.x > frame.center().x),
-            bottom: bottom && (!top || p.y > frame.center().y),
-        },
-        _ if fixed && frame.contains(p) => Grip::Move,
-        (true, false) if along && !fixed => {
-            if left && !(right && p.x > frame.center().x) {
-                Grip::Left
-            } else {
-                Grip::Right
-            }
-        }
-        (false, true) if across && !fixed => {
-            if top && !(bottom && p.y > frame.center().y) {
-                Grip::Top
-            } else {
-                Grip::Bottom
-            }
-        }
-        _ if frame.contains(p) => Grip::Move,
-        _ => Grip::New,
-    }
-}
-
 const fn cursor(grip: Grip) -> egui::CursorIcon {
     match grip {
         Grip::Move => egui::CursorIcon::Move,
@@ -686,391 +670,12 @@ const fn cursor(grip: Grip) -> egui::CursorIcon {
     }
 }
 
-/// The frame after `drag` has moved the pointer to `to`, all in the
-/// image's pixels, kept inside `bounds` and, with a `ratio`, to that
-/// width over height.
-fn dragged(drag: Drag, to: Pos2, bounds: Rect, ratio: Option<f32>) -> Rect {
-    let start = drag.frame.intersect(bounds);
-    // From the pointer as it is, so a press in the margin around the
-    // picture doesn't make the frame jump; each result is clamped below.
-    let delta = to - drag.from;
-    // Within [low, high], or no move if the frame fills that way.
-    let limit = |d: f32, low: f32, high: f32| if low <= high { d.clamp(low, high) } else { 0.0 };
-    let (left, right) = (bounds.min.x, bounds.max.x);
-    let (top, bottom) = (bounds.min.y, bounds.max.y);
-    match drag.grip {
-        Grip::Move => start.translate(Vec2::new(
-            limit(delta.x, left - start.min.x, right - start.max.x),
-            limit(delta.y, top - start.min.y, bottom - start.max.y),
-        )),
-        Grip::New => from_corner(bounds.clamp(drag.from), bounds.clamp(to), bounds, ratio),
-        Grip::Corner { right, bottom } => {
-            let anchor = egui::pos2(
-                if right { start.min.x } else { start.max.x },
-                if bottom { start.min.y } else { start.max.y },
-            );
-            let corner = egui::pos2(
-                if right { start.max.x } else { start.min.x },
-                if bottom { start.max.y } else { start.min.y },
-            );
-            from_corner(anchor, corner + delta, bounds, ratio)
-        }
-        Grip::Left => Rect {
-            min: egui::pos2(
-                (start.min.x + delta.x).clamp(left, (start.max.x - 1.0).max(left)),
-                start.min.y,
-            ),
-            ..start
-        },
-        Grip::Right => Rect {
-            max: egui::pos2(
-                (start.max.x + delta.x).clamp((start.min.x + 1.0).min(right), right),
-                start.max.y,
-            ),
-            ..start
-        },
-        Grip::Top => Rect {
-            min: egui::pos2(
-                start.min.x,
-                (start.min.y + delta.y).clamp(top, (start.max.y - 1.0).max(top)),
-            ),
-            ..start
-        },
-        Grip::Bottom => Rect {
-            max: egui::pos2(
-                start.max.x,
-                (start.max.y + delta.y).clamp((start.min.y + 1.0).min(bottom), bottom),
-            ),
-            ..start
-        },
-    }
-}
-
-/// The frame from the fixed corner `anchor` to the pointer at `to`, inside
-/// `bounds`, at least a pixel in size; with a `ratio`, the largest frame of
-/// that shape the pointer reaches.
-fn from_corner(anchor: Pos2, to: Pos2, bounds: Rect, ratio: Option<f32>) -> Rect {
-    // From an anchor on the right or bottom edge the frame can only grow
-    // back into the picture, never a pixel past it.
-    let right =
-        (to.x >= anchor.x && bounds.max.x - anchor.x >= 1.0) || anchor.x - bounds.min.x < 1.0;
-    let down =
-        (to.y >= anchor.y && bounds.max.y - anchor.y >= 1.0) || anchor.y - bounds.min.y < 1.0;
-    let room_x = if right {
-        bounds.max.x - anchor.x
-    } else {
-        anchor.x - bounds.min.x
-    };
-    let room_y = if down {
-        bounds.max.y - anchor.y
-    } else {
-        anchor.y - bounds.min.y
-    };
-    let (mut w, mut h) = ((to.x - anchor.x).abs(), (to.y - anchor.y).abs());
-    if let Some(ratio) = ratio {
-        w = w.max(h * ratio).min(room_x).min(room_y * ratio);
-        h = w / ratio;
-    } else {
-        w = w.min(room_x);
-        h = h.min(room_y);
-    }
-    let (w, h) = (
-        w.max(1.0).min(room_x.max(1.0)),
-        h.max(1.0).min(room_y.max(1.0)),
-    );
-    let far = egui::pos2(
-        if right { anchor.x + w } else { anchor.x - w },
-        if down { anchor.y + h } else { anchor.y - h },
-    );
-    Rect::from_two_pos(anchor, far)
-}
-
-/// The largest frame `ratio` wide per unit high inside `frame`, centered
-/// on it.
-fn fit_ratio(frame: Rect, ratio: f32) -> Rect {
-    let size = if frame.width() / frame.height() > ratio {
-        Vec2::new(frame.height() * ratio, frame.height())
-    } else {
-        Vec2::new(frame.width(), frame.width() / ratio)
-    };
-    Rect::from_center_size(frame.center(), size)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn bounds() -> Rect {
-        Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 200.0))
-    }
-
-    fn drag(grip: Grip, frame: Rect, from: Pos2, to: Pos2, ratio: Option<f32>) -> Rect {
-        dragged(
-            Drag {
-                grip,
-                frame,
-                from,
-                moved: true,
-            },
-            to,
-            bounds(),
-            ratio,
-        )
-    }
-
-    #[test]
-    fn frames_move_but_stay_inside() {
-        let frame = Rect::from_min_size(egui::pos2(10.0, 10.0), Vec2::splat(50.0));
-        let moved = drag(
-            Grip::Move,
-            frame,
-            egui::pos2(20.0, 20.0),
-            egui::pos2(30.0, 25.0),
-            None,
-        );
-        assert_eq!(moved, frame.translate(Vec2::new(10.0, 5.0)));
-        let far = drag(
-            Grip::Move,
-            frame,
-            egui::pos2(20.0, 20.0),
-            egui::pos2(999.0, -99.0),
-            None,
-        );
-        assert_eq!(
-            far,
-            Rect::from_min_size(egui::pos2(350.0, 0.0), Vec2::splat(50.0))
-        );
-    }
-
-    #[test]
-    fn new_frames_follow_the_pointer_and_keep_their_shape() {
-        let free = drag(
-            Grip::New,
-            bounds(),
-            egui::pos2(100.0, 50.0),
-            egui::pos2(40.0, 150.0),
-            None,
-        );
-        assert_eq!(
-            free,
-            Rect::from_min_max(egui::pos2(40.0, 50.0), egui::pos2(100.0, 150.0))
-        );
-        // 2:1, limited by the room below the start.
-        let wide = drag(
-            Grip::New,
-            bounds(),
-            egui::pos2(100.0, 100.0),
-            egui::pos2(400.0, 120.0),
-            Some(2.0),
-        );
-        assert_eq!(
-            wide,
-            Rect::from_min_max(egui::pos2(100.0, 100.0), egui::pos2(300.0, 200.0))
-        );
-        // A click without a drag still gives a pixel.
-        let click = drag(
-            Grip::New,
-            bounds(),
-            egui::pos2(5.0, 5.0),
-            egui::pos2(5.0, 5.0),
-            None,
-        );
-        assert_eq!(click.size(), Vec2::splat(1.0));
-    }
-
-    #[test]
-    fn corners_and_edges_resize() {
-        let frame = Rect::from_min_max(egui::pos2(100.0, 50.0), egui::pos2(200.0, 150.0));
-        let corner = Grip::Corner {
-            right: false,
-            bottom: false,
-        };
-        let resized = drag(corner, frame, frame.min, egui::pos2(80.0, 40.0), None);
-        assert_eq!(
-            resized,
-            Rect::from_min_max(egui::pos2(80.0, 40.0), frame.max)
-        );
-        // Past the opposite corner, it flips around it.
-        let flipped = drag(corner, frame, frame.min, egui::pos2(250.0, 160.0), None);
-        assert_eq!(
-            flipped,
-            Rect::from_min_max(frame.max, egui::pos2(250.0, 160.0))
-        );
-        let square = drag(
-            Grip::Corner {
-                right: true,
-                bottom: true,
-            },
-            frame,
-            frame.max,
-            egui::pos2(260.0, 160.0),
-            Some(1.0),
-        );
-        // Limited by the room below.
-        assert_eq!(
-            square,
-            Rect::from_min_max(frame.min, egui::pos2(250.0, 200.0))
-        );
-        let left = drag(Grip::Left, frame, frame.min, egui::pos2(300.0, 0.0), None);
-        assert_eq!(left.width(), 1.0);
-    }
-
-    #[test]
-    fn edges_stop_at_the_picture_and_moving_never_fails() {
-        let whole = bounds();
-        // Grabbed just inside the left edge, pulled far off the picture.
-        let left = drag(
-            Grip::Left,
-            whole,
-            egui::pos2(20.0, 50.0),
-            egui::pos2(-500.0, 50.0),
-            None,
-        );
-        assert_eq!(left, whole);
-        // Grabbed in the margin outside the picture: no jump inward.
-        let outside = drag(
-            Grip::Left,
-            whole,
-            egui::pos2(-10.0, 50.0),
-            egui::pos2(-10.0, 50.0),
-            None,
-        );
-        assert_eq!(outside, whole);
-        let right = drag(
-            Grip::Right,
-            whole,
-            egui::pos2(390.0, 50.0),
-            egui::pos2(900.0, 50.0),
-            None,
-        );
-        assert_eq!(right, whole);
-        // Even a frame larger than the picture moves without a panic.
-        let big = whole.expand(30.0);
-        let moved = drag(
-            Grip::Move,
-            big,
-            egui::pos2(100.0, 100.0),
-            egui::pos2(150.0, 90.0),
-            None,
-        );
-        assert_eq!(moved, whole);
-    }
-
-    #[test]
-    fn grips_follow_the_pointer() {
-        let frame = Rect::from_min_max(egui::pos2(100.0, 100.0), egui::pos2(300.0, 200.0));
-        assert_eq!(
-            grip_at(frame, egui::pos2(103.0, 98.0), false),
-            Grip::Corner {
-                right: false,
-                bottom: false
-            }
-        );
-        assert_eq!(
-            grip_at(frame, egui::pos2(299.0, 205.0), true),
-            Grip::Corner {
-                right: true,
-                bottom: true
-            }
-        );
-        assert_eq!(grip_at(frame, egui::pos2(150.0, 102.0), false), Grip::Top);
-        assert_eq!(grip_at(frame, egui::pos2(150.0, 102.0), true), Grip::Move);
-        assert_eq!(grip_at(frame, egui::pos2(305.0, 150.0), false), Grip::Right);
-        assert_eq!(grip_at(frame, egui::pos2(200.0, 150.0), false), Grip::Move);
-        assert_eq!(grip_at(frame, egui::pos2(20.0, 20.0), false), Grip::New);
-    }
-
-    #[test]
-    fn shapes_fit_inside_the_frame() {
-        let frame = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 200.0));
-        assert_eq!(
-            fit_ratio(frame, 1.0),
-            Rect::from_min_size(egui::pos2(100.0, 0.0), Vec2::splat(200.0))
-        );
-        assert_eq!(fit_ratio(frame, 4.0).size(), Vec2::new(400.0, 100.0));
-    }
-
-    #[test]
-    fn frames_are_cut_in_whole_pixels() {
-        let frame = Rect::from_min_max(egui::pos2(10.4, 0.6), egui::pos2(20.6, 30.2));
-        assert_eq!(
-            pixels(frame),
-            Crop {
-                x: 10,
-                y: 1,
-                width: 11,
-                height: 29
-            }
-        );
-    }
-
-    #[test]
-    fn edges_dragged_past_the_picture_stop_at_it() {
-        let frame = Rect::from_min_max(egui::pos2(100.0, 50.0), egui::pos2(200.0, 150.0));
-        // Pressed just inside the right edge, dragged far past the picture.
-        let right = drag(
-            Grip::Right,
-            frame,
-            egui::pos2(195.0, 100.0),
-            egui::pos2(999.0, 100.0),
-            None,
-        );
-        assert_eq!(right.max.x, 400.0);
-        let top = drag(
-            Grip::Top,
-            frame,
-            egui::pos2(150.0, 55.0),
-            egui::pos2(150.0, -99.0),
-            None,
-        );
-        assert_eq!(top.min.y, 0.0);
-    }
-
-    #[test]
-    fn edges_pressed_in_the_margin_dont_jump() {
-        let full = bounds();
-        // Pressed 10 pixels outside the right edge: the frame keeps its
-        // size on the press, then follows the pointer's movement.
-        let pressed = drag(
-            Grip::Right,
-            full,
-            egui::pos2(410.0, 100.0),
-            egui::pos2(410.0, 100.0),
-            None,
-        );
-        assert_eq!(pressed, full);
-        let moved = drag(
-            Grip::Right,
-            full,
-            egui::pos2(410.0, 100.0),
-            egui::pos2(380.0, 100.0),
-            None,
-        );
-        assert_eq!(moved.max.x, 370.0);
-        let corner = drag(
-            Grip::Corner {
-                right: true,
-                bottom: true,
-            },
-            full,
-            egui::pos2(410.0, 210.0),
-            egui::pos2(410.0, 210.0),
-            None,
-        );
-        assert_eq!(corner, full);
-    }
-
-    #[test]
-    fn new_frames_from_the_far_margin_stay_inside() {
-        // A click in the margin right of and below the picture.
-        let click = drag(
-            Grip::New,
-            bounds(),
-            egui::pos2(410.0, 210.0),
-            egui::pos2(410.0, 210.0),
-            None,
-        );
-        assert!(bounds().contains_rect(click));
-        assert_eq!(click.size(), Vec2::splat(1.0));
+/// An egui rectangle as the core's.
+const fn to_area(rect: Rect) -> Area {
+    Area {
+        left: rect.min.x,
+        top: rect.min.y,
+        right: rect.max.x,
+        bottom: rect.max.y,
     }
 }

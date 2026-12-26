@@ -224,6 +224,11 @@ struct App {
     cropper: Option<crop::Cropper>,
     /// The HDR viewer, while open.
     hdr_view: Option<hdr_view::HdrView>,
+    /// The HDR viewer opened to crop, while open.
+    hdr_crop: Option<crop::HdrCrop>,
+    /// Enter is ignored here until it is let go: set when a view that
+    /// Enter closes hands back, so a held Enter doesn't start converting.
+    enter: files::EnterKey,
     previews: Previews,
     shown: Option<Shown>,
     /// A batch waiting for the user to say what to do with PNGs that
@@ -363,6 +368,8 @@ impl App {
             viewer: None,
             cropper: None,
             hdr_view: None,
+            hdr_crop: None,
+            enter: files::EnterKey::Free,
             previews: Previews::new(ctx.clone()),
             shown: None,
             asking: None,
@@ -554,13 +561,15 @@ impl window::App for App {
         let ctx = ui.ctx().clone();
         self.poll_job(&ctx);
         self.window_input(ui, &ctx);
+        // Before the shortcuts, which ignore a held Enter that saved a crop.
+        self.receive_hdr_view(&ctx);
+        self.receive_hdr_crop(&ctx);
         self.shortcuts(&ctx);
         self.receive_events(&ctx);
         self.sync_watch(&ctx);
         self.sync_screenshots(&ctx);
         self.sync_newest_made();
         self.receive_watched(&ctx);
-        self.receive_hdr_view(&ctx);
         self.sync_tray(&ctx);
         self.sync_gallery(&ctx);
         for (path, thumb) in self.previews.finished(&ctx) {

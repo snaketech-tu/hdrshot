@@ -84,8 +84,9 @@ struct Args {
     ])]
     view: bool,
 
-    /// With --view, open full screen rather than in a window.
-    #[arg(long, requires = "view")]
+    /// With --view or --crop view, open full screen rather than in a
+    /// window.
+    #[arg(long)]
     full_screen: bool,
 
     /// Show what would be saved for each input, with each file's type and
@@ -187,7 +188,7 @@ struct Args {
     /// Scale images taller than this down to this height in pixels, keeping
     /// the aspect ratio (e.g. 1080). By default the source resolution is
     /// kept.
-    #[arg(long, value_name = "PIXELS")]
+    #[arg(long, value_name = "PIXELS", conflicts_with = "crop")]
     max_height: Option<u32>,
 
     /// Keep only this part of each image: X,Y,WIDTH,HEIGHT in pixels from
@@ -196,10 +197,15 @@ struct Args {
     /// HDR, as bright as the original, and is saved with _crop in its name,
     /// e.g. shot_crop_hdr.png, so the full image is never replaced; an
     /// earlier crop is kept and the new one numbered, unless --overwrite.
-    #[arg(long, value_name = "X,Y,W,H", conflicts_with_all = [
+    /// SDR PNG and JPEG files can be cropped too: their crop is an SDR
+    /// image with the same pixels, e.g. photo_crop_sdr.png. `--crop view`
+    /// opens each image in the HDR viewer (Windows and macOS) instead, in
+    /// true HDR on an HDR display, with a frame to drag: Enter or Save
+    /// saves the part in it, Esc skips the image.
+    #[arg(long, value_name = "X,Y,W,H|view", conflicts_with_all = [
         "watch", "capture", "shortcuts", "trash_originals", "view", "info",
     ])]
-    crop: Option<Crop>,
+    crop: Option<CropArg>,
 
     /// Move each input to the Recycle Bin (Trash on macOS and Linux) once
     /// all of its outputs are written. Inputs that failed, or whose outputs
@@ -541,7 +547,11 @@ impl Args {
                 peak_nits: self.sdr_peak,
             },
             max_height: self.max_height,
-            crop: self.crop,
+            crop: match self.crop {
+                Some(CropArg::Area(area)) => Some(area),
+                // Picked for each image in the viewer.
+                Some(CropArg::View) | None => None,
+            },
             existing: match (self.overwrite, self.keep_both || self.crop.is_some()) {
                 (true, _) => Existing::Replace,
                 // A crop's name doesn't say which part it holds, so a new
@@ -557,6 +567,25 @@ impl Args {
     /// Whether any copy to the clipboard is asked for.
     const fn copies(&self) -> bool {
         self.copy || self.copy_small || self.copy_file
+    }
+}
+
+/// What `--crop` takes: an area, or `view` to pick it in the viewer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CropArg {
+    Area(Crop),
+    View,
+}
+
+impl std::str::FromStr for CropArg {
+    type Err = hdrshot_core::crop::CropError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if s.trim().eq_ignore_ascii_case("view") {
+            Ok(Self::View)
+        } else {
+            s.parse().map(Self::Area)
+        }
     }
 }
 
@@ -641,6 +670,9 @@ fn main() -> ExitCode {
         return exit_code(missing);
     }
     let run = Run::new(&args, &options, &shots);
+    if args.crop == Some(CropArg::View) {
+        return exit_code(crop_in_viewer(&run, &files) || missing);
+    }
     let mut failed = missing;
     failed |= convert_given(&run, &files);
     if args.capture {
@@ -669,6 +701,7 @@ fn view(args: &Args, options: &ConvertOptions) -> ExitCode {
         input: options.input,
         sdr: options.sdr,
         full_screen: args.full_screen,
+        crop: false,
     };
     match hdrshot_core::view::show(files, 0, &view_options) {
         Ok(_) => exit_code(missing),
@@ -679,8 +712,103 @@ fn view(args: &Args, options: &ConvertOptions) -> ExitCode {
     }
 }
 
+/// Makes Ctrl+C stop at once, without leaving temporary files behind.
+fn stop_on_ctrl_c(say_stopped: bool) {
+    let _ = ctrlc::set_handler(move || {
+        hdrshot_core::remove_unfinished_files();
+        if say_stopped {
+            eprintln!("\nStopped");
+        }
+        std::process::exit(130);
+    });
+}
+
+/// `--crop view`: opens each file in the HDR viewer to pick the part to
+/// keep, then saves that part. An image closed without saving is skipped.
+/// Returns whether anything failed.
+fn crop_in_viewer(run: &Run, files: &[PathBuf]) -> bool {
+    // Crops are numbered rather than replacing each other, unless
+    // --overwrite is given: then two inputs must not make the same file. A
+    // crop's name doesn't depend on its area, so any area finds them.
+    let any_area = Crop {
+        x: 0,
+        y: 0,
+        width: 1,
+        height: 1,
+    };
+    let with_area = |options: &ConvertOptions| ConvertOptions {
+        crop: Some(any_area),
+        ..options.clone()
+    };
+    let (given, shot) = (with_area(run.options), with_area(&run.shots.convert));
+    let conflicts =
+        if run.args.overwrite {
+            hdrshot_core::output_conflicts_by(files, |f| {
+                if run.shots.contains(f) { &shot } else { &given }
+            })
+        } else {
+            vec![None; files.len()]
+        };
+    let report = Report::new(run.args, files.len()).without_progress();
+    stop_on_ctrl_c(run.args.chatty());
+    let mut full_screen = run.args.full_screen;
+    for (input, conflict) in files.iter().zip(&conflicts) {
+        if let Some((output, earlier)) = conflict {
+            let why = format!(
+                "not cropped, because {} also makes {}",
+                files[*earlier].display(),
+                output.display()
+            );
+            report.file(input, Err(why));
+            continue;
+        }
+        let options = run.shots.options_for(input, run.options);
+        let view_options = hdrshot_core::view::ViewOptions {
+            input: options.input,
+            sdr: options.sdr,
+            full_screen,
+            crop: true,
+        };
+        match hdrshot_core::view::show(vec![input.clone()], 0, &view_options) {
+            Ok(viewed) => {
+                // The next image opens the way this one was left.
+                full_screen = viewed.full_screen;
+                match viewed.cropped {
+                    Some(cropped) => {
+                        let options = ConvertOptions {
+                            crop: Some(cropped.crop()),
+                            ..options.clone()
+                        };
+                        let result =
+                            hdrshot_core::convert_file(input, &options).map_err(|e| e.to_string());
+                        report.file(input, result);
+                    }
+                    None => report.skipped(input, "closed without saving, so nothing was cropped"),
+                }
+            }
+            Err(e) => report.file(input, Err(e)),
+        }
+    }
+    report.finish() > 0
+}
+
 /// Why the options can't work together, if they can't.
 fn check(args: &Args, options: &ConvertOptions, shots: &Shots) -> Result<(), String> {
+    if args.full_screen && !args.view && args.crop != Some(CropArg::View) {
+        return Err("--full-screen only works with --view or --crop view".to_owned());
+    }
+    if args.crop == Some(CropArg::View) {
+        if !hdrshot_core::view::AVAILABLE {
+            return Err(format!("--crop view: {}", hdrshot_core::view::UNAVAILABLE));
+        }
+        if args.dry_run || args.copies() || args.reveal {
+            return Err(
+                "--crop view saves each crop as it is picked, so it can't be used with \
+                 --dry-run, --copy, --copy-small, --copy-file or --reveal"
+                    .to_owned(),
+            );
+        }
+    }
     options
         .naming
         .check(options.output)
@@ -743,15 +871,7 @@ fn convert_given(run: &Run, files: &[PathBuf]) -> bool {
     let conflicts =
         hdrshot_core::output_conflicts_by(files, |f| run.shots.options_for(f, run.options));
     let report = Report::new(run.args, files.len());
-    let say_stopped = run.args.chatty();
-    // Ctrl+C stops at once, without leaving temporary files behind.
-    let _ = ctrlc::set_handler(move || {
-        hdrshot_core::remove_unfinished_files();
-        if say_stopped {
-            eprintln!("\nStopped");
-        }
-        std::process::exit(130);
-    });
+    stop_on_ctrl_c(run.args.chatty());
     let threads = std::thread::available_parallelism()
         .map_or(1, usize::from)
         .min(MAX_PARALLEL_FILES);
@@ -859,17 +979,43 @@ mod tests {
             height: 200,
         };
         assert_eq!(options.crop, Some(area));
+        assert_eq!(args.crop, Some(CropArg::Area(area)));
         let outputs = hdrshot_core::output_paths(std::path::Path::new("a.jxr"), &options);
         assert_eq!(outputs.hdr, Some(PathBuf::from("a_crop_hdr.png")));
+        let view = Args::try_parse_from(["hdrshot", "--crop", "view", "a.jxr"]).unwrap();
+        assert_eq!(view.crop, Some(CropArg::View));
+        let options = view.convert_options();
+        // Picked in the viewer; a crop never replaces an earlier one.
+        assert_eq!(options.crop, None);
+        assert_eq!(options.existing, Existing::KeepBoth);
         for bad in ["10,20,300", "10,20,0,200", "x"] {
             assert!(
                 Args::try_parse_from(["hdrshot", "--crop", bad, "a.jxr"]).is_err(),
                 "{bad}"
             );
         }
-        for other in ["--trash-originals", "--view", "--info"] {
+        for other in ["--trash-originals", "--view", "--info", "--max-height=1080"] {
             let args = ["hdrshot", "--crop", "0,0,1,1", other, "a.jxr"];
             assert!(Args::try_parse_from(args).is_err(), "{other}");
+        }
+    }
+
+    #[test]
+    fn crop_view_and_full_screen_are_checked() {
+        let checked = |given: &[&str]| {
+            let args = Args::try_parse_from(given).unwrap();
+            let options = args.convert_options();
+            check(&args, &options, &Shots::new(&args, &options))
+        };
+        assert!(checked(&["hdrshot", "--full-screen", "a.jxr"]).is_err());
+        assert!(checked(&["hdrshot", "--view", "--full-screen", "a.jxr"]).is_ok());
+        let view = checked(&["hdrshot", "--crop", "view", "--full-screen", "a.jxr"]);
+        assert_eq!(view.is_ok(), hdrshot_core::view::AVAILABLE, "{view:?}");
+        for other in ["--dry-run", "--copy", "--reveal"] {
+            assert!(
+                checked(&["hdrshot", "--crop", "view", other, "a.jxr"]).is_err(),
+                "{other}"
+            );
         }
     }
 

@@ -61,7 +61,7 @@ impl App {
 
     /// Opens the HDR viewer on the image at `index` of `source`'s images.
     pub(crate) fn open_hdr_viewer(&mut self, source: Source, index: usize, ctx: &egui::Context) {
-        if self.hdr_view.is_some() {
+        if self.hdr_view.is_some() || self.hdr_crop.is_some() {
             self.show_toast("The HDR viewer is already open".to_owned(), ctx);
             return;
         }
@@ -81,6 +81,7 @@ impl App {
             input: options.input,
             sdr: options.sdr,
             full_screen: self.settings.view_full_screen,
+            crop: false,
         };
         let (send, closed) = channel();
         let repaint = ctx.clone();

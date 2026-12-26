@@ -27,6 +27,9 @@ pub(super) struct Prepared {
 pub(super) struct Pixels {
     pub(super) width: u32,
     pub(super) height: u32,
+    /// The image's own size, larger than the texture's for an image the
+    /// GPU can't take whole.
+    pub(super) full: (u32, u32),
     /// RGBA half floats, linear, alpha 1.
     pub(super) rgba: Vec<u16>,
     /// What the image is; see [`Look`].
@@ -147,6 +150,7 @@ fn prepare(path: &Path, options: &ViewOptions, display: &Display) -> Result<Pixe
     } else {
         light_levels(&image)
     };
+    let full = (image.width, image.height);
     let image = fit_texture(image);
     let look = Look {
         hdr: image.hdr,
@@ -161,6 +165,7 @@ fn prepare(path: &Path, options: &ViewOptions, display: &Display) -> Result<Pixe
     Ok(Pixels {
         width: image.width,
         height: image.height,
+        full,
         rgba,
         look,
         took: Duration::ZERO,
@@ -228,6 +233,8 @@ fn sdr_pixels(image: &ScRgbImage, levels: &crate::LightLevels, options: &ViewOpt
 pub(super) struct Loaded<T> {
     pub(super) texture: T,
     pub(super) size: (u32, u32),
+    /// The image's own size; see [`Pixels::full`].
+    pub(super) full: (u32, u32),
     pub(super) look: Look,
     pub(super) took: Duration,
 }
@@ -337,10 +344,12 @@ impl<T> Images<T> {
                 continue;
             }
             let loaded = prepared.result.and_then(|pixels| {
-                let (size, look, took) = ((pixels.width, pixels.height), pixels.look, pixels.took);
+                let (size, full) = ((pixels.width, pixels.height), pixels.full);
+                let (look, took) = (pixels.look, pixels.took);
                 upload(pixels).map(|texture| Loaded {
                     texture,
                     size,
+                    full,
                     look,
                     took,
                 })

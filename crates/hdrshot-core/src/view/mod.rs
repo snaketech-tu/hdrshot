@@ -22,6 +22,11 @@ use std::path::{Path, PathBuf};
 use crate::color::SCRGB_WHITE_NITS;
 use crate::{InputOptions, SdrOptions};
 
+#[cfg_attr(
+    not(any(windows, target_os = "macos")),
+    allow(dead_code, reason = "used by the viewers")
+)]
+pub(crate) mod crop;
 #[cfg(windows)]
 mod imp;
 #[cfg(any(windows, target_os = "macos"))]
@@ -39,15 +44,43 @@ pub struct ViewOptions {
     /// Open full screen rather than in a window. [`Action::FullScreen`]
     /// switches while it is open.
     pub full_screen: bool,
+    /// Crop the first image instead of stepping through them: the frame,
+    /// the shapes and Save are on it, and [`Viewed::cropped`] says what
+    /// was saved.
+    pub crop: bool,
 }
 
 /// How the viewer was left when it closed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Viewed {
     /// The index of the image shown last, so the caller can select it.
     pub index: usize,
     /// Whether it was full screen, to open it so the next time.
     pub full_screen: bool,
+    /// When cropping, the part to keep, if Save was chosen.
+    pub cropped: Option<Cropped>,
+}
+
+/// The part of an image to keep, as picked in the viewer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cropped {
+    /// The frame, in the pixels of an image `size` large.
+    pub frame: crate::crop_frame::Area,
+    /// The image's size as decoded, which the frame is measured in. To
+    /// cut another copy of the same picture (a smaller one, say), scale
+    /// it with [`crate::crop_frame::scaled_crop`].
+    pub size: (u32, u32),
+}
+
+impl Cropped {
+    /// The pixels to cut from the image the viewer showed.
+    pub fn crop(&self) -> crate::Crop {
+        crate::crop_frame::scaled_crop(
+            self.frame,
+            (self.size.0 as f32, self.size.1 as f32),
+            self.size,
+        )
+    }
 }
 
 /// Whether this platform has the HDR viewer.
@@ -67,19 +100,45 @@ pub fn show(files: Vec<PathBuf>, start: usize, options: &ViewOptions) -> Result<
         return Err("No images to show".to_owned());
     }
     let start = start.min(files.len() - 1);
+    let (files, start, offset) = to_open(files, start, options);
     #[cfg(windows)]
     {
-        imp::show(files, start, options)
+        imp::show(files, start, options).map(|v| offset_by(v, offset))
     }
     #[cfg(target_os = "macos")]
     {
-        mac::show(files, start, options)
+        mac::show(files, start, options).map(|v| offset_by(v, offset))
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        let _ = (start, options);
+        let _ = (files, start, offset);
         Err(UNAVAILABLE.to_owned())
     }
+}
+
+/// What the viewer opens: when cropping, only the image cropped. Also
+/// gives the index of its first image among `files`.
+fn to_open(
+    mut files: Vec<PathBuf>,
+    start: usize,
+    options: &ViewOptions,
+) -> (Vec<PathBuf>, usize, usize) {
+    if options.crop {
+        (vec![files.swap_remove(start)], 0, start)
+    } else {
+        (files, start, 0)
+    }
+}
+
+/// `viewed`, its index counted among all the files again (see
+/// [`to_open`]).
+#[cfg_attr(
+    not(any(windows, target_os = "macos")),
+    allow(dead_code, reason = "used by the viewers")
+)]
+const fn offset_by(mut viewed: Viewed, offset: usize) -> Viewed {
+    viewed.index += offset;
+    viewed
 }
 
 /// Opens the viewer for an app with windows of its own and returns at
@@ -98,6 +157,8 @@ pub fn open(
         return;
     }
     let start = start.min(files.len() - 1);
+    let (files, start, offset) = to_open(files, start, &options);
+    let closed = move |result: Result<Viewed, String>| closed(result.map(|v| offset_by(v, offset)));
     #[cfg(windows)]
     {
         let closed = std::sync::Arc::new(std::sync::Mutex::new(Some(closed)));
@@ -122,7 +183,7 @@ pub fn open(
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        let _ = (start, options);
+        let _ = (files, start, options);
         closed(Err(UNAVAILABLE.to_owned()));
     }
 }
@@ -632,6 +693,50 @@ pub const HINT: &str = "Esc closes  ·  Left/Right: previous/next  ·  wheel: zo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cropping_opens_only_the_image_to_crop() {
+        let files: Vec<PathBuf> = ["a.jxr", "b.jxr", "c.jxr"].map(PathBuf::from).into();
+        let crop = ViewOptions {
+            input: InputOptions::default(),
+            sdr: SdrOptions::default(),
+            full_screen: false,
+            crop: true,
+        };
+        let (opened, start, offset) = to_open(files.clone(), 2, &crop);
+        assert_eq!(
+            (opened, start, offset),
+            (vec![PathBuf::from("c.jxr")], 0, 2)
+        );
+        let view = ViewOptions {
+            crop: false,
+            ..crop
+        };
+        assert_eq!(to_open(files.clone(), 1, &view), (files, 1, 0));
+        let viewed = Viewed {
+            index: 0,
+            full_screen: false,
+            cropped: None,
+        };
+        assert_eq!(offset_by(viewed, 2).index, 2);
+    }
+
+    #[test]
+    fn a_cropped_frame_gives_whole_pixels_inside_the_image() {
+        let cropped = Cropped {
+            frame: crate::crop_frame::Area {
+                left: 10.4,
+                top: 0.0,
+                right: 99.6,
+                bottom: 50.0,
+            },
+            size: (100, 50),
+        };
+        let crop = cropped.crop();
+        assert_eq!((crop.x, crop.y), (10, 0));
+        assert!(crop.x + crop.width <= 100 && crop.y + crop.height <= 50);
+        assert!(crop.width >= 90 && crop.height == 50);
+    }
 
     const HDR_DISPLAY: Display = Display {
         hdr: true,

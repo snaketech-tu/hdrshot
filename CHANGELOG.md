@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.11.0] - 2026-12-26
+
 ### Added
 
 - Native ARM64 builds for Windows on Arm and Linux on Arm, of both the
@@ -13,10 +15,18 @@
   build once to switch.
 - **Crop**: keep part of an image and save it as a new image that stays
   HDR. **Crop** in the right-click menu of an image or a screenshot opens
-  it with a frame to drag, with **Free**, **Original**, **16:9**, **4:3**
-  and **1:1** shapes; **Save** writes the part in the frame, in the output
-  format, with `_crop` in its name (`shot_crop_hdr.png`), as bright as the
-  original. On the command line: `--crop X,Y,WIDTH,HEIGHT`.
+  it in the HDR viewer, in true HDR on an HDR display, with a frame to
+  drag and **Free**, **Original**, **16:9**, **4:3** and **1:1** shapes;
+  **Save** writes the part in the frame, in the output format, with
+  `_crop` in its name (`shot_crop_hdr.png`), as bright as the original.
+  On Linux, where there is no HDR viewer, the crop view opens in the
+  window, tone-mapped to SDR. On the command line:
+  `--crop X,Y,WIDTH,HEIGHT`, or `--crop view` to pick the part in the HDR
+  viewer (`--full-screen` opens it full screen). Like the app, a crop
+  keeps the pixels in the frame, so `--crop` can't be combined with
+  `--max-height`. SDR PNG and
+  JPEG files, such as screenshots taken with HDR off, can be cropped too:
+  their crop is an SDR image with the same pixels (`shot_crop_sdr.png`).
 - A Microsoft Store package (MSIX) for x64 and ARM64, built by the release
   workflow. Store copies are updated by the Store: they skip hdrshot's own
   update check, and **Check for updates** opens the Store's downloads page.
@@ -45,6 +55,9 @@
 
 ### Fixed
 
+- SDR JPEG XR files, such as Game Bar screenshots taken with HDR off,
+  keep their pixels as they are: **SDR white** and **SDR peak** are for
+  turning HDR into SDR, and no longer make them darker.
 - The empty window's drop area listed only the input formats that fit on
   one line, so at the default window size JPEG XL and HDR PNG were
   missing. The formats now wrap onto a second line.

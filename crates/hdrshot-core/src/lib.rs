@@ -21,6 +21,7 @@ pub mod avif;
 pub mod capture;
 pub mod color;
 pub mod crop;
+pub mod crop_frame;
 pub mod decode;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod diagnostics;
@@ -351,7 +352,9 @@ pub struct SdrOptions {
 
 impl SdrOptions {
     /// These options for `image`: the default white becomes the image's
-    /// own SDR white if it has one.
+    /// own SDR white if it has one. An SDR source, such as an 8-bit JPEG XR
+    /// or the SDR PNG or JPEG of a crop, keeps its pixels as they are: the
+    /// defaults pass it through unchanged, as there is nothing to tone-map.
     #[must_use]
     pub fn for_image(&self, image: &ScRgbImage) -> Self {
         match image.sdr_white {
@@ -359,6 +362,7 @@ impl SdrOptions {
                 white_nits: white,
                 ..*self
             },
+            None if !image.hdr => Self::default(),
             _ => *self,
         }
     }
@@ -1061,7 +1065,13 @@ fn convert(
     } else {
         None
     };
-    let image = input::read_image(input, &options.input)?;
+    // A crop can also be cut from an SDR PNG or JPEG, which converting
+    // turns away as it has no HDR to convert: its crop is an SDR image.
+    let image = if options.crop.is_some() {
+        input::read_to_show(input, &options.input)?
+    } else {
+        input::read_image(input, &options.input)?
+    };
     if !image.hdr {
         outputs.sdr_input = true;
         if outputs.hdr.take().is_some() && options.output.sdr().is_none() {
@@ -1263,6 +1273,53 @@ mod tests {
             paths.sdr,
             Some(dir.join("hdr").join("sdr").join("shot_crop_sdr.png"))
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sdr_pngs_are_cropped_as_they_are() {
+        let dir = std::env::temp_dir().join(format!("hdrshot-sdr-crop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // 4×2 8-bit sRGB, every pixel different.
+        let rgb: Vec<u8> = (0..24u8).map(|v| v * 10).collect();
+        let input = dir.join("photo.png");
+        {
+            let mut encoder = png::Encoder::new(File::create(&input).unwrap(), 4, 2);
+            encoder.set_color(png::ColorType::Rgb);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&rgb).unwrap();
+        }
+        // Converting turns it away: there is no HDR to convert.
+        assert!(matches!(
+            convert_file(&input, &ConvertOptions::default()),
+            Err(Error::NotHdr(_))
+        ));
+        let options = ConvertOptions {
+            crop: Some(Crop {
+                x: 1,
+                y: 1,
+                width: 2,
+                height: 1,
+            }),
+            // Tone mapping settings don't change an SDR picture.
+            sdr: SdrOptions {
+                white_nits: 203.0,
+                peak_nits: Some(300.0),
+            },
+            ..ConvertOptions::default()
+        };
+        let outputs = convert_file(&input, &options).unwrap();
+        assert!(outputs.sdr_input && outputs.hdr.is_none());
+        let sdr = outputs.sdr.unwrap();
+        assert_eq!(sdr, dir.join("photo_crop_sdr.png"));
+        let mut reader = png::Decoder::new(std::io::BufReader::new(File::open(&sdr).unwrap()))
+            .read_info()
+            .unwrap();
+        let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+        let frame = reader.next_frame(&mut buf).unwrap();
+        assert_eq!((frame.width, frame.height), (2, 1));
+        assert_eq!(&buf[..frame.buffer_size()], &rgb[15..21]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1,5 +1,7 @@
 //! The list of files, with their rows and menus.
 
+use std::time::{Duration, Instant};
+
 use super::{
     App, Batch, Color32, Command, Copied, CopyKind, Existing, Outputs, Page, Path, PathBuf,
     RichText, SdrOptions, Sense, Stroke, StrokeKind, THUMB_SIZE, TOAST_SECONDS, Thumb, Update,
@@ -199,6 +201,38 @@ impl App {
         }
     }
 
+    /// Whether Enter was pressed, taking the press (see [`EnterKey`]).
+    fn enter_pressed(&mut self, ctx: &egui::Context) -> bool {
+        let (pressed, down, released) = ctx.input_mut(|i| {
+            let released = i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Key {
+                        key: egui::Key::Enter,
+                        pressed: false,
+                        ..
+                    }
+                )
+            });
+            let down = i.key_down(egui::Key::Enter);
+            let pressed = i.consume_key(egui::Modifiers::NONE, egui::Key::Enter);
+            (pressed, down, released)
+        });
+        let EnterKey::Held(seen) = self.enter else {
+            return pressed;
+        };
+        if released {
+            self.enter = EnterKey::Free;
+        } else if seen.elapsed() > ENTER_LET_GO {
+            // A new press after a long enough pause.
+            self.enter = EnterKey::Free;
+            return pressed;
+        } else if pressed || down {
+            self.enter = EnterKey::held();
+        }
+        false
+    }
+
     /// The keyboard shortcuts of the list, not while a text field has
     /// focus or a menu or dialog is open:
     /// - Delete removes the selected rows and Ctrl+Z (Cmd+Z on macOS)
@@ -286,7 +320,7 @@ impl App {
             let rows = self.selection.rows().to_vec();
             self.remove(rows, ctx);
         }
-        if pressed(egui::Key::Enter) && self.can_convert() {
+        if self.enter_pressed(ctx) && self.can_convert() {
             let pending = self.pending();
             if !pending.is_empty() {
                 self.start_some(pending, ctx);
@@ -1271,6 +1305,27 @@ pub(crate) fn show_in_folder(file: &Path) {
         reveal(dir);
     }
 }
+
+/// Whether Enter may start converting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnterKey {
+    Free,
+    /// Ignored until it is let go: a view that Enter closes handed back,
+    /// and the system's repeats of a held Enter look like new presses once
+    /// the focus is back. Holds when Enter was last seen; the release
+    /// itself may have gone to the closed view's window.
+    Held(Instant),
+}
+
+impl EnterKey {
+    pub fn held() -> Self {
+        Self::Held(Instant::now())
+    }
+}
+
+/// How long Enter must stay unseen to count as let go: longer than the
+/// systems' longest delay before a held key repeats.
+const ENTER_LET_GO: Duration = Duration::from_secs(3);
 
 #[cfg(test)]
 mod tests {

@@ -5,7 +5,7 @@ name: Web app
 #
 # It runs after each successful release, from the released commit, so the
 # page always matches the latest downloads. To publish a fix to the page
-# alone, run it by hand on the release tag or on main. Pull requests that
+# alone, run it by hand on the release tag or on master. Pull requests that
 # change how the page is built run the build without publishing.
 on:
   workflow_run:

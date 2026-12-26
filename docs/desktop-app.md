@@ -172,11 +172,18 @@ button tries the HDR viewer again.
 ## Cropping
 
 **Crop** in the right-click menu of an image in the list, or of a
-screenshot, opens the image with a frame over it. Drag inside the frame to
-move it, drag its corners or edges to resize it, or drag outside it to draw
-a new one. **Free**, **Original**, **16:9**, **4:3** and **1:1** set the
-frame's shape; with a fixed shape the corners resize it. The size of the
-part kept shows below the picture, in pixels.
+screenshot, opens the image with a frame over it. On Windows and macOS it
+opens in the [HDR viewer](#hdr-viewer-windows-and-macos), in true HDR on
+an HDR display, in a window or full screen as the viewer last was; on
+Linux, or if the viewer can't open, it opens in hdrshot's window,
+tone-mapped to SDR. Drag inside the
+frame to move it, drag its corners or edges to resize it, or drag outside
+it to draw a new one. **Free**, **Original**, **16:9**, **4:3** and **1:1**
+set the frame's shape; with a fixed shape the corners resize it. The size
+of the part kept shows in pixels, above the buttons in the HDR viewer and
+below the picture on Linux. In the HDR viewer the
+wheel zooms, the right button drags a zoomed picture, F switches full
+screen and T fits highlights brighter than the display to it.
 
 **Save** (or Enter) saves that part as a new image, in the output format
 chosen for converting (for screenshots, the screenshot output), next to
@@ -187,7 +194,11 @@ peak brightness metadata describes the part kept. The file is named with
 than replacing an earlier crop. A screenshot is cropped from its JPEG XR
 original when it was kept, and with the default file names its crops show
 in the Screenshots tab with the screenshot's date. The Size choice for
-converting doesn't apply: a crop keeps the pixels in the frame. Esc closes the view without saving.
+converting doesn't apply: a crop keeps the pixels in the frame. SDR PNG
+and JPEG files, such as screenshots taken with HDR off, can be cropped
+too: their crop is an SDR image with the same pixels, such as
+`shot_crop_sdr.png`. Esc, **Cancel** or the close button closes the view
+without saving, also in full screen.
 
 ## Where each HDR format shows in HDR
 

@@ -37,6 +37,8 @@ pub struct Report<'a> {
     progress: bool,
     /// Files done and failed.
     state: Mutex<(usize, usize)>,
+    /// Files left alone on purpose ([`Self::skipped`]).
+    skipped: Mutex<usize>,
 }
 
 impl<'a> Report<'a> {
@@ -46,6 +48,7 @@ impl<'a> Report<'a> {
             total,
             progress: total > 1 && args.chatty() && std::io::stderr().is_terminal(),
             state: Mutex::new((0, 0)),
+            skipped: Mutex::new(0),
         }
     }
 
@@ -64,6 +67,32 @@ impl<'a> Report<'a> {
         if self.progress && *done < self.total {
             eprint!("{}", self.progress_line(*done));
             let _ = std::io::stderr().flush();
+        }
+    }
+
+    /// Leaves out the progress line, e.g. while a window is open for each
+    /// file.
+    pub const fn without_progress(mut self) -> Self {
+        self.progress = false;
+        self
+    }
+
+    /// Notes a file that was left alone on purpose: not a failure.
+    pub fn skipped(&self, input: &Path, why: &str) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.0 += 1;
+        *self.skipped.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        if self.args.json {
+            json_line(&json!({
+                "input": path(input),
+                "written": [],
+                "skipped": [],
+                "sdr_input": false,
+                "black": false,
+                "skipped_because": why,
+            }));
+        } else if !self.args.quiet {
+            println!("{}: {why}", input.display());
         }
     }
 
@@ -121,8 +150,14 @@ impl<'a> Report<'a> {
             .state
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
+        let skipped = self
+            .skipped
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
         if failed > 0 && !self.args.json {
             eprintln!("{failed} of {} files failed", self.total);
+        } else if skipped > 0 && self.total > 1 && self.args.chatty() {
+            eprintln!("Cropped {} of {} files", self.total - skipped, self.total);
         } else if self.total > 1 && self.args.chatty() {
             eprintln!("Converted {} files", self.total);
         }
