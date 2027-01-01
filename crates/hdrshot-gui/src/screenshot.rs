@@ -39,9 +39,10 @@ impl Hotkey {
             let mut options = options.lock().map_or_default(|o| o.clone());
             options.clipboard_only = kind == HotkeyKind::RegionCopy;
             let outcome = match kind {
-                HotkeyKind::Screenshot => {
-                    Some(hdrshot_platform::capture::take(Target::Foreground, &options))
-                }
+                HotkeyKind::Screenshot => Some(hdrshot_platform::capture::take(
+                    Target::Foreground,
+                    &options,
+                )),
                 HotkeyKind::Region | HotkeyKind::RegionCopy => crate::region::take(&options),
             };
             // Nothing to send when the user cancelled.

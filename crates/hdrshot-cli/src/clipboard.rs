@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use hdrshot_core::share::{self, CopyShot, DISCORD_LIMIT, ShotCopy, megabytes};
-use hdrshot_core::{ConvertOptions, Outputs, capture};
+use hdrshot_core::{ConvertOptions, Outputs};
+use hdrshot_platform::capture;
 
 use crate::Args;
 

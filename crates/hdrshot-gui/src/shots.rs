@@ -6,9 +6,10 @@
 
 use std::time::Duration;
 
+use hdrshot_core::share;
+use hdrshot_platform::capture;
 #[cfg(windows)]
 use hdrshot_platform::capture::HotkeyKind;
-use hdrshot_core::{capture, share};
 use screenshot::{Area, Shortcut, Taken, Target};
 
 use super::{
