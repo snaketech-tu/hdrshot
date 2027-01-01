@@ -29,6 +29,7 @@ pub mod input;
 pub mod inspect;
 pub mod jxl;
 pub mod resize;
+mod screen_white;
 pub mod share;
 pub mod ultrahdr;
 
@@ -36,6 +37,7 @@ pub use avif::{AvifOptions, write_hdr_avif};
 use color::SCRGB_WHITE_NITS;
 pub use crop::Crop;
 pub use decode::ScRgbImage;
+pub use screen_white::NAMESPACE as SCREEN_WHITE_NAMESPACE;
 
 /// Decodes a JPEG XR file. Despite its place at the crate root it reads
 /// JPEG XR only; [`input::decode`] reads every supported format.
@@ -335,7 +337,8 @@ impl HdrFormat {
 pub struct SdrOptions {
     /// HDR luminance, in nits, that becomes SDR white. Defaults to 80,
     /// scRGB 1.0, which is how Windows shows these screenshots as SDR; for
-    /// gain map photos, the photo's own SDR white ([`Self::for_image`]).
+    /// gain map photos, the photo's own SDR white, and for hdrshot's
+    /// screenshots of an HDR screen, the screen's ([`Self::for_image`]).
     pub white_nits: f32,
     /// Luminance, in nits, that maps to the SDR maximum. `None` uses the
     /// image's 99.9th percentile, so a few tiny specular pixels don't
@@ -345,12 +348,12 @@ pub struct SdrOptions {
 
 impl SdrOptions {
     /// These options for `image`: the default white becomes the image's
-    /// own SDR white if it has one. An SDR source, such as an 8-bit JPEG XR
+    /// own SDR white, or that of the screen it shows, if it has one. An SDR source, such as an 8-bit JPEG XR
     /// or the SDR PNG or JPEG of a crop, keeps its pixels as they are: the
     /// defaults pass it through unchanged, as there is nothing to tone-map.
     #[must_use]
     pub fn for_image(&self, image: &ScRgbImage) -> Self {
-        match image.sdr_white {
+        match image.sdr_white.or(image.screen_white) {
             Some(white) if self.white_nits == Self::default().white_nits => Self {
                 white_nits: white,
                 ..*self
@@ -1205,6 +1208,7 @@ mod tests {
             alpha: None,
             hdr: true,
             sdr_white: None,
+            screen_white: None,
         };
         let options = ConvertOptions::default();
         assert!(convert_image(image(0.0), &options).unwrap().black);

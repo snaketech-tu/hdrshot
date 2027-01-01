@@ -169,7 +169,8 @@ struct Args {
     hdr_peak: Option<f32>,
 
     /// HDR brightness, in nits, that becomes white in the SDR PNG. At the
-    /// default, phone photos keep their own SDR white.
+    /// default, hdrshot's screenshots use the SDR content brightness the
+    /// screen had, and phone photos keep their own SDR white.
     #[arg(long, value_name = "NITS", value_parser = nits,
           default_value_t = SdrOptions::default().white_nits)]
     sdr_white: f32,

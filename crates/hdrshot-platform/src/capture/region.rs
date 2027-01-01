@@ -267,14 +267,15 @@ pub mod imp {
 
     use super::{Pick, Showing, drag_rect, fill_preview, label_place, pick, size_label, window_at};
     use crate::capture::imp::{app_window, capture_screens, game_of, save, window_rect};
-    use crate::capture::{Area, Frame, Options, Rect, Taken, check_folder, stitch, window_area};
+    use crate::capture::{
+        Area, Frame, Options, Rect, Screen, Taken, check_folder, stitch, window_area,
+    };
+    use hdrshot_core::color::SCRGB_WHITE_NITS;
 
     /// A screen in the overlay.
     struct Part {
         /// Where it is on the desktop.
         bounds: Rect,
-        /// Whether it showed HDR.
-        hdr: bool,
         /// Its preview as is and dimmed (see `fill_preview`), until copied
         /// to the overlay.
         bright: Vec<u32>,
@@ -322,6 +323,7 @@ pub mod imp {
             .map(|(frame, monitor)| preview_part(frame, *monitor, pointer))
             .collect();
         let (frames, monitors): (Vec<Frame>, Vec<HMONITOR>) = screens.into_iter().unzip();
+        let screens: Vec<Screen> = frames.iter().map(Frame::screen).collect();
         let Some(frame) = stitch(frames) else {
             return Some(Err("No screen found".to_owned()));
         };
@@ -332,25 +334,17 @@ pub mod imp {
         let front = unsafe { GetForegroundWindow() };
         let front_game = app_window(front).map(|window| (window, game_of(Some(window))));
         let windows = shown_windows();
-        let screens: Vec<(Rect, bool)> = parts.iter().map(|p| (p.bounds, p.hdr)).collect();
         let picked = match show(&frame, parts, monitors, front) {
             Ok(picked) => picked,
             Err(e) => return Some(Err(e)),
         };
         drop(showing);
         let (part, window, area) = picked_area(picked, &frame, &windows, &screens)?;
-        let cut = part.and_then(|rect| frame.crop(rect)).map(|mut cut| {
-            // HDR when a screen it shows was.
-            let bounds = cut.bounds();
-            cut.hdr = screens
-                .iter()
-                .any(|&(screen, hdr)| hdr && screen.intersect(bounds).is_some());
-            cut
-        });
-        let (frame, area) = match cut {
+        let (mut frame, area) = match part.and_then(|rect| frame.crop(rect)) {
             Some(cut) => (cut, area),
             None => (frame, Area::Screen),
         };
+        frame.match_screens(&screens);
         let game = match front_game {
             Some((front, game)) if window == Some(front) => game,
             _ => game_of(window),
@@ -361,7 +355,9 @@ pub mod imp {
     /// One screen's overlay: its picture bright and dimmed.
     fn preview_part(frame: &Frame, monitor: HMONITOR, pointer: HMONITOR) -> Part {
         let white = if frame.hdr {
-            sdr_white(monitor).unwrap_or(DEFAULT_SDR_WHITE)
+            frame
+                .sdr_white
+                .map_or(DEFAULT_SDR_WHITE, |nits| nits / SCRGB_WHITE_NITS)
         } else {
             // Windows composes an SDR screen with white at 1.
             1.0
@@ -371,7 +367,6 @@ pub mod imp {
         fill_preview(&frame.pixels, white, &mut bright, &mut dim);
         Part {
             bounds: frame.bounds(),
-            hdr: frame.hdr,
             bright,
             dim,
             pointer: monitor == pointer,
@@ -384,7 +379,7 @@ pub mod imp {
         picked: Pick,
         frame: &Frame,
         windows: &[(HWND, Rect)],
-        screens: &[(Rect, bool)],
+        screens: &[Screen],
     ) -> Option<(Option<Rect>, Option<HWND>, Area)> {
         let (left, top) = (frame.left, frame.top);
         match picked {
@@ -408,7 +403,7 @@ pub mod imp {
                 // fills it or no window is there.
                 let screen = screens
                     .iter()
-                    .map(|&(bounds, _)| bounds)
+                    .map(|s| s.bounds)
                     .find(|r| window_at(&[((), *r)], point).is_some())
                     .unwrap_or_else(|| frame.bounds());
                 match found.and_then(|(_, rect)| window_area(rect, screen)) {

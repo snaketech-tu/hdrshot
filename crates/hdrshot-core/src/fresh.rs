@@ -17,7 +17,7 @@ use crate::decode::ScRgbImage;
 
 /// A screenshot's picture as the screen gave it: half floats, red, green,
 /// blue and alpha.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Picture {
     pub width: usize,
     pub height: usize,
@@ -25,6 +25,8 @@ pub struct Picture {
     /// Whether the screen showed HDR. An SDR screen's picture is saved as
     /// 8-bit sRGB.
     pub hdr: bool,
+    /// The screen's SDR white in nits, as the screenshot records it.
+    pub sdr_white: Option<f32>,
 }
 
 /// How many screenshots' pictures are kept: the newest. One of a 4K screen
@@ -126,6 +128,7 @@ fn to_image(picture: &Picture) -> ScRgbImage {
     };
     let mut image = ScRgbImage::new(picture.width as u32, picture.height as u32, pixels);
     image.hdr = picture.hdr;
+    image.screen_white = picture.sdr_white;
     image
 }
 
@@ -149,6 +152,7 @@ mod tests {
             height: 16,
             pixels,
             hdr: false,
+            sdr_white: None,
         };
         let bgr: Vec<u8> = picture
             .pixels
@@ -189,6 +193,7 @@ mod tests {
             height: 1,
             pixels: vec![[0x3c00, 0x4000, value, 0x3c00], [0xc000, 0, 0x3800, 0x3c00]],
             hdr: true,
+            sdr_white: Some(240.0),
         }
     }
 
@@ -204,6 +209,7 @@ mod tests {
         assert_eq!((image.width, image.height), (2, 1));
         assert_eq!(image.pixels, vec![[1.0, 2.0, 4.0], [-2.0, 0.0, 0.5]]);
         assert!(image.hdr && image.alpha.is_none() && image.sdr_white.is_none());
+        assert_eq!(image.screen_white, Some(240.0));
         // Replaced by another file of another size: read from the file.
         std::fs::write(&path, b"another file").unwrap();
         assert!(super::image(&path).is_none());

@@ -736,7 +736,8 @@ impl App {
                     ui,
                     "HDR brightness that becomes white in the SDR image. \
                      Lower makes the SDR picture brighter. At the default, 80, \
-                     phone photos keep their own SDR white.",
+                     hdrshot's screenshots use the screen's SDR content \
+                     brightness, and phone photos keep their own SDR white.",
                     // Lined up with the labels of the checkboxes around it.
                     |ui| {
                         let s = ui.spacing();

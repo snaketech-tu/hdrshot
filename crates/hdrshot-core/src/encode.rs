@@ -103,8 +103,8 @@ pub fn write_hdr_png<W: Write>(
     };
     info.bit_depth = BitDepth::Sixteen;
     info.icc_profile = Some(Cow::Owned(pq_sdr_fallback_profile(
-        sdr.white_nits,
-        sdr_peak_nits(levels, sdr),
+        transform.limited(sdr.white_nits),
+        transform.limited(sdr_peak_nits(levels, sdr)),
     )));
     let encoder = png::Encoder::with_info(out, info)?;
     let mut writer = encoder.write_header()?;
@@ -112,6 +112,13 @@ pub fn write_hdr_png<W: Write>(
     // cICP: BT.2020 primaries, PQ transfer, RGB (identity matrix), full range.
     if !png.for_discord {
         writer.write_chunk(png::chunk::ChunkType(*b"cICP"), &[9, 16, 0, 1])?;
+    }
+    // XMP with the screen's SDR white: the keyword, then no compression, no
+    // language and no translated keyword.
+    if let Some(white) = transform.screen_white(image) {
+        let mut text = b"XML:com.adobe.xmp\0\0\0\0\0".to_vec();
+        text.extend(crate::screen_white::xmp(Some(white)).as_bytes());
+        writer.write_chunk(png::chunk::iTXt, &text)?;
     }
     // sBIT: the samples carry only this many significant bits.
     if bits < 16 {
@@ -217,6 +224,17 @@ impl HdrTransform {
             }
             _ => 1.0,
         }
+    }
+
+    /// What a white of `nits` has in the output: less if the roll-off dims
+    /// it.
+    pub fn limited(&self, nits: f32) -> f32 {
+        nits * self.scale([nits / SCRGB_WHITE_NITS; 3])
+    }
+
+    /// The nits of the screen's SDR white in the output.
+    pub fn screen_white(&self, image: &ScRgbImage) -> Option<f32> {
+        image.screen_white.map(|white| self.limited(white))
     }
 
     /// Metadata for the output, from each output pixel's brightest channel.

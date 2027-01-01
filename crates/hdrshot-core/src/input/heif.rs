@@ -84,7 +84,7 @@ pub(super) fn decode(bytes: &[u8], options: InputOptions) -> Result<ScRgbImage> 
     if !matches!(&kind, GainMapKind::Iso(iso) if !iso.base_is_sdr()) {
         super::gainmap::apply(&mut pixels, width, height, &map, &kind);
     }
-    let white = options.gain_map_white(false);
+    let white = options.gain_map_white(None);
     let mut image = to_scrgb(
         width,
         height,

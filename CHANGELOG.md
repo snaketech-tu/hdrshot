@@ -13,6 +13,20 @@
   `capture::lexical` is now `hdrshot_core::lexical`, and
   `capture::fresh` is now `hdrshot_core::fresh`.
 
+### Fixed
+
+- SDR pictures of screenshots taken with HDR on are no longer too bright
+  (#113). Windows shows the desktop brighter than 80 nits in HDR, as
+  **SDR content brightness** in its display settings says, but hdrshot
+  took 80 nits as white. Screenshots now record that brightness, and it
+  becomes white in the SDR picture, so the desktop comes out in its own
+  colors, also from HDR PNG, AVIF, JPEG XL and Ultra HDR files made from
+  the screenshot. HDR games come out darker than before in SDR when the
+  setting is above 80 nits. Screenshots taken before this version don't
+  say how bright the desktop was: set **SDR white** to fix one.
+- Screenshots across an SDR and an HDR screen no longer show the desktop
+  darker on the SDR screen's part.
+
 ## [2.11.0] - 2026-12-26
 
 ### Added
