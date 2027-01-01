@@ -25,30 +25,34 @@ new file in the watch folder.
   is behind it, after the window gets out of the way, and **Take an HDR
   screenshot** in the tray icon's menu takes the whole screen the mouse
   pointer is on (or all screens with **All screens**).
-  You can also pick another shortcut (Ctrl+PrtScn, Shift+PrtScn or
-  Ctrl+Alt+PrtScn) or turn it off. Ctrl+Alt+PrtScn is the region
-  shortcut's default, so taking it for this one means choosing another
-  region shortcut. (If you had it here in 2.4.0, the region shortcut
-  starts as Ctrl+Shift+PrtScn.)
-- **Controller.** **Controller** under **Screenshots** in Settings shows
-  the buttons that take a screenshot on a game controller: **View + RB**
-  by default. **Change** learns new ones: hold two or three buttons
-  together and let go. **Turn off** turns it off. It works with Xbox
-  controllers and most others made for PC; PlayStation controllers work
-  through Steam Input or similar tools. The Xbox button can't be used, as
-  Windows keeps it for Game Bar.
-- **Wait.** **Wait** under **Screenshots** in Settings waits 1, 3, 5 or
-  10 seconds after a shortcut, the controller, the camera button or the
-  tray menu before taking the screenshot, for example to open a menu in
-  the game first.
+  Under **Settings > Screenshots**, each keyboard shortcut has presets
+  and an **Off** option. To use other keys, choose **Record** and press
+  the combination within 10 seconds. Escape cancels. Choose different
+  keys for each action.
+- **Controller.** Xbox and PlayStation controllers work directly. The
+  default is **View + RB** on Xbox or **Create + R1** on PlayStation.
+  Choose **Change**, hold two or three buttons together and let go.
+  **Turn off** disables the shortcut. Windows reserves the Xbox button
+  for Game Bar. A DualSense Edge on Bluetooth sends longer reports once
+  **Change** was used, until it is turned off; see
+  [PlayStation controllers](cli.md#playstation-controllers).
+- **Wait.** Pick a preset or enter a delay from 0 to 60,000 milliseconds,
+  for example to open a menu before capture.
 - **Region.** A second shortcut, **Ctrl+Alt+PrtScn** by default, freezes
   all screens. Drag a box around the part you want to save just that part
   in HDR, also across two screens, or click a window to save that window,
   or the desktop to save that screen.
   Escape or a right click cancels. **Take a region screenshot** in the tray
-  icon's menu does the same. **Region shortcut** under **Screenshots** in
-  Settings changes it or turns it off; it can't be the same as the
-  screenshot shortcut.
+  icon's menu does the same. **Pick on the live screen** keeps the
+  screen moving and captures it right after you finish selecting. Leave
+  this off for games in exclusive full screen, which may minimize.
+- **Copy a region without saving.** Choose this in the tray menu or set
+  **Copy region** in Settings (off by default). This puts a temporary PNG
+  file on the clipboard without adding a screenshot to your folder or
+  gallery. It uses the screenshot output's HDR or SDR choice and the
+  **Copy gives** setting. For Discord, choose the smaller copy option to
+  reduce large files automatically. Otherwise the app copies the full
+  file and warns when it exceeds 10 MB.
 - **Where they go.** Screenshots are saved in `Pictures\hdrshot`, in a
   folder per game (**Save in a folder per game**, on by default), named
   after the game and the time. **Save in a folder per month** adds a
@@ -94,8 +98,10 @@ new file in the watch folder.
   image, theirs isn't copied over it. A notification
   confirms each capture: in the window when it is in front, otherwise as a
   Windows notification from the tray icon. Without the tray icon, the
-  taskbar button flashes instead. **Shutter sound** plays a soft click;
-  it is off by default.
+  taskbar button flashes instead. **Shutter sound** is off by default.
+  Turn it on to hear a click after each capture. **Choose WAV** selects
+  another sound, **Play** previews it and **Built-in click** restores
+  the default. If the file cannot be used, hdrshot plays the click.
 - **HDR off.** When HDR is off on the screen the game is on, Windows only
   has an SDR picture to give, and the app says the screenshot is SDR. It
   is saved as what it is, an SDR image named `_sdr` instead of `_hdr`. Turn on HDR in Windows' display settings to get

@@ -2,8 +2,28 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Copy a region** without saving it: a third shortcut, off at first, puts
+  the part of the screen you pick on the clipboard and nothing in the
+  screenshot folder (`--region-copy-shortcut`, and `--clipboard-only` with
+  `--capture --area region`).
+- Shortcuts can be almost any keys, not only four with PrtScn: press the
+  ones you want in the app, or name them on the command line, such as
+  `--screenshot-shortcut ctrl-alt-f9`.
+- PlayStation controllers take screenshots without Steam Input: DualShock 4,
+  DualSense and DualSense Edge, by cable or Bluetooth, including the PS and
+  touchpad buttons and the Edge's Fn buttons and paddles.
+- **Live region**: pick a region while the screen goes on instead of on a
+  frozen picture (`--live-region`).
+- The wait before a screenshot can be set in milliseconds in the app, as
+  `--delay` already could with fractions of a second.
+- The shutter sound can be a WAV file of your own (`--shutter-sound-file`).
+
 ### Fixed
 
+- `hdrshot --capture` moves the screenshot's JPEG XR file to the Recycle Bin
+  once converted again, instead of leaving it and exiting with code 1.
 - SDR pictures of screenshots taken with HDR on are no longer too bright
   (#113). Windows shows the desktop brighter than 80 nits in HDR, as
   **SDR content brightness** in its display settings says, but hdrshot

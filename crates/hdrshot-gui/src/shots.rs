@@ -6,6 +6,9 @@
 
 use std::time::Duration;
 
+#[cfg(windows)]
+use hdrshot_core::capture::HotkeyKind;
+use hdrshot_core::{capture, share};
 use screenshot::{Area, Shortcut, Taken, Target};
 
 use super::{
@@ -33,27 +36,32 @@ const PASTE_TOAST_SECONDS: f64 = 7.0;
 
 /// The screenshot state the app keeps.
 pub(crate) struct Shots {
-    #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
-    hotkey: Option<screenshot::Hotkey>,
-    /// The shortcut last registered or tried, `None` before the first try.
-    #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
-    registered: Option<Shortcut>,
-    /// Why the shortcut couldn't be registered.
-    pub(crate) error: Option<String>,
-    /// The same for the region shortcut, registered for the region and
-    /// screenshot shortcuts last tried.
-    #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
-    region_hotkey: Option<screenshot::Hotkey>,
-    #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
-    region_registered: Option<(Shortcut, Shortcut)>,
-    pub(crate) region_error: Option<String>,
+    /// The keyboard shortcuts, in the order of [`KEY_LABELS`].
+    #[cfg(windows)]
+    hotkeys: [Option<screenshot::Hotkey>; 3],
+    /// The keys last registered or tried, `None` before the first try.
+    #[cfg(windows)]
+    registered: Option<[Shortcut; 3]>,
+    /// Why each shortcut couldn't be registered.
+    errors: [Option<String>; 3],
+    /// Learning new keys for one of them, on the Settings page.
+    keys: Option<(usize, screenshot::Recording<Result<Shortcut, String>>)>,
+    /// Why the keys last pressed for each can't be used.
+    key_notes: [Option<String>; 3],
+    /// What to say about regions that were only copied, from the threads
+    /// that copy them.
+    copies: (Sender<Note>, Receiver<Note>),
+    /// The user's sound file last loaded or tried.
+    loaded_sound: Option<PathBuf>,
+    /// Why it can't be used.
+    sound_error: Option<String>,
     /// The controller shortcut's listener, for the buttons last started.
     #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
     controller: Option<screenshot::Controller>,
     #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
     controller_started: Option<screenshot::Buttons>,
     /// Learning new buttons for it, on the Settings page.
-    recording: Option<screenshot::Recording>,
+    recording: Option<screenshot::Recording<screenshot::Buttons>>,
     /// What recording last said, such as that no buttons were pressed.
     record_note: Option<String>,
     /// Where and how the shortcut saves, shared with its thread.
@@ -124,12 +132,16 @@ impl LastShot {
 impl Default for Shots {
     fn default() -> Self {
         Self {
-            hotkey: None,
+            #[cfg(windows)]
+            hotkeys: Default::default(),
+            #[cfg(windows)]
             registered: None,
-            error: None,
-            region_hotkey: None,
-            region_registered: None,
-            region_error: None,
+            errors: Default::default(),
+            keys: None,
+            key_notes: Default::default(),
+            copies: channel(),
+            loaded_sound: None,
+            sound_error: None,
             controller: None,
             controller_started: None,
             recording: None,
@@ -147,7 +159,43 @@ impl Default for Shots {
     }
 }
 
+/// The keyboard shortcuts as the Settings page calls them.
+const KEY_LABELS: [&str; 3] = ["Shortcut", "Region shortcut", "Copy region"];
+/// Why the shortcut at `index` of `keys` can't be used next to those
+/// before it, which keep their keys.
+#[cfg(any(windows, test))]
+fn conflict(keys: &[Shortcut; 3], index: usize) -> Option<String> {
+    let key = keys[index];
+    if key.is_off() {
+        return None;
+    }
+    let other = keys[..index].iter().position(|k| *k == key)?;
+    Some(format!(
+        "{key} is already used by {}. Choose different keys.",
+        KEY_LABELS[other]
+    ))
+}
+
 impl App {
+    fn shortcuts_mut(&mut self) -> [&mut Shortcut; 3] {
+        let s = &mut self.settings;
+        [
+            &mut s.screenshot_shortcut,
+            &mut s.region_shortcut,
+            &mut s.region_copy_shortcut,
+        ]
+    }
+
+    fn sync_sound(&mut self) {
+        let path = &self.settings.shutter_sound_file;
+        if &self.shots.loaded_sound != path {
+            self.shots.sound_error = sound::set_file(path.as_deref())
+                .err()
+                .map(|e| format!("{e}. Using the built-in click."));
+            self.shots.loaded_sound.clone_from(path);
+        }
+    }
+
     /// Where screenshots are saved.
     pub(crate) fn screenshot_dir(&self) -> Option<PathBuf> {
         self.settings
@@ -220,17 +268,19 @@ impl App {
         &mut self.shots.captured
     }
 
-    /// Where and how screenshots are saved, from the settings; `None`
-    /// without a folder.
-    pub(crate) fn screenshot_options(&self) -> Option<screenshot::Options> {
-        Some(screenshot::Options {
-            folder: self.screenshot_dir()?,
+    /// An empty folder allows clipboard-only shots. Core checks it before saving.
+    pub(crate) fn screenshot_options(&self) -> screenshot::Options {
+        screenshot::Options {
+            folder: self.screenshot_dir().unwrap_or_default(),
             area: self.settings.screenshot_area,
             game_folders: self.settings.screenshot_game_folders,
             month_folders: self.settings.screenshot_month_folders,
             keep_originals: self.settings.keep_originals,
-            delay: Duration::from_secs(self.settings.screenshot_delay.min(60).into()),
-        })
+            delay: Duration::try_from_secs_f64(self.settings.screenshot_delay.clamp(0.0, 60.0))
+                .unwrap_or_default(),
+            live_region: self.settings.live_region,
+            clipboard_only: false,
+        }
     }
 
     /// Registers the shortcut to match the settings and converts the
@@ -239,12 +289,27 @@ impl App {
         if !screenshot::SUPPORTED {
             return;
         }
+        if !self.settings_shown() {
+            self.shots.keys = None;
+            self.shots.recording = None;
+        }
+        self.receive_recording();
+        self.sync_sound();
         #[cfg(windows)]
         self.sync_shortcuts(ctx);
-        self.receive_recording();
+        while let Ok(note) = self.shots.copies.1.try_recv() {
+            self.screenshot_note(note, !self.in_tray() && ctx.input(|i| i.focused), ctx);
+        }
         sound::set_shutter(self.settings.shutter_sound);
         let taken: Vec<_> = self.shots.taken.1.try_iter().collect();
         for outcome in taken {
+            let outcome = match outcome {
+                Ok(shot) if shot.clipboard_only => {
+                    self.copy_region(shot, ctx.clone());
+                    continue;
+                }
+                other => other,
+            };
             // The window comes back after the camera button's screenshot.
             let restored = std::mem::take(&mut self.shots.restore);
             if restored {
@@ -273,40 +338,48 @@ impl App {
     /// match the settings.
     #[cfg(windows)]
     fn sync_shortcuts(&mut self, ctx: &egui::Context) {
-        if let (Ok(mut options), Some(wanted)) =
-            (self.shots.options.lock(), self.screenshot_options())
+        let wanted = self.screenshot_options();
+        if let Ok(mut options) = self.shots.options.lock()
             && *options != wanted
         {
             *options = wanted;
         }
-        let region = (
-            self.settings.region_shortcut,
-            self.settings.screenshot_shortcut,
-        );
-        let region_changed = self.shots.region_registered != Some(region);
-        // First, as it may hold the keys the other shortcut now takes.
-        if region_changed {
-            self.shots.region_hotkey = None;
-        }
-        let wanted = self.settings.screenshot_shortcut;
-        if self.shots.registered != Some(wanted) {
-            self.shots.hotkey = None;
-            self.shots.error = None;
-            self.shots.registered = Some(wanted);
-            if wanted != Shortcut::Off {
+        let keys = self.shortcuts_mut().map(|key| *key);
+        if self.shots.registered != Some(keys) {
+            let before = self.shots.registered.replace(keys);
+            let errors = [0, 1, 2].map(|i| conflict(&keys, i));
+            // Only those that changed, as one waiting to take a screenshot
+            // takes that long to stop. All of them before registering any,
+            // so that one can take the keys of another.
+            for i in 0..3 {
+                if before.is_none_or(|before| before[i] != keys[i]) || errors[i].is_some() {
+                    self.shots.hotkeys[i] = None;
+                }
+            }
+            self.shots.errors = errors;
+            let kinds = [
+                HotkeyKind::Screenshot,
+                HotkeyKind::Region,
+                HotkeyKind::RegionCopy,
+            ];
+            for (i, kind) in kinds.into_iter().enumerate() {
+                if keys[i].is_off()
+                    || self.shots.errors[i].is_some()
+                    || self.shots.hotkeys[i].is_some()
+                {
+                    continue;
+                }
                 match screenshot::Hotkey::register(
-                    wanted,
+                    keys[i],
+                    kind,
                     self.shots.options.clone(),
                     self.shots.taken.0.clone(),
                     ctx.clone(),
                 ) {
-                    Ok(hotkey) => self.shots.hotkey = Some(hotkey),
-                    Err(e) => self.shots.error = Some(e),
+                    Ok(hotkey) => self.shots.hotkeys[i] = Some(hotkey),
+                    Err(e) => self.shots.errors[i] = Some(e),
                 }
             }
-        }
-        if region_changed {
-            self.register_region(region, ctx);
         }
         // Not while learning new buttons, which would take one.
         let buttons = if self.shots.recording.is_some() {
@@ -329,23 +402,36 @@ impl App {
         }
     }
 
-    /// Takes the controller buttons just recorded, or says none came.
+    /// Applies completed keyboard and controller recordings.
     fn receive_recording(&mut self) {
-        let Some(done) = self
-            .shots
-            .recording
-            .as_ref()
-            .and_then(screenshot::Recording::done)
-        else {
+        if let Some((index, recording)) = &self.shots.keys
+            && let Ok(result) = recording.done()
+        {
+            let index = *index;
+            self.shots.keys = None;
+            self.shots.key_notes[index] = match result {
+                Some(Ok(key)) => {
+                    *self.shortcuts_mut()[index] = key;
+                    None
+                }
+                Some(Err(e)) => Some(e),
+                // Cancelled, or nothing pressed: the keys stay as they were.
+                None => None,
+            };
+        }
+        let Some(recording) = &self.shots.recording else {
+            return;
+        };
+        let Ok(done) = recording.done() else {
             return;
         };
         self.shots.recording = None;
         match done {
-            screenshot::Recorded::Buttons(buttons) => {
+            Some(buttons) => {
                 self.settings.controller_shortcut = buttons;
                 self.shots.record_note = None;
             }
-            screenshot::Recorded::TimedOut => {
+            None => {
                 self.shots.record_note = Some(format!(
                     "No buttons came in time. Check that the controller is connected, \
                      then hold {} or {} buttons together and let go.",
@@ -395,39 +481,39 @@ impl App {
         }
     }
 
-    /// Registers the region shortcut, unless it is off or the same as the
-    /// screenshot shortcut, which then keeps the keys.
-    #[cfg(windows)]
-    fn register_region(&mut self, wanted: (Shortcut, Shortcut), ctx: &egui::Context) {
-        self.shots.region_registered = Some(wanted);
-        self.shots.region_error = None;
-        let (region, main) = wanted;
-        if region == Shortcut::Off {
-            return;
-        }
-        if region == main {
-            self.shots.region_error =
-                Some("Same as the screenshot shortcut. Choose another one.".to_owned());
-            return;
-        }
-        match screenshot::Hotkey::register_region(
-            region,
-            self.shots.options.clone(),
-            self.shots.taken.0.clone(),
-            ctx.clone(),
-        ) {
-            Ok(hotkey) => self.shots.region_hotkey = Some(hotkey),
-            Err(e) => self.shots.region_error = Some(e),
-        }
+    /// Converts and copies a region that is not saved, on a thread of its
+    /// own, which then says how it went.
+    fn copy_region(&self, shot: screenshot::Shot, ctx: egui::Context) {
+        let options = self.shot_options();
+        let copy = share::CopyShot {
+            hdr: options.output.hdr().is_some(),
+            for_discord: self.settings.copy_kind == CopyKind::Discord,
+            small: self.settings.over_limit == OverLimit::Smaller,
+        };
+        let clipboard = self.clipboard.clone();
+        let tx = self.shots.copies.0.clone();
+        std::thread::spawn(move || {
+            let result = share::copy_shot(&shot.path, &options, copy)
+                .map_err(|e| e.to_string())
+                .and_then(|image| {
+                    super::convert::set_file(&clipboard, image.file.clone())?;
+                    Ok(image)
+                });
+            if tx.send(copy_note(result, shot.hdr)).is_ok() {
+                ctx.request_repaint();
+            }
+        });
     }
 
     /// Lets the user drag a box on the screen with the pointer, once the
-    /// tray menu has closed, and saves that part.
-    pub(crate) fn region_from_tray(&mut self, ctx: &egui::Context) {
-        let Some(options) = self.screenshot_options() else {
-            self.show_toast("Choose a folder for screenshots in Settings".into(), ctx);
+    /// tray menu has closed, and saves that part, or only copies it.
+    pub(crate) fn region_from_tray(&mut self, clipboard_only: bool, ctx: &egui::Context) {
+        let mut options = self.screenshot_options();
+        options.clipboard_only = clipboard_only;
+        if let Err(e) = capture::check_folder(&options) {
+            self.show_toast(e, ctx);
             return;
-        };
+        }
         region::take_later(
             Duration::from_millis(300),
             options,
@@ -543,10 +629,11 @@ impl App {
 
     /// Starts taking a screenshot; `false` if there's no folder for it.
     fn take_screenshot(&mut self, delay: Duration, target: Target, ctx: &egui::Context) -> bool {
-        let Some(options) = self.screenshot_options() else {
+        let options = self.screenshot_options();
+        if options.folder.as_os_str().is_empty() {
             self.show_toast("Choose a folder for screenshots in Settings".into(), ctx);
             return false;
-        };
+        }
         screenshot::take_later(
             delay,
             target,
@@ -558,10 +645,10 @@ impl App {
     }
 
     /// The shortcut's name for messages, if one is on.
-    pub(crate) fn shortcut_name(&self) -> Option<&'static str> {
+    pub(crate) fn shortcut_name(&self) -> Option<String> {
         let shortcut = self.settings.screenshot_shortcut;
-        (screenshot::SUPPORTED && shortcut != Shortcut::Off && self.shots.error.is_none())
-            .then(|| shortcut.label())
+        (screenshot::SUPPORTED && shortcut != Shortcut::OFF && self.shots.errors[0].is_none())
+            .then(|| shortcut.to_string())
     }
 
     /// The camera button in the header: takes a screenshot of what's
@@ -676,35 +763,23 @@ impl App {
         );
         ui.add_space(6.0);
         settings_grid(ui, "screenshots", |ui| {
-            theme::row_label(ui, "Shortcut");
-            ui.vertical(|ui| {
-                let shortcut = &mut self.settings.screenshot_shortcut;
-                theme::dropdown(ui, "screenshot shortcut", shortcut, Shortcut::ALL, |s| {
-                    s.label().to_owned()
-                });
-                if let Some(error) = &self.shots.error {
-                    ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
-                }
-            });
-            ui.end_row();
-
-            theme::row_label(ui, "Region shortcut");
-            ui.vertical(|ui| {
-                let shortcut = &mut self.settings.region_shortcut;
-                theme::explained(
-                    ui,
-                    "Freezes the screen with the mouse pointer: drag a box to save that \
-                     part, or click a window to save it. Escape cancels.",
-                    |ui| {
-                        theme::dropdown(ui, "region shortcut", shortcut, Shortcut::ALL, |s| {
-                            s.label().to_owned()
-                        })
-                    },
-                );
-                if let Some(error) = &self.shots.region_error {
-                    ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
-                }
-            });
+            for (i, label) in KEY_LABELS.iter().enumerate() {
+                theme::row_label(ui, label);
+                self.keyboard_row(ui, i);
+                ui.end_row();
+            }
+            theme::row_label(ui, "Region");
+            theme::explained(
+                ui,
+                "The screen keeps moving while you pick. The screenshot is taken right after you finish picking. Games in exclusive full screen can minimize, so leave this off for those games.",
+                |ui| {
+                    theme::checkbox(
+                        ui,
+                        &mut self.settings.live_region,
+                        "Pick on the live screen",
+                    )
+                },
+            );
             ui.end_row();
 
             theme::row_label(ui, "Controller");
@@ -729,24 +804,138 @@ impl App {
 
             theme::row_label(ui, "Wait");
             let delay = &mut self.settings.screenshot_delay;
-            let delay_label = |s: u8| match s {
-                0 => "No wait".to_owned(),
-                s => format!("{s} seconds"),
-            };
             theme::explained(
                 ui,
-                "Wait this long after a shortcut, the controller, the camera button or \
-                 the tray menu before taking the screenshot, e.g. to open a menu in the \
-                 game first",
-                |ui| theme::dropdown(ui, "screenshot delay", delay, DELAYS, delay_label),
+                "Wait before capture, for example to open a menu. Pick a preset or enter up to 60000 milliseconds.",
+                |ui| {
+                    theme::dropdown(ui, "screenshot delay", delay, DELAYS, |s| {
+                        if s == 0.0 {
+                            "No wait".into()
+                        } else {
+                            format!("{s} s")
+                        }
+                    });
+                    let mut ms = (*delay * 1000.0).round();
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut ms)
+                                .range(0.0..=60000.0)
+                                .fixed_decimals(0)
+                                .suffix(" ms"),
+                        )
+                        .changed()
+                    {
+                        *delay = ms.round() / 1000.0;
+                    }
+                },
             );
             ui.end_row();
-
             theme::row_label(ui, "Sound");
-            theme::explained(ui, "Play a soft click when a screenshot is taken", |ui| {
-                theme::checkbox(ui, &mut self.settings.shutter_sound, "Shutter sound")
-            });
+            self.sound_row(ui);
             ui.end_row();
+        });
+    }
+
+    fn sound_row(&mut self, ui: &mut egui::Ui) {
+        ui.vertical(|ui| {
+            theme::explained(
+                ui,
+                "Play a click or a WAV file when a screenshot is taken.",
+                |ui| {
+                    theme::checkbox(ui, &mut self.settings.shutter_sound, "Shutter sound");
+                },
+            );
+            if self.settings.shutter_sound {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Choose WAV").clicked()
+                        && let Some(path) = rfd::FileDialog::new()
+                            .add_filter("WAV", &["wav"])
+                            .pick_file()
+                    {
+                        self.settings.shutter_sound_file = Some(path);
+                        self.shots.loaded_sound = None;
+                        self.sync_sound();
+                    }
+                    if self.settings.shutter_sound_file.is_some()
+                        && ui.button("Built-in click").clicked()
+                    {
+                        self.settings.shutter_sound_file = None;
+                        self.sync_sound();
+                    }
+                    if ui.button("Play").clicked() {
+                        sound::play();
+                    }
+                });
+            }
+            if self.settings.shutter_sound
+                && let Some(path) = &self.settings.shutter_sound_file
+            {
+                ui.add(
+                    egui::Label::new(path.file_name().unwrap_or_default().to_string_lossy())
+                        .truncate(),
+                );
+            }
+            if let Some(error) = &self.shots.sound_error {
+                ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
+            }
+        });
+    }
+
+    fn keyboard_row(&mut self, ui: &mut egui::Ui, i: usize) {
+        let help = [
+            "Save a screenshot. Choose a preset or press Record, then press the keys together within 10 seconds. Escape cancels.",
+            "Drag a box or click a window to save it. Escape cancels.",
+            "Drag a box or click a window to copy a PNG without saving a screenshot. Uses the copy settings. Escape cancels.",
+        ];
+        ui.vertical(|ui| {
+            if self
+                .shots
+                .keys
+                .as_ref()
+                .is_some_and(|(index, _)| *index == i)
+            {
+                ui.horizontal(|ui| {
+                    ui.label("Press keys within 10 seconds...");
+                    if ui.button("Cancel").clicked() {
+                        self.shots.keys = None;
+                    }
+                });
+                return;
+            }
+            theme::explained(ui, help[i], |ui| {
+                let mut key = *self.shortcuts_mut()[i];
+                let mut record = false;
+                egui::ComboBox::from_id_salt(KEY_LABELS[i])
+                    .selected_text(key.to_string())
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .add_enabled(self.shots.keys.is_none(), egui::Button::new("Record"))
+                            .clicked()
+                        {
+                            record = true;
+                            ui.close();
+                        }
+                        for choice in Shortcut::PRESETS.into_iter().chain([Shortcut::OFF]) {
+                            ui.selectable_value(&mut key, choice, choice.to_string());
+                        }
+                    });
+                if key != *self.shortcuts_mut()[i] || record {
+                    self.shots.key_notes[i] = None;
+                    *self.shortcuts_mut()[i] = key;
+                }
+                if record {
+                    self.shots.keys = Some((
+                        i,
+                        screenshot::Recording::start(ui.ctx().clone(), capture::shortcut::record),
+                    ));
+                }
+            });
+            if let Some(error) = self.shots.key_notes[i]
+                .as_ref()
+                .or(self.shots.errors[i].as_ref())
+            {
+                ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
+            }
         });
     }
 
@@ -903,14 +1092,13 @@ impl App {
 }
 
 /// The waits offered before a screenshot, in seconds.
-const DELAYS: [u8; 5] = [0, 1, 3, 5, 10];
+const DELAYS: [f64; 5] = [0.0, 1.0, 3.0, 5.0, 10.0];
 
 impl App {
     /// The controller shortcut, and a button that learns new buttons.
     fn controller_row(&mut self, ui: &mut egui::Ui) {
         ui.vertical(|ui| {
-            ui.horizontal(|ui| {
-                let buttons = self.settings.controller_shortcut;
+            let buttons = self.settings.controller_shortcut;
                 if self.shots.recording.is_some() {
                     ui.label(RichText::new("Press the buttons on your controller…").strong());
                     if ui.button("Cancel").clicked() {
@@ -921,19 +1109,16 @@ impl App {
                 let label = if buttons.is_off() {
                     "Off".to_owned()
                 } else {
-                    buttons.to_string().replace('+', " + ")
+                    format!("{buttons} / {}", buttons.playstation_name())
                 };
-                ui.label(label);
-                if ui
-                    .button("Change")
-                    .on_hover_text(
-                        "Then hold two or three buttons on the controller together and \
-                         let go, such as View and RB",
-                    )
-                    .clicked()
-                {
+                theme::explained(ui, "Hold two or three controller buttons together and let go. Xbox and PlayStation controllers work directly. Windows reserves the Xbox button for Game Bar.", |ui| ui.label(label));
+            ui.horizontal(|ui| {
+                if ui.button("Change").clicked() {
                     self.shots.record_note = None;
-                    self.shots.recording = Some(screenshot::Recording::start(ui.ctx().clone()));
+                    self.shots.recording = Some(screenshot::Recording::start(
+                        ui.ctx().clone(),
+                        capture::controller::record,
+                    ));
                 }
                 if !buttons.is_off() && ui.button("Turn off").clicked() {
                     self.settings.controller_shortcut = screenshot::Buttons::OFF;
@@ -945,14 +1130,39 @@ impl App {
             if let Some(note) = &self.shots.record_note {
                 ui.label(RichText::new(note).color(ui.visuals().warn_fg_color));
             }
-            ui.label(
-                RichText::new(
-                    "Xbox controllers and most others for PC. The Xbox button is kept by \
-                     Windows for Game Bar.",
-                )
-                .weak(),
-            );
         });
+    }
+}
+
+/// What to say about a region that was only copied.
+fn copy_note(result: Result<share::ShotCopy, String>, screen_hdr: bool) -> Note {
+    let image = match result {
+        Ok(image) => image,
+        Err(e) => {
+            return Note {
+                title: "Region not copied".into(),
+                toast: format!("Region not copied: {e}"),
+                text: e,
+                warning: true,
+            };
+        }
+    };
+    let title = "Copied region to the clipboard".to_owned();
+    let kind = if image.hdr { "HDR" } else { "SDR" };
+    let size = if image.smaller { "Smaller " } else { "" };
+    let mut text = format!("{size}{kind} PNG, {} x {}.", image.width, image.height);
+    let over = image.bytes > share::DISCORD_LIMIT;
+    if over {
+        text.push_str(" Over Discord's 10 MB limit.");
+    }
+    if !screen_hdr {
+        text.push_str(" HDR is off on this screen. Turn on HDR in Windows display settings for an HDR screenshot.");
+    }
+    Note {
+        toast: format!("{title}. {text}"),
+        title,
+        text,
+        warning: over || !screen_hdr,
     }
 }
 
@@ -982,10 +1192,9 @@ fn files_note(results: &[(PathBuf, Outputs)]) -> (String, bool) {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             let kind = output_kind(path, hdr);
             match std::fs::metadata(path) {
-                Ok(meta) => lines.push(format!(
-                    "{name} ({kind}, {})",
-                    hdrshot_core::share::megabytes(meta.len())
-                )),
+                Ok(meta) => {
+                    lines.push(format!("{name} ({kind}, {})", share::megabytes(meta.len())));
+                }
                 Err(_) => lines.push(format!("{name} ({kind})")),
             }
         }
@@ -1067,12 +1276,49 @@ use hdrshot_core::capture::{Folder, lexical};
 mod tests {
     use super::*;
 
+    #[test]
+    fn shortcut_conflicts_keep_the_first_action() {
+        let key = Shortcut::CTRL_PRTSCN;
+        let off = Shortcut::OFF;
+        assert!(conflict(&[off; 3], 2).is_none());
+        assert!(conflict(&[key; 3], 0).is_none());
+        assert!(conflict(&[key; 3], 1).unwrap().contains("Shortcut"));
+        assert!(conflict(&[key, off, key], 2).unwrap().contains("Shortcut"));
+        assert!(
+            conflict(&[off, key, key], 2)
+                .unwrap()
+                .contains("Region shortcut")
+        );
+    }
+
+    #[test]
+    fn region_copy_reports_the_result() {
+        let image = |bytes| {
+            Ok(share::ShotCopy {
+                file: PathBuf::new(),
+                hdr: true,
+                width: 800,
+                height: 600,
+                bytes,
+                smaller: false,
+            })
+        };
+        let note = copy_note(image(share::DISCORD_LIMIT), true);
+        assert!(note.toast.contains("Copied") && !note.toast.contains("Saved"));
+        assert!(!note.warning);
+        let note = copy_note(image(share::DISCORD_LIMIT + 1), false);
+        assert!(note.warning && note.text.contains("10 MB") && note.toast.contains("HDR is off"));
+        let failed = copy_note(Err("Clipboard busy".into()), true);
+        assert!(failed.warning && failed.toast.contains("Clipboard busy"));
+    }
+
     fn shot(game: &str, hdr: bool) -> screenshot::Shot {
         screenshot::Shot {
             path: PathBuf::from("shots").join(game).join("shot.jxr"),
             game: game.to_owned(),
             hdr,
             area: Area::Window,
+            clipboard_only: false,
         }
     }
 

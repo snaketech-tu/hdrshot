@@ -27,37 +27,25 @@ impl Hotkey {
     #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
     pub(crate) fn register(
         shortcut: Shortcut,
+        kind: HotkeyKind,
         options: Arc<Mutex<Options>>,
         taken: std::sync::mpsc::Sender<Taken>,
         ctx: egui::Context,
     ) -> Result<Self, String> {
-        CoreHotkey::register(shortcut, HotkeyKind::Screenshot, move || {
-            // It would capture the overlay, dimmed.
+        CoreHotkey::register(shortcut, kind, move || {
             if crate::region::showing() {
                 return;
             }
-            let options = options.lock().map_or_default(|o| o.clone());
-            let outcome = hdrshot_core::capture::take(Target::Foreground, &options);
-            if taken.send(outcome).is_ok() {
-                ctx.request_repaint();
-            }
-        })
-        .map(|hotkey| Self { _hotkey: hotkey })
-    }
-
-    /// Registers `shortcut` for region screenshots: each press freezes the
-    /// screen for the user to drag a box on (see `region`).
-    #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
-    pub(crate) fn register_region(
-        shortcut: Shortcut,
-        options: Arc<Mutex<Options>>,
-        taken: std::sync::mpsc::Sender<Taken>,
-        ctx: egui::Context,
-    ) -> Result<Self, String> {
-        CoreHotkey::register(shortcut, HotkeyKind::Region, move || {
-            let options = options.lock().map_or_default(|o| o.clone());
+            let mut options = options.lock().map_or_default(|o| o.clone());
+            options.clipboard_only = kind == HotkeyKind::RegionCopy;
+            let outcome = match kind {
+                HotkeyKind::Screenshot => {
+                    Some(hdrshot_core::capture::take(Target::Foreground, &options))
+                }
+                HotkeyKind::Region | HotkeyKind::RegionCopy => crate::region::take(&options),
+            };
             // Nothing to send when the user cancelled.
-            if let Some(outcome) = crate::region::take(&options)
+            if let Some(outcome) = outcome
                 && taken.send(outcome).is_ok()
             {
                 ctx.request_repaint();
@@ -98,30 +86,25 @@ impl Controller {
     }
 }
 
-/// Learns a controller shortcut on a thread of its own: the buttons the
-/// user presses together next. Dropping it stops listening.
-pub(crate) struct Recording {
+/// Listens on a worker until input arrives, the timeout expires or the row cancels.
+pub(crate) struct Recording<T> {
     cancel: Arc<std::sync::atomic::AtomicBool>,
-    result: std::sync::mpsc::Receiver<Option<Buttons>>,
-}
-
-/// The outcome of a [`Recording`].
-pub(crate) enum Recorded {
-    Buttons(Buttons),
-    /// No buttons were pressed in time.
-    TimedOut,
+    result: std::sync::mpsc::Receiver<Option<T>>,
 }
 
 /// How long recording waits for the buttons.
 const RECORD_FOR: Duration = Duration::from_secs(10);
 
-impl Recording {
-    pub(crate) fn start(ctx: egui::Context) -> Self {
+impl<T: Send + 'static> Recording<T> {
+    pub(crate) fn start(
+        ctx: egui::Context,
+        record: fn(Duration, &std::sync::atomic::AtomicBool) -> Option<T>,
+    ) -> Self {
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (tx, result) = std::sync::mpsc::channel();
         let stop = cancel.clone();
         std::thread::spawn(move || {
-            let buttons = hdrshot_core::capture::controller::record(RECORD_FOR, &stop);
+            let buttons = record(RECORD_FOR, &stop);
             if tx.send(buttons).is_ok() {
                 ctx.request_repaint();
             }
@@ -130,13 +113,12 @@ impl Recording {
     }
 
     /// What was recorded, once done.
-    pub(crate) fn done(&self) -> Option<Recorded> {
-        let buttons = self.result.try_recv().ok()?;
-        Some(buttons.map_or(Recorded::TimedOut, Recorded::Buttons))
+    pub(crate) fn done(&self) -> Result<Option<T>, std::sync::mpsc::TryRecvError> {
+        self.result.try_recv()
     }
 }
 
-impl Drop for Recording {
+impl<T> Drop for Recording<T> {
     fn drop(&mut self) {
         self.cancel
             .store(true, std::sync::atomic::Ordering::Relaxed);

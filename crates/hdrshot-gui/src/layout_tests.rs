@@ -183,6 +183,9 @@ fn settings_page_fits() {
     let ctx = egui::Context::default();
     let mut app = app(&ctx);
     app.page = Page::Settings;
+    app.settings.shutter_sound = true;
+    app.settings.shutter_sound_file = Some("custom shutter sound.wav".into());
+    app.settings.region_copy_shortcut = "Ctrl+Alt+Shift+Win+F12".parse().unwrap();
     // Tall enough to show the whole page without scrolling.
     for [width, _] in SIZES {
         let size = [width, 3000.0];
