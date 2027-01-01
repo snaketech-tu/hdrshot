@@ -197,7 +197,7 @@ pub struct InputOptions {
     ///
     /// For gain map photos it is the brightness of SDR white, by default
     /// 203 nits, the reference white of HDR video and photos (ITU-R BT.2408).
-    /// Ultra HDR JPEGs written by hdrshot use 80 nits, as hdrshot made them.
+    /// Ultra HDR JPEGs written by hdrshot use the white they were made with.
     pub white_nits: Option<f32>,
 }
 
@@ -214,21 +214,19 @@ impl InputOptions {
             / SCRGB_WHITE_NITS
     }
 
-    /// Nits of SDR white in a gain map photo.
-    fn gain_map_white(self, made_by_hdrshot: bool) -> f32 {
+    /// Nits of SDR white in a gain map photo, given the white it was made
+    /// with if the file says.
+    fn gain_map_white(self, file_white_nits: Option<f32>) -> f32 {
         self.white_nits
             .filter(|w| w.is_finite() && *w > 0.0)
-            .unwrap_or(if made_by_hdrshot {
-                SCRGB_WHITE_NITS
-            } else {
-                GAIN_MAP_WHITE_NITS
-            })
+            .or(file_white_nits)
+            .unwrap_or(GAIN_MAP_WHITE_NITS)
     }
 }
 
 /// Decodes an image file's bytes, in whichever supported format they are.
 pub fn decode(bytes: &[u8], options: &InputOptions) -> Result<ScRgbImage> {
-    match InputFormat::sniff(bytes) {
+    let mut image = match InputFormat::sniff(bytes) {
         Some(InputFormat::Jxr) => crate::decode::decode(bytes),
         Some(InputFormat::Exr) => openexr::decode(bytes, *options),
         Some(InputFormat::Radiance) => radiance::decode(bytes, *options),
@@ -243,7 +241,11 @@ pub fn decode(bytes: &[u8], options: &InputOptions) -> Result<ScRgbImage> {
             "AVIF input isn't available in the browser version".into(),
         )),
         None => Err(Error::UnknownFormat),
+    }?;
+    if image.hdr && image.sdr_white.is_none() {
+        image.screen_white = crate::screen_white::read(bytes);
     }
+    Ok(image)
 }
 
 /// Decodes an image file's bytes as [`decode`] does, and an SDR PNG or
@@ -384,6 +386,7 @@ fn to_scrgb(
         alpha: alpha.filter(|a| a.iter().any(|&v| v < 1.0)),
         hdr: true,
         sdr_white: None,
+        screen_white: None,
     }
 }
 
@@ -542,9 +545,9 @@ mod tests {
             white_nits: Some(203.0),
         };
         assert_eq!(set.scale(Some(160.0)), 203.0 / 80.0);
-        assert_eq!(default.gain_map_white(false), 203.0);
-        assert_eq!(default.gain_map_white(true), 80.0);
-        assert_eq!(set.gain_map_white(true), 203.0);
+        assert_eq!(default.gain_map_white(None), 203.0);
+        assert_eq!(default.gain_map_white(Some(240.0)), 240.0);
+        assert_eq!(set.gain_map_white(Some(240.0)), 203.0);
     }
 
     #[test]

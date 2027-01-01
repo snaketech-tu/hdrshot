@@ -135,6 +135,9 @@ pub fn write_hdr_avif<W: Write>(
         to_clli_units(stats.mastering_peak),
         to_clli_units(MASTERING_MIN_NITS),
     );
+    if let Some(white) = transform.screen_white(image) {
+        container.set_exif(crate::screen_white::exif(white));
+    }
     container
         .write(
             &mut out,

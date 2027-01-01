@@ -60,11 +60,14 @@ pub fn write_ultra_hdr<W: Write>(
         u16::try_from(image.height).map_err(|_| too_large())?,
     );
     let base = sdr_rgb8(image, levels, sdr);
-    let (gain_map, params) = gain_map(image, &base, peak_nits, sdr);
+    let transform = HdrTransform::new(image, peak_nits);
+    // SDR white in the HDR picture: dimmer if the roll-off reaches it.
+    let white = transform.limited(sdr.white_nits);
+    let (gain_map, params) = gain_map(image, &base, &transform, white);
 
     let base_jpeg = encode_jpeg(&base, width, height, ColorType::Rgb, BASE_QUALITY)?;
     let map_jpeg = encode_jpeg(&gain_map, width, height, ColorType::Luma, GAIN_MAP_QUALITY)?;
-    let file = assemble(&base_jpeg, &map_jpeg, &params);
+    let file = assemble(&base_jpeg, &map_jpeg, &params, white);
     out.write_all(&file)?;
     Ok(())
 }
@@ -73,18 +76,17 @@ fn too_large() -> Error {
     Error::EncodeUltraHdr("JPEG images can be at most 65,535 pixels wide or tall".into())
 }
 
-/// The 8-bit gain map for the HDR picture over the SDR base `base`, and its
-/// parameters.
+/// The 8-bit gain map for the HDR picture, with SDR white at `white_nits`,
+/// over the SDR base `base`, and its parameters.
 fn gain_map(
     image: &ScRgbImage,
     base: &[u8],
-    peak_nits: Option<f32>,
-    sdr: &SdrOptions,
+    transform: &HdrTransform,
+    white_nits: f32,
 ) -> (Vec<u8>, GainMapParams) {
-    let transform = HdrTransform::new(image, peak_nits);
     // The gain map works in units of SDR white, which viewers put at the
-    // display's SDR white level, as Windows does with scRGB 1.0.
-    let to_relative = SCRGB_WHITE_NITS / sdr.white_nits;
+    // display's SDR white level.
+    let to_relative = SCRGB_WHITE_NITS / white_nits;
     let log_gains: Vec<f32> = image
         .pixels
         .par_iter()
@@ -180,8 +182,10 @@ fn iso_segment(payload: &[u8]) -> Vec<u8> {
     segment(0xE2, &[ISO_NAMESPACE, payload].concat())
 }
 
-/// XMP of the base image: the container directory naming the gain map.
-fn primary_xmp(gain_map_length: usize) -> String {
+/// XMP of the base image: the container directory naming the gain map, and
+/// the nits of SDR white, which the gain map is relative to.
+fn primary_xmp(gain_map_length: usize, white_nits: f32) -> String {
+    let white = crate::screen_white::attributes(white_nits);
     format!(
         r#"<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="hdrshot">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
@@ -189,6 +193,7 @@ fn primary_xmp(gain_map_length: usize) -> String {
     xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/"
     xmlns:Container="http://ns.google.com/photos/1.0/container/"
     xmlns:Item="http://ns.google.com/photos/1.0/container/item/"
+    {white}
     hdrgm:Version="1.0">
    <Container:Directory>
     <rdf:Seq>
@@ -298,12 +303,12 @@ fn mpf_segment(primary_length: usize, gain_map_length: usize, tiff_at: usize) ->
 /// Length of the MPF segment, which doesn't depend on its values.
 const MPF_SEGMENT_LENGTH: usize = 4 + 4 + 8 + 2 + 3 * 12 + 4 + 32;
 
-fn assemble(base: &[u8], map: &[u8], params: &GainMapParams) -> Vec<u8> {
+fn assemble(base: &[u8], map: &[u8], params: &GainMapParams, white_nits: f32) -> Vec<u8> {
     let mut map_segments = xmp_segment(&gain_map_xmp(params));
     map_segments.extend(iso_segment(&iso_metadata(params)));
     let map = splice(map, &map_segments);
 
-    let mut head = xmp_segment(&primary_xmp(map.len()));
+    let mut head = xmp_segment(&primary_xmp(map.len(), white_nits));
     head.extend(iso_segment(&[0, 0, 0, 0])); // ISO 21496-1 version only
     let mpf_at = insert_at(base) + head.len();
     let primary_length = base.len() + head.len() + MPF_SEGMENT_LENGTH;
@@ -372,7 +377,7 @@ mod tests {
         let image = sample();
         let sdr = SdrOptions::default();
         let base = sdr_rgb8(&image, &light_levels(&image), &sdr);
-        let (map, params) = gain_map(&image, &base, None, &sdr);
+        let (map, params) = gain_map(&image, &base, &HdrTransform::new(&image, None), 80.0);
         // 1000 nits over an SDR white of 80 nits is 3.6 stops of headroom.
         assert!(
             (params.max_log2 - (12.5f32 + OFFSET).log2()).abs() < 0.05,

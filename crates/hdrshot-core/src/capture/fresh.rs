@@ -117,6 +117,7 @@ fn to_image(frame: &Frame) -> ScRgbImage {
     };
     let mut image = ScRgbImage::new(frame.width as u32, frame.height as u32, pixels);
     image.hdr = frame.hdr;
+    image.screen_white = frame.sdr_white;
     image
 }
 
@@ -142,6 +143,7 @@ mod tests {
             left: 0,
             top: 0,
             hdr: false,
+            sdr_white: None,
         };
         let bgr = frame.sdr_bgr();
         let format = jxr::PixelFormat::U8(jxr::ChannelLayout::Bgr);
@@ -180,6 +182,7 @@ mod tests {
             left: 0,
             top: 0,
             hdr: true,
+            sdr_white: Some(240.0),
         }
     }
 
@@ -195,6 +198,7 @@ mod tests {
         assert_eq!((image.width, image.height), (2, 1));
         assert_eq!(image.pixels, vec![[1.0, 2.0, 4.0], [-2.0, 0.0, 0.5]]);
         assert!(image.hdr && image.alpha.is_none() && image.sdr_white.is_none());
+        assert_eq!(image.screen_white, Some(240.0));
         // Replaced by another file of another size: read from the file.
         std::fs::write(&path, b"another file").unwrap();
         assert!(super::image(&path).is_none());
