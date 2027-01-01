@@ -527,7 +527,7 @@ pub fn copy_smaller(
     }
 }
 
-fn set_file(clipboard: &SharedClipboard, path: PathBuf) -> Result<(), String> {
+pub(crate) fn set_file(clipboard: &SharedClipboard, path: PathBuf) -> Result<(), String> {
     let fail = |e: arboard::Error| format!("Could not copy to the clipboard: {e}");
     let mut clipboard = clipboard
         .lock()

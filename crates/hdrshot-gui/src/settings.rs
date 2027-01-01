@@ -375,11 +375,13 @@ impl App {
             list.extend([
                 ("Screenshot output", s.screenshot_summary()),
                 ("Screenshot area", s.screenshot_area.label().to_owned()),
-                (
-                    "Screenshot shortcut",
-                    s.screenshot_shortcut.label().to_owned(),
-                ),
-                ("Region shortcut", s.region_shortcut.label().to_owned()),
+                ("Screenshot shortcut", s.screenshot_shortcut.to_string()),
+                ("Region shortcut", s.region_shortcut.to_string()),
+                ("Copy region shortcut", s.region_copy_shortcut.to_string()),
+                ("Live region", on(s.live_region)),
+                ("Controller", s.controller_shortcut.to_string()),
+                ("Shutter sound", on(s.shutter_sound)),
+                ("Shutter sound file", on(s.shutter_sound_file.is_some())),
                 ("Wait", format!("{} s", s.screenshot_delay)),
                 ("Afterwards", s.after_shot.label().to_owned()),
             ]);
@@ -1129,6 +1131,35 @@ pub(crate) fn size_value(max_height: Option<u32>) -> String {
     max_height.map_or_else(|| "Source".to_owned(), |h| format!("Up to {h}p"))
 }
 
+/// Saves whole seconds as such, as versions before 2.12 need to read any of
+/// the settings.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "the signature serde calls"
+)]
+fn write_delay<S: serde::Serializer>(seconds: &f64, serializer: S) -> Result<S::Ok, S::Error> {
+    if seconds.fract() == 0.0 && (0.0..=60.0).contains(seconds) {
+        serializer.serialize_u8(*seconds as u8)
+    } else {
+        serializer.serialize_f64(*seconds)
+    }
+}
+
+/// Older versions saved whole seconds. Ignore an unreadable wait without
+/// losing the rest of the settings.
+fn read_delay<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Wait {
+        Seconds(f64),
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match Wait::deserialize(deserializer)? {
+        Wait::Seconds(s) if s.is_finite() => (s.clamp(0.0, 60.0) * 1000.0).round() / 1000.0,
+        Wait::Seconds(_) | Wait::Other(_) => 0.0,
+    })
+}
+
 /// What the user picked last time. Tuning options are deliberately not
 /// remembered: every session starts out matching the original screenshots.
 #[derive(Serialize, Deserialize)]
@@ -1187,6 +1218,9 @@ pub(crate) struct Settings {
     pub(crate) screenshot_shortcut: screenshot::Shortcut,
     /// The shortcut that takes a region screenshot (Windows).
     pub(crate) region_shortcut: screenshot::Shortcut,
+    pub(crate) region_copy_shortcut: screenshot::Shortcut,
+    pub(crate) live_region: bool,
+    pub(crate) shutter_sound_file: Option<PathBuf>,
     /// Where screenshots are saved; `None` is `hdrshot` in Pictures.
     pub(crate) screenshot_dir: Option<PathBuf>,
     /// Whether screenshots show the window in front or the whole screen.
@@ -1202,7 +1236,8 @@ pub(crate) struct Settings {
     /// in the viewer changes it too.
     pub(crate) view_full_screen: bool,
     /// Seconds to wait before taking a screenshot, 0 for none.
-    pub(crate) screenshot_delay: u8,
+    #[serde(deserialize_with = "read_delay", serialize_with = "write_delay")]
+    pub(crate) screenshot_delay: f64,
     /// The buttons on a game controller that take a screenshot (Windows).
     pub(crate) controller_shortcut: screenshot::Buttons,
     /// The view shown last: the file list or the Screenshots view.
@@ -1360,15 +1395,18 @@ impl Default for Settings {
             notify: true,
             tray_note_shown: false,
             setup: Some(SetupStep::Copy),
-            screenshot_shortcut: screenshot::Shortcut::CtrlShiftPrintScreen,
-            region_shortcut: screenshot::Shortcut::CtrlAltPrintScreen,
+            screenshot_shortcut: screenshot::Shortcut::CTRL_SHIFT_PRTSCN,
+            region_shortcut: screenshot::Shortcut::CTRL_ALT_PRTSCN,
+            region_copy_shortcut: screenshot::Shortcut::OFF,
+            live_region: false,
+            shutter_sound_file: None,
             screenshot_dir: None,
             screenshot_area: screenshot::Area::Window,
             screenshot_game_folders: true,
             screenshot_month_folders: false,
             keep_originals: false,
             view_full_screen: false,
-            screenshot_delay: 0,
+            screenshot_delay: 0.0,
             controller_shortcut: screenshot::Buttons::DEFAULT,
             view: View::Files,
             screenshot_output: None,
@@ -1550,6 +1588,27 @@ mod tests {
     }
 
     #[test]
+    fn fractional_screenshot_wait_round_trips() {
+        let old: Settings =
+            ron::from_str(r#"(screenshot_delay:"bad",shutter_sound:true)"#).unwrap();
+        assert!(old.shutter_sound);
+        assert_eq!(old.screenshot_delay, 0.0);
+        let s = Settings {
+            screenshot_delay: 0.123,
+            ..Settings::default()
+        };
+        let saved = ron::to_string(&s).unwrap();
+        let back: Settings = ron::from_str(&saved).unwrap();
+        assert_eq!(
+            std::time::Duration::from_secs_f64(back.screenshot_delay).as_millis(),
+            123
+        );
+        // As versions before 2.12 wrote and read it.
+        let saved = ron::to_string(&Settings::default()).unwrap();
+        assert!(saved.contains("screenshot_delay:0,"), "{saved}");
+    }
+
+    #[test]
     fn settings_from_2_7_keep_all_but_the_output() {
         // As 2.7.0 saved them, with a few choices changed.
         let old = r#"(mode:Both,hdr_format:Png,sdr_format:Png,save_to_folder:false,output_dir:None,copy_to_clipboard:true,keep_date:true,subfolders:false,type_suffix:true,discord_png:false,trash_originals:false,watch:true,watch_dir:Some("C:/watch"),recent_dirs:[],hidden_tips:[],theme:System,update_check:true,last_update_check:0,window:None,tray:true,start_with_windows:false,notify:true,tray_note_shown:false,screenshot_shortcut:CtrlShiftPrintScreen,screenshot_dir:None,screenshot_area:Window,screenshot_game_folders:false,screenshot_month_folders:false,screenshot_delay:3,controller_shortcut:"View+RB",hdr_png_16bit:false,view:Files,screenshot_mode:None,screenshot_hdr_format:Png,screenshot_sdr_format:Png,after_screenshot:None,shutter_sound:true,avif_quality:90,avif_speed:8,avif_420:false,jpeg_quality:90,custom_names:false,name_pattern:"{name}_{type}")"#;
@@ -1557,7 +1616,10 @@ mod tests {
         // Kept.
         assert!(saved.tray && saved.watch && saved.shutter_sound);
         assert_eq!(saved.watch_dir, Some(PathBuf::from("C:/watch")));
-        assert_eq!(saved.screenshot_delay, 3);
+        assert_eq!(saved.screenshot_delay, 3.0);
+        assert!(saved.region_copy_shortcut.is_off());
+        assert!(!saved.live_region);
+        assert!(saved.shutter_sound_file.is_none());
         assert!(!saved.screenshot_game_folders);
         // Saved in a new form, so back to the defaults once.
         assert_eq!(saved.output, Output::default());

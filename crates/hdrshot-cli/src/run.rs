@@ -11,13 +11,21 @@ use hdrshot_core::{ConvertOptions, Outputs};
 use hdrshot_platform::capture;
 
 use crate::report::{self, Report};
-use crate::{Args, CaptureArea, ShortcutKeys, clipboard};
+use crate::{Args, CaptureArea, clipboard};
 
 /// What to say when a screenshot was taken while Windows had HDR off.
 const HDR_OFF: &str = "HDR is off on this screen, so the screenshot is saved as SDR. Turn on HDR \
                        in Windows display settings for an HDR screenshot.";
 
+/// The same for a region that was only copied.
+const HDR_OFF_COPY: &str = "HDR is off on this screen, so the copy is SDR. Turn on HDR in Windows \
+                            display settings for an HDR one.";
+
 /// Where screenshots go and what they are converted to.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent options, each named as on the command line"
+)]
 pub struct Shots {
     /// The screenshot folder; `None` off Windows.
     dir: Option<PathBuf>,
@@ -27,6 +35,7 @@ pub struct Shots {
     month_folders: bool,
     keep_originals: bool,
     delay: Duration,
+    live_region: bool,
     /// The options for converting screenshots: those for other images,
     /// with the screenshot output, if one is given.
     pub convert: ConvertOptions,
@@ -54,6 +63,7 @@ impl Shots {
             month_folders: args.month_folders,
             keep_originals: args.keep_originals,
             delay: Duration::from_secs_f64(args.delay),
+            live_region: args.live_region,
             convert,
         }
     }
@@ -71,7 +81,13 @@ impl Shots {
         if !capture::SUPPORTED {
             return Err(format!("{option}: {}", capture::NOT_SUPPORTED));
         }
-        if self.dir.is_none() {
+        if args.clipboard_only && args.area != CaptureArea::Region {
+            return Err("--clipboard-only only works with --area region".to_owned());
+        }
+        if args.live_region && args.area != CaptureArea::Region && !args.shortcuts {
+            return Err("--live-region only works with --area region or --shortcuts".to_owned());
+        }
+        if self.dir.is_none() && (args.shortcuts || !args.clipboard_only) {
             return Err(format!(
                 "{option}: no Pictures folder found; choose one with --screenshot-dir"
             ));
@@ -84,17 +100,19 @@ impl Shots {
                         .to_owned(),
                 );
             }
-            let (main, region) = (args.screenshot_shortcut, args.region_shortcut);
-            if main == ShortcutKeys::Off
-                && region == ShortcutKeys::Off
-                && args.controller_shortcut.is_off()
-            {
+            let keys = [
+                ("--screenshot-shortcut", args.screenshot_shortcut),
+                ("--region-shortcut", args.region_shortcut),
+                ("--region-copy-shortcut", args.region_copy_shortcut),
+            ];
+            if keys.iter().all(|(_, keys)| keys.is_off()) && args.controller_shortcut.is_off() {
                 return Err("--shortcuts: all shortcuts are off".to_owned());
             }
-            if main == region && main != ShortcutKeys::Off {
-                return Err(
-                    "--region-shortcut: same as --screenshot-shortcut; choose another".to_owned(),
-                );
+            for (i, (option, shortcut)) in keys.iter().enumerate() {
+                let same = keys[..i].iter().find(|(_, s)| s == shortcut && !s.is_off());
+                if let Some((other, _)) = same {
+                    return Err(format!("{option}: same as {other}; choose another"));
+                }
             }
         }
         Ok(())
@@ -128,6 +146,16 @@ impl Shots {
             month_folders: self.month_folders,
             keep_originals: self.keep_originals,
             delay: self.delay,
+            live_region: self.live_region,
+            clipboard_only: false,
+        }
+    }
+
+    /// How a region that is only copied is taken.
+    fn capture_copy(&self) -> capture::Options {
+        capture::Options {
+            clipboard_only: true,
+            ..self.capture(capture::Area::Region)
         }
     }
 }
@@ -207,6 +235,33 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// Copies `shot`, taken only for copying; whether it worked.
+    fn copy_only(&self, shot: &capture::Shot) -> bool {
+        match clipboard::copy_only(shot, &self.shots.convert, self.args) {
+            Ok((copy, message)) => {
+                if self.args.json {
+                    report::json_line(&serde_json::json!({
+                        "copied": copy.file,
+                        "game": shot.game,
+                        "hdr": copy.hdr,
+                        "width": copy.width,
+                        "height": copy.height,
+                    }));
+                } else if self.args.chatty() {
+                    eprintln!("{message}");
+                }
+                if !shot.hdr && !self.args.json && !self.args.quiet {
+                    eprintln!("{HDR_OFF_COPY}");
+                }
+                true
+            }
+            Err(e) => {
+                eprintln!("Region not copied: {e}");
+                false
+            }
+        }
+    }
+
     /// Copies the last of `converted` that has an image to copy; whether
     /// it worked.
     pub fn copy_last(&self, converted: &[(&PathBuf, &Option<Outputs>)]) -> bool {
@@ -272,8 +327,12 @@ impl<'a> Run<'a> {
     pub fn capture_now(&self) -> bool {
         let taken = match self.args.area {
             CaptureArea::Region => {
-                capture::region::take(&self.shots.capture(capture::Area::Region))
-                    .unwrap_or_else(|| Err("cancelled".to_owned()))
+                let options = if self.args.clipboard_only {
+                    self.shots.capture_copy()
+                } else {
+                    self.shots.capture(capture::Area::Region)
+                };
+                capture::region::take(&options).unwrap_or_else(|| Err("cancelled".to_owned()))
             }
             area @ (CaptureArea::Window | CaptureArea::Screen | CaptureArea::All) => capture::take(
                 capture::Target::Foreground,
@@ -281,6 +340,7 @@ impl<'a> Run<'a> {
             ),
         };
         match taken {
+            Ok(shot) if shot.clipboard_only => self.copy_only(&shot),
             Ok(shot) => {
                 self.saved(&shot);
                 self.captures.borrow_mut().taken(&shot.path, Instant::now());
@@ -314,6 +374,9 @@ impl<'a> Run<'a> {
             match event {
                 Event::File(input) => {
                     self.handle(&input);
+                }
+                Event::Shot(Ok(shot)) if shot.clipboard_only => {
+                    self.copy_only(&shot);
                 }
                 Event::Shot(Ok(shot)) => {
                     self.saved(&shot);
@@ -356,23 +419,7 @@ impl<'a> Run<'a> {
             });
         }
         let area = self.args.area.shot();
-        let buttons = self.args.controller_shortcut;
-        let controller = if buttons.is_off() {
-            None
-        } else {
-            let tx = tx.clone();
-            let options = self.shots.capture(area);
-            let press = move || {
-                // It would capture the region overlay, dimmed.
-                if !capture::region::showing() {
-                    let taken = capture::take(capture::Target::Foreground, &options);
-                    let _ = tx.send(Event::Shot(taken));
-                }
-            };
-            let listener = capture::controller::Listener::start(buttons, press)
-                .map_err(|e| format!("--controller-shortcut: {e}"))?;
-            Some(listener)
-        };
+        let controller = self.listen_to_controller(area, tx)?;
         let keys = [
             (
                 "--screenshot-shortcut",
@@ -386,10 +433,16 @@ impl<'a> Run<'a> {
                 capture::HotkeyKind::Region,
                 self.shots.capture(capture::Area::Region),
             ),
+            (
+                "--region-copy-shortcut",
+                self.args.region_copy_shortcut,
+                capture::HotkeyKind::RegionCopy,
+                self.shots.capture_copy(),
+            ),
         ];
         let mut hotkeys = Vec::new();
         for (option, keys, kind, options) in keys {
-            if keys == ShortcutKeys::Off {
+            if keys.is_off() {
                 continue;
             }
             let tx = tx.clone();
@@ -401,13 +454,15 @@ impl<'a> Run<'a> {
                         Some(capture::take(capture::Target::Foreground, &options))
                     }
                     // Nothing when the user cancelled.
-                    capture::HotkeyKind::Region => capture::region::take(&options),
+                    capture::HotkeyKind::Region | capture::HotkeyKind::RegionCopy => {
+                        capture::region::take(&options)
+                    }
                 };
                 if let Some(taken) = taken {
                     let _ = tx.send(Event::Shot(taken));
                 }
             };
-            let hotkey = capture::Hotkey::register(keys.into(), kind, press)
+            let hotkey = capture::Hotkey::register(keys, kind, press)
                 .map_err(|e| format!("{option}: {e}"))?;
             hotkeys.push(hotkey);
         }
@@ -418,20 +473,45 @@ impl<'a> Run<'a> {
         })
     }
 
+    /// Starts the controller shortcut, unless it is off.
+    fn listen_to_controller(
+        &self,
+        area: capture::Area,
+        tx: &Sender<Event>,
+    ) -> Result<Option<capture::controller::Listener>, String> {
+        let buttons = self.args.controller_shortcut;
+        if buttons.is_off() {
+            return Ok(None);
+        }
+        let tx = tx.clone();
+        let options = self.shots.capture(area);
+        let press = move || {
+            // It would capture the region overlay, dimmed.
+            if !capture::region::showing() {
+                let taken = capture::take(capture::Target::Foreground, &options);
+                let _ = tx.send(Event::Shot(taken));
+            }
+        };
+        capture::controller::Listener::start(buttons, press)
+            .map(Some)
+            .map_err(|e| format!("--controller-shortcut: {e}"))
+    }
+
     /// Says what hdrshot listens for and how to stop it.
     fn print_listening(&self) {
         if let Some(dir) = &self.args.watch {
             eprintln!("Watching {} for new images.", dir.display());
         }
         if self.args.shortcuts {
-            let label = |keys: ShortcutKeys| capture::Shortcut::from(keys).label();
-            let (main, region) = (self.args.screenshot_shortcut, self.args.region_shortcut);
             let mut presses = Vec::new();
-            if main != ShortcutKeys::Off {
-                presses.push(format!("{} for a screenshot", label(main)));
-            }
-            if region != ShortcutKeys::Off {
-                presses.push(format!("{} for a region", label(region)));
+            for (keys, what) in [
+                (self.args.screenshot_shortcut, "for a screenshot"),
+                (self.args.region_shortcut, "for a region"),
+                (self.args.region_copy_shortcut, "to copy a region"),
+            ] {
+                if !keys.is_off() {
+                    presses.push(format!("{keys} {what}"));
+                }
             }
             let buttons = self.args.controller_shortcut;
             if !buttons.is_off() {
@@ -453,7 +533,15 @@ struct Listening {
 /// Moves `input` to the Recycle Bin, or says why it couldn't; whether it
 /// went.
 pub fn trash_original(input: &Path) -> bool {
-    match trash::delete(input) {
+    // On a thread of its own: taking a screenshot sets this one up for COM in
+    // a way the Recycle Bin can't be used from.
+    let deleted = std::thread::scope(|scope| {
+        let delete = scope.spawn(|| trash::delete(input).map_err(|e| e.to_string()));
+        delete
+            .join()
+            .unwrap_or_else(|_| Err("it failed".to_owned()))
+    });
+    match deleted {
         Ok(()) => true,
         Err(e) => {
             eprintln!(

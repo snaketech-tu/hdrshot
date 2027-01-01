@@ -1,47 +1,76 @@
 //! A screenshot shortcut on a game controller: a combination of buttons,
 //! such as holding View and pressing RB, that works while a game is in
 //! front. Windows reads Xbox controllers and most others for PC through
-//! XInput; PlayStation controllers work through Steam Input and similar
-//! tools. The Xbox button itself is kept by Windows for Game Bar.
+//! XInput; PlayStation controllers are read directly (see
+//! `playstation`), with their buttons named after the Xbox ones in the same
+//! place. The Xbox button itself is kept by Windows for Game Bar.
 
 use std::fmt;
 use std::str::FromStr;
 
 /// A set of controller buttons, as XInput numbers them. The triggers,
 /// which XInput reads as how far they are pulled, are two more buttons in
-/// bits it leaves free.
+/// bits it leaves free. Buttons only PlayStation controllers have follow
+/// from bit 16.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Buttons(pub u16);
+pub struct Buttons(pub u32);
 
-/// Each button's bit and name, in the order names list them.
-const NAMES: [(u16, &str); 16] = [
-    (0x0020, "View"),
-    (0x0010, "Menu"),
-    (0x0100, "LB"),
-    (0x0200, "RB"),
-    (LT, "LT"),
-    (RT, "RT"),
-    (0x1000, "A"),
-    (0x2000, "B"),
-    (0x4000, "X"),
-    (0x8000, "Y"),
-    (0x0040, "LS"),
-    (0x0080, "RS"),
-    (0x0001, "Up"),
-    (0x0002, "Down"),
-    (0x0004, "Left"),
-    (0x0008, "Right"),
+/// Each button's bit, its name and its name on a PlayStation controller,
+/// in the order names list them.
+const NAMES: [(u32, &str, &str); 22] = [
+    (Buttons::VIEW, "View", "Create"),
+    (Buttons::MENU, "Menu", "Options"),
+    (Buttons::PS, "PS", "PS"),
+    (Buttons::TOUCHPAD, "Touchpad", "Touchpad"),
+    (Buttons::FN_LEFT, "FnLeft", "FnLeft"),
+    (Buttons::FN_RIGHT, "FnRight", "FnRight"),
+    (Buttons::PADDLE_LEFT, "PaddleLeft", "PaddleLeft"),
+    (Buttons::PADDLE_RIGHT, "PaddleRight", "PaddleRight"),
+    (Buttons::LB, "LB", "L1"),
+    (Buttons::RB, "RB", "R1"),
+    (Buttons::LT, "LT", "L2"),
+    (Buttons::RT, "RT", "R2"),
+    (Buttons::A, "A", "Cross"),
+    (Buttons::B, "B", "Circle"),
+    (Buttons::X, "X", "Square"),
+    (Buttons::Y, "Y", "Triangle"),
+    (Buttons::LS, "LS", "L3"),
+    (Buttons::RS, "RS", "R3"),
+    (Buttons::UP, "Up", "Up"),
+    (Buttons::DOWN, "Down", "Down"),
+    (Buttons::LEFT, "Left", "Left"),
+    (Buttons::RIGHT, "Right", "Right"),
 ];
 
-/// The triggers' bits.
-const LT: u16 = 0x0400;
-const RT: u16 = 0x0800;
-
 impl Buttons {
+    pub(super) const UP: u32 = 0x0001;
+    pub(super) const DOWN: u32 = 0x0002;
+    pub(super) const LEFT: u32 = 0x0004;
+    pub(super) const RIGHT: u32 = 0x0008;
+    pub(super) const MENU: u32 = 0x0010;
+    pub(super) const VIEW: u32 = 0x0020;
+    pub(super) const LS: u32 = 0x0040;
+    pub(super) const RS: u32 = 0x0080;
+    pub(super) const LB: u32 = 0x0100;
+    pub(super) const RB: u32 = 0x0200;
+    pub(super) const LT: u32 = 0x0400;
+    pub(super) const RT: u32 = 0x0800;
+    pub(super) const A: u32 = 0x1000;
+    pub(super) const B: u32 = 0x2000;
+    pub(super) const X: u32 = 0x4000;
+    pub(super) const Y: u32 = 0x8000;
+    pub(super) const PS: u32 = 0x1_0000;
+    pub(super) const TOUCHPAD: u32 = 0x2_0000;
+    /// The DualSense Edge's own buttons.
+    pub(super) const FN_LEFT: u32 = 0x4_0000;
+    pub(super) const FN_RIGHT: u32 = 0x8_0000;
+    pub(super) const PADDLE_LEFT: u32 = 0x10_0000;
+    pub(super) const PADDLE_RIGHT: u32 = 0x20_0000;
+
     /// No shortcut on the controller.
     pub const OFF: Self = Self(0);
     /// The default: hold View, then press RB.
-    pub const DEFAULT: Self = Self(0x0020 | 0x0200);
+    pub const DEFAULT: Self = Self(Self::VIEW | Self::RB);
     /// The fewest and most buttons a shortcut has. One alone would fire
     /// while playing.
     pub const MIN: u32 = 2;
@@ -63,53 +92,73 @@ impl Buttons {
     /// The buttons that are held, from what XInput reads: the button bits
     /// and both triggers, which count as pressed when pulled halfway.
     pub fn from_state(buttons: u16, left_trigger: u8, right_trigger: u8) -> Self {
-        let mut bits = buttons & !(LT | RT);
+        let mut bits = u32::from(buttons) & !(Self::LT | Self::RT);
         if left_trigger >= 128 {
-            bits |= LT;
+            bits |= Self::LT;
         }
         if right_trigger >= 128 {
-            bits |= RT;
+            bits |= Self::RT;
         }
         Self(bits)
+    }
+
+    /// The same buttons as they are called on a PlayStation controller,
+    /// e.g. "Create+R1" for "View+RB", or "Off".
+    pub fn playstation_name(self) -> String {
+        self.named(|(_, _, name)| name)
+    }
+
+    /// Whether only a DualSense Edge has all of these buttons.
+    #[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
+    fn needs_edge(self) -> bool {
+        let edge = Self::FN_LEFT | Self::FN_RIGHT | Self::PADDLE_LEFT | Self::PADDLE_RIGHT;
+        self.0 & edge != 0
+    }
+
+    fn named(self, name: fn((u32, &'static str, &'static str)) -> &'static str) -> String {
+        if self.is_off() {
+            return "Off".to_owned();
+        }
+        let names: Vec<&str> = NAMES
+            .into_iter()
+            .filter(|(bit, ..)| self.0 & bit != 0)
+            .map(name)
+            .collect();
+        names.join("+")
     }
 }
 
 impl fmt::Display for Buttons {
     /// "View+RB", or "Off".
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.is_off() {
-            return f.write_str("Off");
-        }
-        let names: Vec<&str> = NAMES
-            .iter()
-            .filter(|(bit, _)| self.0 & bit != 0)
-            .map(|(_, name)| *name)
-            .collect();
-        f.write_str(&names.join("+"))
+        f.write_str(&self.named(|(_, name, _)| name))
     }
 }
 
 impl FromStr for Buttons {
     type Err = String;
 
-    /// Reads "View+RB" (in any case, also with spaces, and "Back" and
-    /// "Start" for View and Menu), or "Off".
+    /// Reads "View+RB" (in any case, also with spaces, by their names on a
+    /// PlayStation controller, and "Back" and "Start" for View and Menu),
+    /// or "Off".
     fn from_str(text: &str) -> Result<Self, String> {
         let text = text.trim();
         if text.eq_ignore_ascii_case("off") {
             return Ok(Self::OFF);
         }
-        let mut bits = 0u16;
+        let mut bits = 0;
         for name in text.split('+').map(str::trim) {
             let name = match name.to_ascii_lowercase().as_str() {
-                "back" => "view".to_owned(),
+                "back" | "share" => "view".to_owned(),
                 "start" => "menu".to_owned(),
                 other => other.to_owned(),
             };
-            let Some((bit, _)) = NAMES.iter().find(|(_, n)| n.eq_ignore_ascii_case(&name)) else {
+            let Some((bit, ..)) = NAMES.iter().find(|(_, xbox, playstation)| {
+                xbox.eq_ignore_ascii_case(&name) || playstation.eq_ignore_ascii_case(&name)
+            }) else {
                 return Err(format!(
                     "unknown button \"{name}\"; use {}",
-                    NAMES.map(|(_, n)| n).join(", ")
+                    NAMES.map(|(_, n, _)| n).join(", ")
                 ));
             };
             bits |= bit;
@@ -171,7 +220,7 @@ pub struct Recorder {
     /// Whether the buttons held when recording started were let go.
     ready: bool,
     /// The buttons held together in this press.
-    most: u16,
+    most: u32,
 }
 
 impl Recorder {
@@ -261,14 +310,21 @@ mod imp {
     use windows::Win32::UI::Input::XboxController::{XINPUT_STATE, XInputGetState};
 
     use super::{Buttons, Recorder, Trigger};
+    use crate::capture::playstation::imp::{PADS as PLAYSTATION_PADS, Pads};
 
     /// XInput reads up to four controllers.
     const PADS: u32 = 4;
+    /// With the PlayStation controllers, which come after those.
+    const ALL_PADS: usize = PADS as usize + PLAYSTATION_PADS;
     /// How often connected controllers are read: about once a frame.
     const READ_EVERY: Duration = Duration::from_millis(16);
     /// How often a free slot is checked for a new controller. Reading one
     /// with nothing there is slow, so not every time.
     const LOOK_EVERY: Duration = Duration::from_secs(2);
+    /// How soon after a press the same one can come from another
+    /// controller: Steam and other tools show a PlayStation controller as an
+    /// Xbox one too, so both are read.
+    const SAME_PRESS: Duration = Duration::from_millis(300);
 
     /// What a slot's controller holds; `None` with no controller there.
     fn read(pad: u32) -> Option<Buttons> {
@@ -288,14 +344,18 @@ mod imp {
 
     /// Reads all controllers until `stop` is set or `seen` returns `true`,
     /// giving `seen` what each holds (nothing for a slot without one).
-    /// Slots without a controller are only looked at now and then.
-    fn poll(stop: &AtomicBool, mut seen: impl FnMut(usize, Buttons) -> bool) {
+    /// Slots without a controller are only looked at now and then. `edge`
+    /// is for a DualSense Edge's own buttons (see [`Pads::look`]).
+    fn poll(stop: &AtomicBool, edge: bool, mut seen: impl FnMut(usize, Buttons) -> bool) {
+        let mut playstation = Pads::default();
+        playstation.look(edge);
         let mut connected = [true; PADS as usize];
         let mut looked = Instant::now();
         while !stop.load(Ordering::Relaxed) {
             let look = looked.elapsed() >= LOOK_EVERY;
             if look {
                 looked = Instant::now();
+                playstation.look(edge);
             }
             for pad in 0..PADS {
                 let i = pad as usize;
@@ -308,6 +368,9 @@ mod imp {
                     return;
                 }
             }
+            if playstation.read(|pad, held| seen(PADS as usize + pad, held)) {
+                return;
+            }
             std::thread::sleep(READ_EVERY);
         }
     }
@@ -318,10 +381,15 @@ mod imp {
         mut press: impl FnMut() + Send + 'static,
     ) -> JoinHandle<()> {
         std::thread::spawn(move || {
-            let mut triggers: [Trigger; PADS as usize] = Default::default();
-            poll(&stop, |pad, held| {
+            let mut triggers: [Trigger; ALL_PADS] = Default::default();
+            let mut last: Option<(usize, Instant)> = None;
+            poll(&stop, shortcut.needs_edge(), |pad, held| {
                 if triggers[pad].feed(shortcut, held) {
-                    press();
+                    let same = last.is_some_and(|(p, at)| p != pad && at.elapsed() < SAME_PRESS);
+                    if !same {
+                        press();
+                        last = Some((pad, Instant::now()));
+                    }
                 }
                 false
             });
@@ -330,17 +398,30 @@ mod imp {
 
     pub(super) fn record(timeout: Duration, cancel: &AtomicBool) -> Option<Buttons> {
         let start = Instant::now();
-        let mut recorders: [Recorder; PADS as usize] = Default::default();
-        let mut found = None;
+        let mut recorders: [Recorder; ALL_PADS] = Default::default();
+        let mut found: Option<(Buttons, Instant)> = None;
+        // Which PlayStation controllers have buttons held.
+        let mut held_on = [false; PLAYSTATION_PADS];
         let stop = AtomicBool::new(false);
-        poll(&stop, |pad, held| {
+        poll(&stop, true, |pad, held| {
             if cancel.load(Ordering::Relaxed) || start.elapsed() >= timeout {
                 return true;
             }
-            found = recorders[pad].feed(held);
-            found.is_some()
+            let playstation = pad.checked_sub(PADS as usize);
+            if let Some(pad) = playstation {
+                held_on[pad] = !held.is_off();
+            }
+            if let Some(buttons) = recorders[pad].feed(held)
+                && (playstation.is_some() || found.is_none())
+            {
+                found = Some((buttons, Instant::now()));
+                // What an Xbox controller shows may be a PlayStation one's
+                // buttons without those only that has: its own follow.
+                return playstation.is_some();
+            }
+            found.is_some_and(|(_, at)| at.elapsed() >= SAME_PRESS) && !held_on.contains(&true)
         });
-        found
+        found.map(|(buttons, _)| buttons)
     }
 }
 
@@ -362,6 +443,12 @@ mod tests {
         assert_eq!(b("Start+A").to_string(), "Menu+A");
         assert_eq!(b("off"), Buttons::OFF);
         assert_eq!(Buttons::OFF.to_string(), "Off");
+        assert_eq!(b("Create+R1"), Buttons::DEFAULT);
+        assert_eq!(b("share + r1"), Buttons::DEFAULT);
+        assert_eq!(Buttons::DEFAULT.playstation_name(), "Create+R1");
+        assert_eq!(b("PS+Cross").to_string(), "PS+A");
+        assert_eq!(b("FnLeft+PaddleRight").to_string(), "FnLeft+PaddleRight");
+        assert_eq!(Buttons::OFF.playstation_name(), "Off");
         assert!("A".parse::<Buttons>().is_err());
         assert!("A+B+X+Y".parse::<Buttons>().is_err());
         assert!("View+Home".parse::<Buttons>().is_err());

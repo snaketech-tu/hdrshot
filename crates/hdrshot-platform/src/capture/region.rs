@@ -5,9 +5,13 @@
 //! the window under the pointer instead. Escape, a right click, switching
 //! to another window or a minute without a choice cancels.
 //!
+//! With [`Options::live_region`] the screen isn't frozen: the overlay only
+//! dims it, and the screenshot is taken once the region is picked and the
+//! overlay gone.
+//!
 //! The overlay is a plain Win32 window drawn with GDI, apart from the
 //! app's window, so it works the same with the app in the tray and from
-//! the command line. It
+//! the command line. Frozen, it
 //! shows an SDR copy of the HDR picture, as GDI can only draw SDR.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -188,9 +192,9 @@ pub fn fill_preview(pixels: &[[u16; 4]], white: f32, bright: &mut [u32], dim: &m
         });
 }
 
-/// Freezes the screen with the mouse pointer, lets the user pick a part
-/// of it and saves that part as `options` say. `None` when the user
-/// cancels.
+/// Shows the screen with the mouse pointer, frozen or live as `options`
+/// say, lets the user pick a part of it and saves that part as they say.
+/// `None` when the user cancels.
 pub fn take(options: &Options) -> Option<Taken> {
     let taken = take_now(options);
     match &taken {
@@ -234,13 +238,16 @@ pub mod imp {
     use windows::Win32::Foundation::{
         COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
     };
-    use windows::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute};
+    use windows::Win32::Graphics::Dwm::{
+        DWMWA_TRANSITIONS_FORCEDISABLED, DwmFlush, DwmSetWindowAttribute,
+    };
     use windows::Win32::Graphics::Gdi::{
-        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CLEARTYPE_QUALITY,
-        CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateSolidBrush,
-        DEFAULT_CHARSET, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, FW_SEMIBOLD, FillRect,
-        FrameRect, GetMonitorInfoW, GetTextExtentPoint32W, HBITMAP, HBRUSH, HDC, HGDIOBJ, HMONITOR,
-        InvalidateRect, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MONITORINFOEXW, MonitorFromPoint,
+        AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, BeginPaint,
+        BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateDIBSection,
+        CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DIB_RGB_COLORS, DeleteDC, DeleteObject,
+        EndPaint, FW_SEMIBOLD, FillRect, FrameRect, GdiFlush, GetMonitorInfoW,
+        GetTextExtentPoint32W, HBITMAP, HBRUSH, HDC, HGDIOBJ, HMONITOR, InvalidateRect,
+        MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MONITORINFOEXW, MonitorFromPoint,
         OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY, SelectObject, SetBkMode, SetTextColor,
         TRANSPARENT, TextOutW, UpdateWindow,
     };
@@ -258,17 +265,18 @@ pub mod imp {
         EnumWindows, GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongW,
         GetWindowThreadProcessId, IDC_CROSS, IsWindow, KillTimer, LoadCursorW, MSG,
         PostQuitMessage, RegisterClassExW, SW_SHOW, SetForegroundWindow, SetTimer, ShowWindow,
-        WA_INACTIVE, WM_ACTIVATE, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND,
-        WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN,
-        WM_RBUTTONUP, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
-        WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+        ULW_ALPHA, UPDATELAYEREDWINDOWINFO, UpdateLayeredWindowIndirect, WA_INACTIVE, WM_ACTIVATE,
+        WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
+        WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN,
+        WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+        WS_POPUP,
     };
     use windows::core::{BOOL, PCWSTR, w};
 
     use super::{Pick, Showing, drag_rect, fill_preview, label_place, pick, size_label, window_at};
-    use crate::capture::imp::{app_window, capture_screens, game_of, save, window_rect};
+    use crate::capture::imp::{app_window, capture_screens, game_of, save, screens, window_rect};
     use crate::capture::{
-        Area, Frame, Options, Rect, Screen, Taken, check_folder, stitch, window_area,
+        Area, Frame, Options, Rect, Screen, Taken, check_folder, stitch, union, window_area,
     };
     use hdrshot_core::color::SCRGB_WHITE_NITS;
 
@@ -280,8 +288,6 @@ pub mod imp {
         /// to the overlay.
         bright: Vec<u32>,
         dim: Vec<u32>,
-        /// Whether the mouse pointer is on it, so the hint shows there.
-        pointer: bool,
     }
 
     /// The overlay closes by itself after this long without a choice, so
@@ -295,9 +301,49 @@ pub mod imp {
 
     /// What the hint at the top of the overlay says before dragging.
     const HINT: &str = "Drag a box to save it in HDR. Click to take a window. Escape cancels.";
+    /// The same when the screenshot is only copied.
+    const HINT_COPY: &str = "Drag a box to copy it. Click to copy a window. Escape cancels.";
 
-    /// Freezes the screen with the pointer, lets the user pick a part of it
-    /// and saves that part as the options say. `None` when cancelled.
+    /// The screens as [`capture_screens`] gives them.
+    type Captured = Result<Vec<(Frame, HMONITOR)>, String>;
+
+    /// The screens the overlay covers.
+    struct Screens {
+        /// All of them, on the desktop.
+        bounds: Rect,
+        monitors: Vec<HMONITOR>,
+        /// Where each of `monitors` is on the desktop.
+        layout: Vec<Rect>,
+        /// Where the hint goes: the screen with the pointer, in the
+        /// overlay's coordinates.
+        hint_area: Rect,
+    }
+
+    impl Screens {
+        fn new(
+            bounds: Rect,
+            monitors: Vec<HMONITOR>,
+            layout: Vec<Rect>,
+            pointer: HMONITOR,
+        ) -> Self {
+            let on = monitors.iter().position(|&m| m == pointer).unwrap_or(0);
+            let screen = layout.get(on).copied().unwrap_or(bounds);
+            let hint_area = Rect {
+                left: screen.left - bounds.left,
+                top: screen.top - bounds.top,
+                right: screen.right - bounds.left,
+                bottom: screen.bottom - bounds.top,
+            };
+            Self {
+                bounds,
+                monitors,
+                layout,
+                hint_area,
+            }
+        }
+    }
+
+    /// Shows the screens, lets the user pick a part of them and saves that part as the options say. `None` when cancelled.
     pub fn take(options: &Options) -> Option<Taken> {
         if let Err(e) = check_folder(options) {
             return Some(Err(e));
@@ -313,38 +359,34 @@ pub mod imp {
             let _ = GetCursorPos(&raw mut point);
             MonitorFromPoint(point, MONITOR_DEFAULTTOPRIMARY)
         };
-        // Every screen, so that a box can reach across them.
-        let screens = match capture_screens() {
-            Ok(screens) => screens,
-            Err(e) => return Some(Err(e)),
+        let hint = if options.clipboard_only {
+            HINT_COPY
+        } else {
+            HINT
         };
-        let parts: Vec<Part> = screens
-            .iter()
-            .map(|(frame, monitor)| preview_part(frame, *monitor, pointer))
-            .collect();
-        let (frames, monitors): (Vec<Frame>, Vec<HMONITOR>) = screens.into_iter().unzip();
-        let screens: Vec<Screen> = frames.iter().map(Frame::screen).collect();
-        let Some(frame) = stitch(frames) else {
-            return Some(Err("No screen found".to_owned()));
-        };
-        // The windows as they show now, before the overlay covers them: a
-        // game in exclusive full screen can minimize once it shows, and
-        // then no longer counts as one to take.
+        // The window in front as it is now: a game in exclusive full screen
+        // can minimize once the overlay shows.
         // SAFETY: only reads.
         let front = unsafe { GetForegroundWindow() };
         let front_game = app_window(front).map(|window| (window, game_of(Some(window))));
-        let windows = shown_windows();
-        let picked = match show(&frame, parts, monitors, front) {
-            Ok(picked) => picked,
-            Err(e) => return Some(Err(e)),
+        let picked = if options.live_region {
+            pick_live(pointer, front, hint)
+        } else {
+            pick_frozen(pointer, front, hint)
         };
         drop(showing);
-        let (part, window, area) = picked_area(picked, &frame, &windows, &screens)?;
+        let picked = match picked {
+            Ok(picked) => picked?,
+            Err(e) => return Some(Err(e)),
+        };
+        let (part, window, area) =
+            picked_area(picked.pick, &picked.frame, &picked.windows, &picked.screens)?;
+        let frame = picked.frame;
         let (mut frame, area) = match part.and_then(|rect| frame.crop(rect)) {
             Some(cut) => (cut, area),
             None => (frame, Area::Screen),
         };
-        frame.match_screens(&screens);
+        frame.match_screens(&picked.screens);
         let game = match front_game {
             Some((front, game)) if window == Some(front) => game,
             _ => game_of(window),
@@ -352,8 +394,77 @@ pub mod imp {
         Some(save(frame, options, game, area))
     }
 
+    /// What the user picked and the screens to cut it from.
+    struct Picked {
+        pick: Pick,
+        /// All screens in one.
+        frame: Frame,
+        screens: Vec<Screen>,
+        /// The windows in `frame`, from the front.
+        windows: Vec<(HWND, Rect)>,
+    }
+
+    /// Captures the screens and lets the user pick a part of that frozen
+    /// picture. `None` when cancelled.
+    fn pick_frozen(
+        pointer: HMONITOR,
+        front: HWND,
+        hint: &'static str,
+    ) -> Result<Option<Picked>, String> {
+        // Every screen, so that a box can reach across them.
+        let (frames, monitors): (Vec<Frame>, Vec<HMONITOR>) =
+            capture_screens()?.into_iter().unzip();
+        let parts: Vec<Part> = frames.iter().map(preview_part).collect();
+        let screens: Vec<Screen> = frames.iter().map(Frame::screen).collect();
+        let frame = stitch(frames).ok_or("No screen found")?;
+        // As they show now, before the overlay covers them.
+        let windows = shown_windows();
+        let layout = parts.iter().map(|part| part.bounds).collect();
+        let over = Screens::new(frame.bounds(), monitors, layout, pointer);
+        let (pick, _) = show(over, Some(parts), front, hint)?;
+        Ok((pick != Pick::Cancel).then_some(Picked {
+            pick,
+            frame,
+            screens,
+            windows,
+        }))
+    }
+
+    /// Lets the user pick a part of the screens as they go on, then
+    /// captures them. `None` when cancelled.
+    fn pick_live(
+        pointer: HMONITOR,
+        front: HWND,
+        hint: &'static str,
+    ) -> Result<Option<Picked>, String> {
+        let monitors = screens().map_err(|e| e.message())?;
+        let (monitors, layout): (Vec<HMONITOR>, Vec<Rect>) = monitors
+            .into_iter()
+            .filter_map(|monitor| Some((monitor, monitor_rect(monitor)?)))
+            .unzip();
+        let bounds = union(layout.iter().copied()).ok_or("No screen found")?;
+        let over = Screens::new(bounds, monitors, layout, pointer);
+        let (pick, captured) = show(over, None, front, hint)?;
+        let Some(captured) = captured else {
+            return Ok(None);
+        };
+        let windows = shown_windows();
+        let frames: Vec<Frame> = captured?.into_iter().map(|(f, _)| f).collect();
+        let screens: Vec<Screen> = frames.iter().map(Frame::screen).collect();
+        let frame = stitch(frames).ok_or("No screen found")?;
+        if frame.bounds() != bounds {
+            return Err("The screens changed while a region was being chosen".to_owned());
+        }
+        Ok(Some(Picked {
+            pick,
+            frame,
+            screens,
+            windows,
+        }))
+    }
+
     /// One screen's overlay: its picture bright and dimmed.
-    fn preview_part(frame: &Frame, monitor: HMONITOR, pointer: HMONITOR) -> Part {
+    fn preview_part(frame: &Frame) -> Part {
         let white = if frame.hdr {
             frame
                 .sdr_white
@@ -369,7 +480,6 @@ pub mod imp {
             bounds: frame.bounds(),
             bright,
             dim,
-            pointer: monitor == pointer,
         }
     }
 
@@ -634,15 +744,31 @@ pub mod imp {
         }
     }
 
+    /// What the overlay shows behind the box and the labels.
+    enum Behind {
+        /// The frozen screen as is and dimmed.
+        Frozen { bright: Canvas, dim: Canvas },
+        /// The screen as it goes on, darkened. Holds the pixels of the
+        /// overlay's back canvas, whose top 8 bits say how much each covers
+        /// what is below: Windows puts the two together.
+        Live { pixels: *mut u32 },
+    }
+
+    /// Black that dims what is below as much as a frozen screen is.
+    const LIVE_DIM: u32 = (255 - super::DIM) << 24;
+    /// Nearly nothing, for the box: clicks go through a pixel that covers
+    /// nothing at all.
+    const LIVE_BRIGHT: u32 = 1 << 24;
+    const OPAQUE: u32 = 0xff << 24;
+
     /// The overlay's state. Only used on its thread; the cells let the
     /// window procedure run again while it runs, as Windows calls it from
     /// within some of the calls it makes.
     struct Overlay {
         width: i32,
         height: i32,
-        /// The frozen screen as is and dimmed.
-        bright: Canvas,
-        dim: Canvas,
+        /// What is behind the box and the labels.
+        behind: Behind,
         /// Where a frame is drawn before it goes to the screen in one go,
         /// so nothing flickers.
         back: Canvas,
@@ -656,13 +782,8 @@ pub mod imp {
         pad: i32,
         /// The least width and height of a box, for the screen's scale.
         min_drag: i32,
-        /// The screens shown and where they were on the desktop when
-        /// captured.
-        monitors: Vec<HMONITOR>,
-        layout: Vec<Rect>,
-        /// Where the hint goes: the screen with the pointer, in the
-        /// overlay's coordinates.
-        hint_area: Rect,
+        screens: Screens,
+        hint: &'static str,
         /// Where the drag started, while dragging.
         anchor: Cell<Option<(i32, i32)>>,
         pointer: Cell<(i32, i32)>,
@@ -739,9 +860,9 @@ pub mod imp {
 
         /// The hint at the top and where it goes.
         fn hint(&self) -> (Vec<u16>, Rect) {
-            let text = wide(HINT);
+            let text = wide(self.hint);
             let (w, h) = self.text_size(&text);
-            let area = self.hint_area;
+            let area = self.screens.hint_area;
             let x = (area.left + (area.width() - w) / 2).max(area.left);
             let y = area.top + self.gap * 4;
             let place = Rect {
@@ -757,15 +878,7 @@ pub mod imp {
         /// cover now, to be drawn again when they change.
         fn drawn(&self) -> [Rect; 2] {
             if let Some(selection) = self.selection() {
-                [
-                    Rect {
-                        left: selection.left - 1,
-                        top: selection.top - 1,
-                        right: selection.right + 1,
-                        bottom: selection.bottom + 1,
-                    },
-                    self.size_label(selection).1,
-                ]
+                [Self::outline(selection), self.size_label(selection).1]
             } else {
                 let hint = self.hint().1;
                 [hint, hint]
@@ -774,6 +887,12 @@ pub mod imp {
 
         /// Repaints what was drawn `before` and what is drawn now.
         fn redraw(&self, hwnd: HWND, before: [Rect; 2]) {
+            if let Behind::Live { pixels } = self.behind {
+                if let Some(all) = union(before.into_iter().chain(self.drawn())) {
+                    self.paint_live(hwnd, pixels, all);
+                }
+                return;
+            }
             for part in before.into_iter().chain(self.drawn()) {
                 // SAFETY: the window is this overlay's.
                 unsafe {
@@ -796,7 +915,120 @@ pub mod imp {
             }
         }
 
-        fn paint(&self, hwnd: HWND) {
+        /// The whole overlay, in its own coordinates.
+        fn all(&self) -> Rect {
+            Rect {
+                left: 0,
+                top: 0,
+                right: self.width,
+                bottom: self.height,
+            }
+        }
+
+        /// The outline of the box `selection`: a pixel around it.
+        fn outline(selection: Rect) -> Rect {
+            Rect {
+                left: selection.left - 1,
+                top: selection.top - 1,
+                right: selection.right + 1,
+                bottom: selection.bottom + 1,
+            }
+        }
+
+        /// Draws the part `dirty` of a live overlay and shows it. `pixels`
+        /// are the back canvas's.
+        fn paint_live(&self, hwnd: HWND, pixels: *mut u32, dirty: Rect) {
+            let Some(dirty) = dirty.intersect(self.all()) else {
+                return;
+            };
+            let change = |area: Rect, to: &dyn Fn(&mut [u32])| {
+                let Some(area) = area.intersect(dirty) else {
+                    return;
+                };
+                for y in area.top..area.bottom {
+                    let start = y as usize * self.width as usize + area.left as usize;
+                    // SAFETY: within the canvas, as `dirty` is, which lives
+                    // as long as the overlay; GDI is flushed first.
+                    to(unsafe {
+                        std::slice::from_raw_parts_mut(pixels.add(start), area.width() as usize)
+                    });
+                }
+            };
+            // GDI leaves the top bits 0, which would be nothing at all.
+            let cover = |row: &mut [u32]| row.iter_mut().for_each(|p| *p |= OPAQUE);
+            // SAFETY: draws on the back canvas with objects made here.
+            unsafe {
+                let _ = GdiFlush();
+                change(dirty, &|row| row.fill(LIVE_DIM));
+                let (text, place) = if let Some(selection) = self.selection() {
+                    change(Self::outline(selection), &|row| {
+                        row.fill(OPAQUE | 0x00ff_ffff);
+                    });
+                    change(selection, &|row| row.fill(LIVE_BRIGHT));
+                    self.size_label(selection)
+                } else {
+                    self.hint()
+                };
+                self.draw_label(&text, place);
+                let _ = GdiFlush();
+                change(place, &cover);
+            }
+            self.present(hwnd, dirty);
+        }
+
+        /// Makes a live overlay fully see-through and waits until the screen
+        /// shows it so. `pixels` are the back canvas's.
+        fn vanish(&self, hwnd: HWND, pixels: *mut u32) {
+            let count = self.width as usize * self.height as usize;
+            // SAFETY: the canvas holds that many pixels and lives as long as
+            // the overlay; GDI is flushed first. The rest only waits.
+            unsafe {
+                let _ = GdiFlush();
+                std::slice::from_raw_parts_mut(pixels, count).fill(0);
+                self.present(hwnd, self.all());
+                // The first may end with a frame already under way.
+                let _ = DwmFlush();
+                let _ = DwmFlush();
+            }
+        }
+
+        /// Shows the part `dirty` of the back canvas on a live overlay.
+        fn present(&self, hwnd: HWND, dirty: Rect) {
+            // SAFETY: passes the canvas, as large as the window, with plain
+            // structs that live for the call.
+            unsafe {
+                let at = POINT {
+                    x: self.screens.bounds.left,
+                    y: self.screens.bounds.top,
+                };
+                let size = SIZE {
+                    cx: self.width,
+                    cy: self.height,
+                };
+                let from = POINT::default();
+                let blend = BLENDFUNCTION {
+                    BlendOp: AC_SRC_OVER as u8,
+                    BlendFlags: 0,
+                    SourceConstantAlpha: 255,
+                    AlphaFormat: AC_SRC_ALPHA as u8,
+                };
+                let dirty = rect(dirty);
+                let info = UPDATELAYEREDWINDOWINFO {
+                    cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
+                    pptDst: &raw const at,
+                    psize: &raw const size,
+                    hdcSrc: self.back.dc,
+                    pptSrc: &raw const from,
+                    pblend: &raw const blend,
+                    dwFlags: ULW_ALPHA,
+                    prcDirty: &raw const dirty,
+                    ..Default::default()
+                };
+                let _ = UpdateLayeredWindowIndirect(hwnd, &raw const info);
+            }
+        }
+
+        fn paint(&self, hwnd: HWND, bright: &Canvas, dim: &Canvas) {
             // SAFETY: draws within BeginPaint and EndPaint, from canvases
             // the size of the window.
             unsafe {
@@ -811,7 +1043,7 @@ pub mod imp {
                     clip.top,
                     cw,
                     ch,
-                    Some(self.dim.dc),
+                    Some(dim.dc),
                     clip.left,
                     clip.top,
                     SRCCOPY,
@@ -823,17 +1055,12 @@ pub mod imp {
                         selection.top,
                         selection.width(),
                         selection.height(),
-                        Some(self.bright.dc),
+                        Some(bright.dc),
                         selection.left,
                         selection.top,
                         SRCCOPY,
                     );
-                    let frame = RECT {
-                        left: selection.left - 1,
-                        top: selection.top - 1,
-                        right: selection.right + 1,
-                        bottom: selection.bottom + 1,
-                    };
+                    let frame = rect(Self::outline(selection));
                     FrameRect(back, &raw const frame, HBRUSH(self.border.0.0));
                     let (text, place) = self.size_label(selection);
                     self.draw_label(&text, place);
@@ -881,7 +1108,11 @@ pub mod imp {
         // SAFETY: Win32 calls on this overlay's own window.
         unsafe {
             match msg {
-                WM_PAINT => o.paint(hwnd),
+                WM_PAINT => match &o.behind {
+                    Behind::Frozen { bright, dim } => o.paint(hwnd, bright, dim),
+                    // Drawn whenever it changes.
+                    Behind::Live { .. } => return DefWindowProcW(hwnd, msg, wparam, lparam),
+                },
                 // Painting covers all of it.
                 WM_ERASEBKGND => return LRESULT(1),
                 WM_LBUTTONDOWN => {
@@ -933,9 +1164,14 @@ pub mod imp {
                 // Only when the picture no longer matches the screen: a game
                 // leaving full screen as the overlay shows sends this too.
                 WM_DISPLAYCHANGE => {
-                    let now: Vec<Option<Rect>> =
-                        o.monitors.iter().map(|&m| monitor_rect(m)).collect();
-                    let before: Vec<Option<Rect>> = o.layout.iter().copied().map(Some).collect();
+                    let now: Vec<Option<Rect>> = o
+                        .screens
+                        .monitors
+                        .iter()
+                        .map(|&m| monitor_rect(m))
+                        .collect();
+                    let before: Vec<Option<Rect>> =
+                        o.screens.layout.iter().copied().map(Some).collect();
                     if now != before {
                         o.finish(Pick::Cancel);
                     }
@@ -949,22 +1185,48 @@ pub mod imp {
         LRESULT(0)
     }
 
-    /// Shows `frame`, all screens' pictures, over them and waits for the
-    /// user's choice. `parts` are the screens in it, captured from
-    /// `monitors`. `front`, the window in front before, is put back in
-    /// front after, unless the user switched to another one.
+    /// Covers the screens `over` and waits for the user's choice. `parts`
+    /// are their pictures to show frozen, `None` to only dim them. `front`,
+    /// the window in front before, is put back in front after, unless the
+    /// user switched to another one. Without `parts`, also captures the
+    /// screens as soon as something is picked and the overlay can't be seen
+    /// anymore.
     fn show(
-        frame: &Frame,
-        parts: Vec<Part>,
-        monitors: Vec<HMONITOR>,
+        over: Screens,
+        parts: Option<Vec<Part>>,
         front: HWND,
-    ) -> Result<Pick, String> {
+        hint: &'static str,
+    ) -> Result<(Pick, Option<Captured>), String> {
         let failed = || "Couldn't show the screen to choose a region on".to_owned();
-        let (width, height) = (frame.width as i32, frame.height as i32);
-        let count = frame.width * frame.height;
-        let (bright, bright_bits) = Canvas::new(width, height).ok_or_else(failed)?;
-        let (dim, dim_bits) = Canvas::new(width, height).ok_or_else(failed)?;
-        let (back, _) = Canvas::new(width, height).ok_or_else(failed)?;
+        let (width, height) = (over.bounds.width(), over.bounds.height());
+        let (back, pixels) = Canvas::new(width, height).ok_or_else(failed)?;
+        let behind = match parts {
+            Some(parts) => frozen(over.bounds, &parts).ok_or_else(failed)?,
+            None => Behind::Live { pixels },
+        };
+        // SAFETY: plain Win32 calls; the window and everything made for it
+        // are destroyed before returning.
+        unsafe {
+            // In case the process isn't aware of each screen's scale, so
+            // that the window covers the screen pixel for pixel.
+            let dpi_before =
+                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let picked = run(over, front, hint, (behind, back));
+            if !dpi_before.is_invalid() {
+                SetThreadDpiAwarenessContext(dpi_before);
+            }
+            picked.ok_or_else(failed)
+        }
+    }
+
+    /// The pictures of the screens `parts`, bright and dimmed, each where its
+    /// screen is within `bounds`.
+    fn frozen(bounds: Rect, parts: &[Part]) -> Option<Behind> {
+        let (width, height) = (bounds.width(), bounds.height());
+        let row_width = width as usize;
+        let count = row_width * height as usize;
+        let (bright, bright_bits) = Canvas::new(width, height)?;
+        let (dim, dim_bits) = Canvas::new(width, height)?;
         // SAFETY: each canvas holds `count` pixels, alive as long as it
         // is, and GDI doesn't touch them until after this.
         unsafe {
@@ -973,50 +1235,19 @@ pub mod imp {
             // Black where no screen is.
             bright.fill(0);
             dim.fill(0);
-            for part in &parts {
-                let x = (part.bounds.left - frame.left) as usize;
-                let y = (part.bounds.top - frame.top) as usize;
+            for part in parts {
+                let x = (part.bounds.left - bounds.left) as usize;
+                let y = (part.bounds.top - bounds.top) as usize;
                 let w = part.bounds.width() as usize;
                 let rows = part.bright.chunks_exact(w).zip(part.dim.chunks_exact(w));
                 for (row, (b, d)) in rows.enumerate() {
-                    let start = (y + row) * frame.width + x;
+                    let start = (y + row) * row_width + x;
                     bright[start..start + w].copy_from_slice(b);
                     dim[start..start + w].copy_from_slice(d);
                 }
             }
         }
-        let to_overlay = |r: Rect| Rect {
-            left: r.left - frame.left,
-            top: r.top - frame.top,
-            right: r.right - frame.left,
-            bottom: r.bottom - frame.top,
-        };
-        let hint_area = parts
-            .iter()
-            .find(|p| p.pointer)
-            .or_else(|| parts.first())
-            .map_or_else(|| to_overlay(frame.bounds()), |p| to_overlay(p.bounds));
-        let layout = parts.iter().map(|p| p.bounds).collect();
-        // The previews are in the canvases now.
-        drop(parts);
-        // SAFETY: plain Win32 calls; the window and everything made for it
-        // are destroyed before returning.
-        unsafe {
-            // In case the process isn't aware of each screen's scale, so
-            // that the window covers the screen pixel for pixel.
-            let dpi_before =
-                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            let picked = run(
-                frame,
-                (monitors, layout, hint_area),
-                front,
-                (bright, dim, back),
-            );
-            if !dpi_before.is_invalid() {
-                SetThreadDpiAwarenessContext(dpi_before);
-            }
-            picked.ok_or_else(failed)
-        }
+        Some(Behind::Frozen { bright, dim })
     }
 
     /// Handles the thread's messages until the user chooses. The code to
@@ -1037,8 +1268,9 @@ pub mod imp {
         None
     }
 
-    /// Makes the overlay's window over `frame`, not shown yet.
-    unsafe fn create_window(frame: &Frame) -> Option<HWND> {
+    /// Makes the overlay's window over `bounds`, not shown yet; with `live`,
+    /// one that can be seen through.
+    unsafe fn create_window(bounds: Rect, live: bool) -> Option<HWND> {
         // SAFETY: see `show`.
         unsafe {
             let instance = HINSTANCE(GetModuleHandleW(PCWSTR::null()).ok()?.0);
@@ -1053,15 +1285,19 @@ pub mod imp {
             };
             // Fails harmlessly when the class exists from an earlier time.
             RegisterClassExW(&raw const class_info);
+            let mut style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
+            if live {
+                style |= WS_EX_LAYERED;
+            }
             let hwnd = CreateWindowExW(
-                WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                style,
                 class,
                 w!("hdrshot region"),
                 WS_POPUP,
-                frame.left,
-                frame.top,
-                frame.width as i32,
-                frame.height as i32,
+                bounds.left,
+                bounds.top,
+                bounds.width(),
+                bounds.height(),
                 None,
                 None,
                 Some(instance),
@@ -1082,15 +1318,16 @@ pub mod imp {
 
     /// Makes the overlay window and runs it until the user chooses.
     unsafe fn run(
-        frame: &Frame,
-        (monitors, layout, hint_area): (Vec<HMONITOR>, Vec<Rect>, Rect),
+        screens: Screens,
         front: HWND,
-        (bright, dim, mut back): (Canvas, Canvas, Canvas),
-    ) -> Option<Pick> {
-        let (width, height) = (frame.width as i32, frame.height as i32);
+        hint: &'static str,
+        (behind, mut back): (Behind, Canvas),
+    ) -> Option<(Pick, Option<Captured>)> {
+        let (width, height) = (screens.bounds.width(), screens.bounds.height());
         // SAFETY: see `show`.
         unsafe {
-            let hwnd = create_window(frame)?;
+            let live = matches!(behind, Behind::Live { .. });
+            let hwnd = create_window(screens.bounds, live)?;
             let dpi = match GetDpiForWindow(hwnd) {
                 0 => 96,
                 dpi => dpi as i32,
@@ -1119,8 +1356,7 @@ pub mod imp {
             let overlay = Rc::new(Overlay {
                 width,
                 height,
-                bright,
-                dim,
+                behind,
                 back,
                 _font: Object(font.into()),
                 border: Object(CreateSolidBrush(COLORREF(0x00ff_ffff)).into()),
@@ -1128,9 +1364,8 @@ pub mod imp {
                 gap: scaled(6),
                 pad: scaled(4),
                 min_drag: scaled(super::MIN_DRAG),
-                monitors,
-                layout,
-                hint_area,
+                screens,
+                hint,
                 anchor: Cell::new(None),
                 pointer: Cell::new((0, 0)),
                 picked: Cell::new(None),
@@ -1139,6 +1374,9 @@ pub mod imp {
             });
             OVERLAY.with(|o| *o.borrow_mut() = Some(overlay.clone()));
             SetTimer(Some(hwnd), TIMER_ID, TIMEOUT_MS, None);
+            if let Behind::Live { pixels } = overlay.behind {
+                overlay.paint_live(hwnd, pixels, overlay.all());
+            }
             let _ = ShowWindow(hwnd, SW_SHOW);
             // Painted at once, not a blank window first.
             let _ = UpdateWindow(hwnd);
@@ -1150,6 +1388,16 @@ pub mod imp {
             let quit = pump_until_picked(&overlay);
             let _ = KillTimer(Some(hwnd), TIMER_ID);
             let _ = ReleaseCapture();
+            let pick = overlay.picked.get().unwrap_or(Pick::Cancel);
+            // Before the overlay goes: the window in front before would then
+            // take time to draw itself with the focus again.
+            let captured = match overlay.behind {
+                Behind::Live { pixels } if pick != Pick::Cancel => {
+                    overlay.vanish(hwnd, pixels);
+                    Some(capture_screens())
+                }
+                Behind::Live { .. } | Behind::Frozen { .. } => None,
+            };
             // Not when the user switched to another window, which cancels.
             let had_focus = GetForegroundWindow() == hwnd;
             let _ = DestroyWindow(hwnd);
@@ -1161,7 +1409,7 @@ pub mod imp {
             if let Some(code) = quit {
                 PostQuitMessage(code);
             }
-            Some(overlay.picked.get().unwrap_or(Pick::Cancel))
+            Some((pick, captured))
         }
     }
 

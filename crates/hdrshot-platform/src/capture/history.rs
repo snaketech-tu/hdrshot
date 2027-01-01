@@ -43,6 +43,13 @@ pub(crate) fn cancelled() {
 /// Remembers how the screenshot `taken` went.
 pub(crate) fn add(how: &'static str, taken: &Taken) {
     let outcome = match taken {
+        // Its file is deleted once copied.
+        Ok(shot) if shot.clipboard_only => format!(
+            "took {:?} of {} to copy, HDR {}",
+            shot.area,
+            shot.game,
+            if shot.hdr { "on" } else { "off" }
+        ),
         Ok(shot) => format!(
             "saved {:?} of {}, HDR {}, {}",
             shot.area,

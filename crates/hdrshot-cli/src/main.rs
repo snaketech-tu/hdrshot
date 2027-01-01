@@ -269,16 +269,30 @@ struct Args {
 
     /// What --capture and the screenshot shortcut take: window (only the
     /// window in front, such as the game), screen (the whole screen it is
-    /// on), all (every screen in one picture) or region (all screens freeze:
-    /// drag a box, or click a window; Escape cancels).
+    /// on), all (every screen in one picture) or region (all screens freeze,
+    /// unless --live-region: drag a box, or click a window; Escape cancels).
     #[arg(long, value_enum, default_value_t = CaptureArea::Window, help_heading = SCREENSHOTS)]
     area: CaptureArea,
 
-    /// Wait this many seconds before --capture, e.g. to switch to the game,
-    /// and with --shortcuts after each press, e.g. to open a menu first.
+    /// Wait this many seconds, also fractions such as 0.25, before
+    /// --capture, e.g. to switch to the game, and with --shortcuts after
+    /// each press, e.g. to open a menu first.
     #[arg(long, value_name = "SECONDS", default_value_t = 0.0, value_parser = seconds,
           help_heading = SCREENSHOTS)]
     delay: f64,
+
+    /// Pick regions on the screen as it goes on, only dimmed, instead of on
+    /// a frozen picture. The screenshot is taken right after the region is
+    /// picked.
+    #[arg(long, help_heading = SCREENSHOTS)]
+    live_region: bool,
+
+    /// With --capture --area region, only copy the region to the clipboard,
+    /// as a PNG: nothing is saved in the screenshot folder. HDR regions are
+    /// copied for Discord, as with --copy; --copy-small and --copy-file
+    /// apply too, the latter keeping the HDR tag other apps need.
+    #[arg(long, requires = "capture", help_heading = SCREENSHOTS)]
+    clipboard_only: bool,
 
     /// Keep running and take an HDR screenshot whenever a shortcut is
     /// pressed, also in games, until Ctrl+C (Windows). Each is converted as
@@ -286,20 +300,32 @@ struct Args {
     #[arg(long, help_heading = SCREENSHOTS)]
     shortcuts: bool,
 
-    /// The shortcut that takes a screenshot with --shortcuts.
-    #[arg(long, value_enum, value_name = "KEYS", default_value_t = ShortcutKeys::CtrlShiftPrtscn,
+    /// The shortcut that takes a screenshot with --shortcuts: one key with
+    /// any of ctrl, alt, shift and win, joined with - or +, such as
+    /// ctrl-shift-f9, or off. Keys are letters, digits, f1 to f24, prtscn,
+    /// pause, insert, home, num0 to num9 and the like.
+    #[arg(long, value_name = "KEYS", default_value = "ctrl-shift-prtscn", value_parser = shortcut,
           help_heading = SCREENSHOTS)]
-    screenshot_shortcut: ShortcutKeys,
+    screenshot_shortcut: capture::Shortcut,
 
     /// The shortcut that takes a region screenshot with --shortcuts.
-    #[arg(long, value_enum, value_name = "KEYS", default_value_t = ShortcutKeys::CtrlAltPrtscn,
+    #[arg(long, value_name = "KEYS", default_value = "ctrl-alt-prtscn", value_parser = shortcut,
           help_heading = SCREENSHOTS)]
-    region_shortcut: ShortcutKeys,
+    region_shortcut: capture::Shortcut,
+
+    /// The shortcut that copies a region to the clipboard with --shortcuts,
+    /// without saving it (see --clipboard-only). Off unless given.
+    #[arg(long, value_name = "KEYS", default_value = "off", value_parser = shortcut,
+          help_heading = SCREENSHOTS)]
+    region_copy_shortcut: capture::Shortcut,
 
     /// The buttons on a game controller that take a screenshot with
     /// --shortcuts: two or three of A, B, X, Y, LB, RB, LT, RT, View, Menu,
-    /// LS, RS, Up, Down, Left, Right joined with +, or off. The Xbox button
-    /// is kept by Windows for Game Bar.
+    /// LS, RS, Up, Down, Left, Right joined with +, or off. PlayStation
+    /// controllers go by the same names or their own (Cross, L1, Create,
+    /// Options) and add PS, Touchpad and, on a DualSense Edge, FnLeft,
+    /// FnRight, PaddleLeft and PaddleRight. The Xbox button is kept by
+    /// Windows for Game Bar.
     #[arg(long, value_name = "BUTTONS", default_value = "view+rb", value_parser = buttons,
           help_heading = SCREENSHOTS)]
     controller_shortcut: capture::controller::Buttons,
@@ -346,6 +372,11 @@ struct Args {
     /// Play a soft click when a screenshot is taken.
     #[arg(long, help_heading = SCREENSHOTS)]
     shutter_sound: bool,
+
+    /// Play this WAV file, up to 10 MB, when a screenshot is taken instead
+    /// of the click.
+    #[arg(long, value_name = "FILE", help_heading = SCREENSHOTS)]
+    shutter_sound_file: Option<PathBuf>,
 }
 
 /// The help section of the screenshot options.
@@ -403,27 +434,6 @@ enum OutputKind {
     Sdr,
 }
 
-#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
-enum ShortcutKeys {
-    CtrlShiftPrtscn,
-    CtrlPrtscn,
-    ShiftPrtscn,
-    CtrlAltPrtscn,
-    Off,
-}
-
-impl From<ShortcutKeys> for capture::Shortcut {
-    fn from(keys: ShortcutKeys) -> Self {
-        match keys {
-            ShortcutKeys::CtrlShiftPrtscn => Self::CtrlShiftPrintScreen,
-            ShortcutKeys::CtrlPrtscn => Self::CtrlPrintScreen,
-            ShortcutKeys::ShiftPrtscn => Self::ShiftPrintScreen,
-            ShortcutKeys::CtrlAltPrtscn => Self::CtrlAltPrintScreen,
-            ShortcutKeys::Off => Self::Off,
-        }
-    }
-}
-
 #[derive(clap::ValueEnum, Clone, Copy, Debug)]
 enum Generate {
     Bash,
@@ -440,6 +450,11 @@ fn nits(value: &str) -> Result<f32, String> {
         Ok(nits) if nits.is_finite() && nits > 0.0 => Ok(nits),
         _ => Err("expected a number of nits above 0".into()),
     }
+}
+
+/// A keyboard shortcut's value, such as `ctrl-shift-prtscn`.
+fn shortcut(value: &str) -> Result<capture::Shortcut, String> {
+    value.parse()
 }
 
 /// A controller shortcut's value, such as `view+rb`.
@@ -653,7 +668,11 @@ fn main() -> ExitCode {
         eprintln!("{e}");
         return ExitCode::from(2);
     }
-    capture::sound::set_shutter(args.shutter_sound);
+    if let Err(e) = capture::sound::set_file(args.shutter_sound_file.as_deref()) {
+        eprintln!("--shutter-sound-file: {e}");
+        return ExitCode::from(2);
+    }
+    capture::sound::set_shutter(args.shutter_sound || args.shutter_sound_file.is_some());
     if args.view {
         return view(&args, &options);
     }
@@ -971,6 +990,25 @@ mod tests {
             "add {missing:?} to docs/feature-parity.md, with the desktop app's \
              counterpart (the rule is in CONTRIBUTING.md)"
         );
+    }
+
+    #[test]
+    fn shortcuts_take_the_old_names_and_any_keys() {
+        let args = Args::try_parse_from(["hdrshot", "--shortcuts"]).unwrap();
+        assert_eq!(
+            args.screenshot_shortcut,
+            capture::Shortcut::CTRL_SHIFT_PRTSCN
+        );
+        assert_eq!(args.region_shortcut, capture::Shortcut::CTRL_ALT_PRTSCN);
+        assert!(args.region_copy_shortcut.is_off());
+        let parse = |keys: &str| {
+            Args::try_parse_from(["hdrshot", "--shortcuts", "--region-copy-shortcut", keys])
+                .map(|args| args.region_copy_shortcut.to_string())
+        };
+        assert_eq!(parse("shift-prtscn").unwrap(), "Shift+PrtScn");
+        assert_eq!(parse("ctrl+alt+f9").unwrap(), "Ctrl+Alt+F9");
+        assert!(parse("a").is_err());
+        assert!(Args::try_parse_from(["hdrshot", "--clipboard-only", "a.jxr"]).is_err());
     }
 
     #[test]

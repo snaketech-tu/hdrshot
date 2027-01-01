@@ -3,8 +3,10 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use hdrshot_core::share::{self, DISCORD_LIMIT, megabytes};
-use hdrshot_core::{ConvertOptions, Outputs};
+use hdrshot_core::share::{self, CopyShot, DISCORD_LIMIT, ShotCopy, megabytes};
+use hdrshot_core::{ConvertOptions, Outputs, capture};
+
+use crate::Args;
 
 /// A saved image to copy.
 pub enum Picked {
@@ -101,6 +103,39 @@ pub fn copy(
     let file = share::clipboard_file(&name, &bytes, hdr).map_err(|e| e.to_string())?;
     set(&file)?;
     Ok(message)
+}
+
+/// Copies `shot`, taken only for copying, as the copy options of `args`
+/// say: for Discord unless `--copy-file`. Returns the copy and the message
+/// to print.
+pub fn copy_only(
+    shot: &capture::Shot,
+    options: &ConvertOptions,
+    args: &Args,
+) -> Result<(ShotCopy, String), String> {
+    let for_discord = !args.copy_file;
+    let how = CopyShot {
+        hdr: options.output.hdr().is_some(),
+        for_discord,
+        small: args.copy_small,
+    };
+    let copy = share::copy_shot(&shot.path, options, how).map_err(|e| e.to_string())?;
+    set(&copy.file)?;
+    let mut message = format!(
+        "Copied a region of {} ({}×{}, {}) to the clipboard",
+        shot.game,
+        copy.width,
+        copy.height,
+        megabytes(copy.bytes)
+    );
+    if for_discord && copy.bytes > DISCORD_LIMIT {
+        message.push_str(if args.copy_small {
+            "; even a 720p copy is over Discord's 10 MB limit"
+        } else {
+            "; it is over Discord's 10 MB limit (--copy-small copies a smaller version)"
+        });
+    }
+    Ok((copy, message))
 }
 
 /// Copies the saved file `path` itself to the clipboard, unchanged.

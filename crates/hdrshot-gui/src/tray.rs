@@ -20,6 +20,7 @@ pub(crate) enum TrayEvent {
     Screenshot,
     /// Chose Take a region screenshot.
     RegionScreenshot,
+    CopyRegion,
     Quit,
 }
 
@@ -110,6 +111,7 @@ mod imp {
     const QUIT: usize = 3;
     const SCREENSHOT: usize = 4;
     const REGION: usize = 5;
+    const COPY_REGION: usize = 6;
 
     /// The icon and the hidden window that receives its messages.
     pub struct Icon {
@@ -314,6 +316,12 @@ mod imp {
                 REGION,
                 wide("Take a region screenshot").as_ptr(),
             );
+            AppendMenuW(
+                menu,
+                MF_STRING,
+                COPY_REGION,
+                wide("Copy a region without saving").as_ptr(),
+            );
             let watch_label = match watch {
                 WatchItem::None => None,
                 WatchItem::Pause => Some("Pause watching"),
@@ -347,6 +355,7 @@ mod imp {
                 TOGGLE => Some(TrayEvent::TogglePause),
                 SCREENSHOT => Some(TrayEvent::Screenshot),
                 REGION => Some(TrayEvent::RegionScreenshot),
+                COPY_REGION => Some(TrayEvent::CopyRegion),
                 QUIT => Some(TrayEvent::Quit),
                 _ => None,
             }
