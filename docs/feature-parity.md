@@ -72,6 +72,8 @@ feature lives when it isn't a saved setting.
 | Shortcuts that work in games | `--shortcuts` | Registered while the app runs |
 | Screenshot shortcut | `--screenshot-shortcut` | `screenshot_shortcut` |
 | Region shortcut | `--region-shortcut` | `region_shortcut` |
+| Copy a region without saving it | `--clipboard-only`, `--region-copy-shortcut` | `region_copy_shortcut` |
+| Pick regions on the live screen | `--live-region` | `live_region` |
 | Controller shortcut | `--controller-shortcut` | `controller_shortcut` |
 | Screenshot folder | `--screenshot-dir` | `screenshot_dir` |
 | A folder per game | `--no-game-folders` | `screenshot_game_folders` |
@@ -82,6 +84,7 @@ feature lives when it isn't a saved setting.
 | Screenshot SDR format | `--screenshot-sdr-format` | `screenshot_output`, its `SdrFormat` |
 | Afterwards: copy, open the folder, nothing | `--copy`, `--copy-small`, `--reveal` | `after_shot` |
 | Shutter sound | `--shutter-sound` | `shutter_sound` |
+| Own sound file | `--shutter-sound-file` | `shutter_sound_file` |
 | HDR off warning | Printed | Toast or notification |
 | HDR off: saved as SDR (`_sdr`, no `_hdr`) | Same core capture | Same core capture |
 

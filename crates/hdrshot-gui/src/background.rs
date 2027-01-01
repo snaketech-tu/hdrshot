@@ -51,7 +51,8 @@ impl App {
             TrayEvent::Open => self.show_window(ctx),
             TrayEvent::TogglePause => self.watch.toggle_pause(),
             TrayEvent::Screenshot => self.screenshot_from_tray(ctx),
-            TrayEvent::RegionScreenshot => self.region_from_tray(ctx),
+            TrayEvent::RegionScreenshot => self.region_from_tray(false, ctx),
+            TrayEvent::CopyRegion => self.region_from_tray(true, ctx),
             TrayEvent::Quit => self.visibility = Visibility::Quitting,
         }
     }

@@ -38,8 +38,8 @@ real HDR on Windows and macOS.
 ## Screenshots (Windows)
 
 Press **Ctrl+Shift+PrtScn** to capture the game window, or hold **View** and
-press **RB** on a controller. **Ctrl+Alt+PrtScn** lets you drag a region,
-across monitors if needed. Captures are saved under `Pictures\hdrshot` in a
+press **RB** on an Xbox controller (**Create** and **R1** on a PlayStation
+one). **Ctrl+Alt+PrtScn** lets you drag a region, across monitors if needed. Captures are saved under `Pictures\hdrshot` in a
 folder per game, converted to the formats you picked, and copied to the
 clipboard ready for Discord. The **Screenshots** tab lists them by game and
 date.

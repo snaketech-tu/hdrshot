@@ -18,45 +18,15 @@ use rayon::prelude::*;
 pub mod controller;
 pub mod fresh;
 pub mod history;
+mod playstation;
 pub mod region;
+pub mod shortcut;
 pub mod sound;
+
+pub use shortcut::Shortcut;
 
 /// Whether this platform can take HDR screenshots.
 pub const SUPPORTED: bool = cfg!(windows);
-
-/// The keyboard shortcut that takes a screenshot, from any app.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum Shortcut {
-    Off,
-    CtrlShiftPrintScreen,
-    CtrlPrintScreen,
-    ShiftPrintScreen,
-    CtrlAltPrintScreen,
-}
-
-impl Shortcut {
-    /// The choices, in the order the Settings page offers them, for both
-    /// shortcuts. When both are the same, the region shortcut says to
-    /// choose another.
-    pub const ALL: [Self; 5] = [
-        Self::CtrlShiftPrintScreen,
-        Self::CtrlPrintScreen,
-        Self::ShiftPrintScreen,
-        Self::CtrlAltPrintScreen,
-        Self::Off,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Off => "Off",
-            Self::CtrlShiftPrintScreen => "Ctrl+Shift+PrtScn",
-            Self::CtrlPrintScreen => "Ctrl+PrtScn",
-            Self::ShiftPrintScreen => "Shift+PrtScn",
-            Self::CtrlAltPrintScreen => "Ctrl+Alt+PrtScn",
-        }
-    }
-}
 
 /// Which screen to capture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +74,10 @@ impl Area {
 /// Where and how screenshots are saved, from the settings. The shortcut's
 /// thread shares them with the app.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent settings, each named where it is set"
+)]
 pub struct Options {
     pub folder: PathBuf,
     pub area: Area,
@@ -120,13 +94,21 @@ pub struct Options {
     /// [`crate::ConvertOptions::originals_folder`]). Otherwise they are
     /// saved next to the images and deleted once converted.
     pub keep_originals: bool,
+    /// Let the user pick a region on the screen as it goes on, rather than
+    /// on a frozen picture of it. The screenshot is then taken right after the
+    /// region was picked.
+    pub live_region: bool,
+    /// Take region screenshots only for copying: the file goes to a
+    /// temporary folder instead of `folder`, and
+    /// [`crate::share::copy_shot`] makes the copy and deletes it.
+    pub clipboard_only: bool,
 }
 
 /// Refuses to take a screenshot without a folder for it, as the
 /// shortcut's thread has before the app has passed it one, rather than
-/// saving it wherever hdrshot was started.
+/// saving it wherever hdrshot was started. One only for copying needs none.
 pub fn check_folder(options: &Options) -> Result<(), String> {
-    if options.folder.as_os_str().is_empty() {
+    if !options.clipboard_only && options.folder.as_os_str().is_empty() {
         Err("Choose a folder for screenshots in Settings".to_owned())
     } else {
         Ok(())
@@ -146,6 +128,8 @@ pub struct Shot {
     /// whole screen was kept, as for a game in full screen or with no app
     /// window in front, whatever the setting.
     pub area: Area,
+    /// Taken only for copying (see [`Options::clipboard_only`]).
+    pub clipboard_only: bool,
 }
 
 /// The screenshot saved, or why not.
@@ -167,11 +151,13 @@ pub struct Hotkey {
     thread: imp::HotkeyThread,
 }
 
-/// Which of the two shortcuts a [`Hotkey`] is, as each needs its own id.
+/// Which of the shortcuts a [`Hotkey`] is, as each needs its own id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HotkeyKind {
     Screenshot,
     Region,
+    /// Takes a region only for copying.
+    RegionCopy,
 }
 
 impl Hotkey {
@@ -190,6 +176,7 @@ impl Hotkey {
             let id = match kind {
                 HotkeyKind::Screenshot => imp::HOTKEY_ID,
                 HotkeyKind::Region => imp::REGION_HOTKEY_ID,
+                HotkeyKind::RegionCopy => imp::REGION_COPY_HOTKEY_ID,
             };
             imp::HotkeyThread::start_with(shortcut, id, press).map(|thread| Self { thread })
         }
@@ -931,8 +918,7 @@ pub mod imp {
     };
     use windows::Win32::System::Variant::{VARIANT, VT_LPWSTR};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey,
-        UnregisterHotKey, VK_SNAPSHOT,
+        MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
     };
     use windows::Win32::UI::Shell::{FOLDERID_Pictures, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -951,6 +937,7 @@ pub mod imp {
     /// The hotkeys' ids, one for each shortcut, as each has a thread.
     pub const HOTKEY_ID: i32 = 1;
     pub const REGION_HOTKEY_ID: i32 = 2;
+    pub const REGION_COPY_HOTKEY_ID: i32 = 3;
 
     /// A thread that owns the registered hotkey and waits for presses.
     pub struct HotkeyThread {
@@ -967,13 +954,11 @@ pub mod imp {
             hotkey_id: i32,
             mut press: impl FnMut() + Send + 'static,
         ) -> Result<Self, String> {
-            let modifiers = match shortcut {
-                Shortcut::Off => return Err("No shortcut".to_owned()),
-                Shortcut::CtrlShiftPrintScreen => MOD_CONTROL | MOD_SHIFT,
-                Shortcut::CtrlPrintScreen => MOD_CONTROL,
-                Shortcut::ShiftPrintScreen => MOD_SHIFT,
-                Shortcut::CtrlAltPrintScreen => MOD_CONTROL | MOD_ALT,
-            };
+            if shortcut.is_off() {
+                return Err("No shortcut".to_owned());
+            }
+            let modifiers = shortcut.hot_key_modifiers() | MOD_NOREPEAT;
+            let key = shortcut.virtual_key();
             let (ready, registered) = sync_channel(1);
             let handle = std::thread::spawn(move || {
                 // SAFETY: plain Win32 calls on this thread's own queue and
@@ -983,9 +968,7 @@ pub mod imp {
                     // can't arrive before there is one.
                     let mut msg = MSG::default();
                     let _ = PeekMessageW(&raw mut msg, None, WM_USER, WM_USER, PM_NOREMOVE);
-                    let modifiers = HOT_KEY_MODIFIERS(modifiers.0 | MOD_NOREPEAT.0);
-                    let result =
-                        RegisterHotKey(None, hotkey_id, modifiers, u32::from(VK_SNAPSHOT.0));
+                    let result = RegisterHotKey(None, hotkey_id, modifiers, key);
                     let ok = result.is_ok();
                     let _ = ready.send(result.map(|()| GetCurrentThreadId()));
                     if !ok {
@@ -1007,8 +990,7 @@ pub mod imp {
             } else {
                 let _ = handle.join();
                 Err(format!(
-                    "{} is taken by another app. Choose another shortcut.",
-                    shortcut.label()
+                    "{shortcut} is taken by another app. Choose another shortcut."
                 ))
             }
         }
@@ -1104,7 +1086,11 @@ pub mod imp {
     pub fn save(frame: Frame, options: &Options, game: String, area: Area) -> Result<Shot, String> {
         // SAFETY: fills a plain struct.
         let now = unsafe { GetLocalTime() };
-        let folder = &shot_folder(options, &game, (now.wYear, now.wMonth));
+        let folder = &if options.clipboard_only {
+            crate::share::shot_to_copy_dir()
+        } else {
+            shot_folder(options, &game, (now.wYear, now.wMonth))
+        };
         std::fs::create_dir_all(folder)
             .map_err(|e| format!("Can't make {}: {e}", folder.display()))?;
         crate::capture::sound::shutter();
@@ -1155,6 +1141,7 @@ pub mod imp {
             game,
             hdr,
             area,
+            clipboard_only: options.clipboard_only,
         })
     }
 
@@ -1375,7 +1362,7 @@ pub mod imp {
     /// same time, so that a game on one screen and a chat on another match.
     pub fn capture_screens() -> Result<Vec<(Frame, HMONITOR)>, String> {
         // SAFETY: plain DXGI enumeration.
-        let monitors = unsafe { screens() }.map_err(|e| describe(&e))?;
+        let monitors = screens().map_err(|e| describe(&e))?;
         // As numbers, as handles can't go to other threads; they stay valid
         // as long as the screens are there.
         let handles: Vec<isize> = monitors.iter().map(|m| m.0 as isize).collect();
@@ -1470,7 +1457,7 @@ pub mod imp {
     }
 
     /// The screens that show part of the desktop.
-    unsafe fn screens() -> windows::core::Result<Vec<HMONITOR>> {
+    pub fn screens() -> windows::core::Result<Vec<HMONITOR>> {
         // SAFETY: plain DXGI enumeration.
         unsafe {
             let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
@@ -2163,6 +2150,7 @@ mod tests {
             month_folders: false,
             keep_originals: false,
             delay: Default::default(),
+            ..Options::default()
         };
         let folder = |options: &Options, game: &str| shot_folder(options, game, (2026, 12));
         assert_eq!(folder(&options, "Some Game"), Path::new("shots/Some Game"));
@@ -2295,6 +2283,7 @@ mod tests {
             month_folders: true,
             keep_originals: false,
             delay: Default::default(),
+            ..Options::default()
         };
         assert_eq!(
             shot_folder(&options, "Some Game", (2026, 3)),

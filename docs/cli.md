@@ -47,6 +47,7 @@ hdrshot --view --full-screen shot.jxr    # the same, full screen
 hdrshot --diagnostics                    # details for a bug report
 hdrshot --capture --delay 3 --copy       # HDR screenshot of the window in front in 3 s
 hdrshot --capture --area region          # drag a box on the frozen screen
+hdrshot --capture --area region --clipboard-only   # only copy it
 hdrshot --shortcuts --copy               # Ctrl+Shift+PrtScn in a game, until Ctrl+C
 ```
 
@@ -147,12 +148,15 @@ screenshot is SDR and hdrshot says so: it is saved as an SDR image named
 | Option | Effect |
 | --- | --- |
 | `--capture` | Take an HDR screenshot now and convert it. Run from a terminal, the window in front is the terminal, so give `--delay` or `--area screen`. If the screen comes out completely black even after about two seconds of tries, nothing is saved and the exit code is 1 |
-| `--area <window\|screen\|all\|region>` | What `--capture` and the screenshot shortcut take (default `window`): the window in front, the whole screen it is on, all screens in one picture, or a region: all screens freeze, drag a box (also across screens) or click a window, Escape cancels |
-| `--delay <SECONDS>` | Wait this long before `--capture`, and with `--shortcuts` after each press (default 0) |
+| `--area <window\|screen\|all\|region>` | What `--capture` and the screenshot shortcut take (default `window`): the window in front, the whole screen it is on, all screens in one picture, or a region: all screens freeze (unless `--live-region`), drag a box (also across screens) or click a window, Escape cancels |
+| `--delay <SECONDS>` | Wait this long before `--capture`, and with `--shortcuts` after each press (default 0, up to 3600). Fractions work: `0.25` is 250 milliseconds |
+| `--live-region` | Pick regions on the screen as it goes on, only dimmed, instead of on a frozen picture. The screenshot is taken right after the region is picked, within about a tenth of a second. A game in exclusive full screen can minimize when the overlay opens; leave this off for those |
+| `--clipboard-only` | With `--capture --area region`: only copy the region to the clipboard, as a PNG, and save nothing in the screenshot folder. HDR regions are copied for Discord, as with `--copy`; `--copy-small` scales down copies over 10 MB, and `--copy-file` keeps the HDR tag other apps need |
 | `--shortcuts` | Keep running and take a screenshot whenever a shortcut is pressed, also in games, until Ctrl+C. Each is converted, copied and shown as asked |
-| `--screenshot-shortcut <KEYS>` | The screenshot shortcut with `--shortcuts`: `ctrl-shift-prtscn` (default), `ctrl-prtscn`, `shift-prtscn`, `ctrl-alt-prtscn` or `off` |
-| `--region-shortcut <KEYS>` | The region shortcut with `--shortcuts`, from the same choices (default `ctrl-alt-prtscn`); it can't be the same as the screenshot shortcut |
-| `--controller-shortcut <BUTTONS>` | The buttons on a game controller that take a screenshot with `--shortcuts` (default `view+rb`): two or three of `a`, `b`, `x`, `y`, `lb`, `rb`, `lt`, `rt`, `view`, `menu`, `ls`, `rs`, `up`, `down`, `left`, `right` joined with `+`, or `off` |
+| `--screenshot-shortcut <KEYS>` | The screenshot shortcut with `--shortcuts` (default `ctrl-shift-prtscn`): one key with any of `ctrl`, `alt`, `shift` and `win`, joined with `-` or `+`, such as `ctrl-alt-f9`, or `off`. See [Shortcut keys](#shortcut-keys) |
+| `--region-shortcut <KEYS>` | The region shortcut with `--shortcuts` (default `ctrl-alt-prtscn`). Each shortcut must be different |
+| `--region-copy-shortcut <KEYS>` | The shortcut that copies a region to the clipboard with `--shortcuts` without saving it, as `--clipboard-only` does (default `off`) |
+| `--controller-shortcut <BUTTONS>` | The buttons on a game controller that take a screenshot with `--shortcuts` (default `view+rb`): two or three of `a`, `b`, `x`, `y`, `lb`, `rb`, `lt`, `rt`, `view`, `menu`, `ls`, `rs`, `up`, `down`, `left`, `right` joined with `+`, or `off`. See [PlayStation controllers](#playstation-controllers) for theirs |
 | `--screenshot-dir <FOLDER>` | Save screenshots in this folder (default `Pictures\hdrshot`) |
 | `--no-game-folders` | Save screenshots in the folder itself, not in a subfolder per game |
 | `--month-folders` | Save screenshots in a subfolder per month, such as `2026-12`, inside the game's subfolder |
@@ -161,6 +165,32 @@ screenshot is SDR and hdrshot says so: it is saved as an SDR image named
 | `--screenshot-format <png\|avif\|ultrahdr\|jxl>` | HDR format of screenshots (default: `--format`) |
 | `--screenshot-sdr-format <png\|jpeg>` | SDR format of screenshots (default: `--sdr-format`) |
 | `--shutter-sound` | Play a soft click when a screenshot is taken |
+| `--shutter-sound-file <FILE>` | Play this WAV file, up to 10 MB, instead of the click. `--capture` doesn't wait for a long one to end |
+
+#### Shortcut keys
+
+Letters, digits, `f1` to `f24`, `prtscn`, `pause`, `scrolllock`, `insert`,
+`delete`, `home`, `end`, `pageup`, `pagedown`, `up`, `down`, `left`, `right`,
+`space`, `tab`, `enter`, `backspace`, `plus`, `minus`, `comma`, `period`,
+`num0` to `num9`, `nummultiply`, `numadd`, `numsubtract`, `numdecimal` and
+`numdivide`. Keys used for typing need `ctrl`, `alt` or `win`. A shortcut is
+taken away from all other apps while hdrshot runs, so a few that nearly every
+app uses, such as Ctrl+C, are refused. On keyboards with an AltGr key,
+Ctrl+Alt with a letter or digit is the same as AltGr with it.
+
+#### PlayStation controllers
+
+DualShock 4, DualSense and DualSense Edge controllers work by cable,
+Bluetooth and Sony's wireless adapter, without Steam Input. Their buttons go by
+the names of the Xbox ones in the same place, or by their own: `cross`,
+`circle`, `square`, `triangle`, `l1`, `r1`, `l2`, `r2`, `l3`, `r3`, `create`
+(or `share`) and `options`. They also have `ps` and `touchpad`, and an Edge
+`fnleft`, `fnright`, `paddleleft` and `paddleright`.
+
+Over Bluetooth, an Edge only reports its Fn buttons and paddles in full
+reports. hdrshot asks for those when the shortcut uses such a button, and the
+app also while you record one with **Change**; the controller then sends them
+until it is turned off, which a few older games can't read.
 
 `--watch` and `--shortcuts` can run together; a screenshot saved inside the
 watch folder is converted once. With `--json`, each screenshot also prints a
@@ -168,6 +198,12 @@ line before its conversion:
 
 ```json
 {"screenshot":"C:\\Users\\you\\Pictures\\hdrshot\\Game\\Game 2026-11-29 20-15-02.jxr","game":"Game","hdr":true}
+```
+
+A region that is only copied prints this line instead, and no conversion:
+
+```json
+{"copied":"C:\\Users\\you\\AppData\\Local\\Temp\\hdrshot-clipboard\\Game 2026-11-29 20-15-02_hdr_discord.png","game":"Game","hdr":true,"width":800,"height":600}
 ```
 
 ## Messages and scripting
@@ -216,7 +252,7 @@ An input that failed or was not found has an `error` instead:
 | Code | Meaning |
 | --- | --- |
 | 0 | All files converted (or skipped because they already existed, or closed without saving with `--crop view`) |
-| 1 | At least one file failed or was not found, the copy or the move to the Recycle Bin failed, or `--capture` took no screenshot (also when a region was cancelled) |
+| 1 | At least one file failed or was not found, the copy or the move to the Recycle Bin failed, or `--capture` took no screenshot (also when a region was cancelled), or another app has a shortcut for `--shortcuts` already |
 | 2 | Invalid arguments, such as an unknown option, a value out of range, an unusable `--name` pattern or screenshot options off Windows |
 | 130 | Stopped with Ctrl+C |
 

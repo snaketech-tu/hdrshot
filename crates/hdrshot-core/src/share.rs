@@ -48,6 +48,116 @@ pub fn clipboard_file(name: &str, png: &[u8], hdr: bool) -> std::io::Result<Path
     Ok(path)
 }
 
+/// How long a screenshot taken only for copying can be left in its folder:
+/// one is deleted once copied, so only one of a run that was ended early is
+/// older.
+const SHOT_TO_COPY_FOR: std::time::Duration = std::time::Duration::from_hours(1);
+
+/// The temporary folder for a screenshot taken only for copying. Clears out
+/// any left there.
+#[cfg_attr(not(windows), allow(dead_code, reason = "used by the Windows capture"))]
+pub(crate) fn shot_to_copy_dir() -> PathBuf {
+    let dir = private_temp_dir("hdrshot-region-copy");
+    for file in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let old = file
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().is_ok_and(|age| age >= SHOT_TO_COPY_FOR));
+        if old {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
+    dir
+}
+
+/// How [`copy_shot`] makes the copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CopyShot {
+    /// Copy an HDR PNG when the screenshot is HDR, otherwise an SDR PNG.
+    pub hdr: bool,
+    /// Make an HDR PNG as Discord's Electron client needs it, without the
+    /// `cICP` chunk other viewers want (see [`crate::for_discord`]).
+    pub for_discord: bool,
+    /// Scale the copy down when it is over [`DISCORD_LIMIT`]. An HDR one
+    /// only when `for_discord`.
+    pub small: bool,
+}
+
+/// The copy [`copy_shot`] made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShotCopy {
+    /// The file to put on the clipboard.
+    pub file: PathBuf,
+    pub hdr: bool,
+    pub width: u32,
+    pub height: u32,
+    /// The size of the file.
+    pub bytes: u64,
+    /// Scaled down to fit [`DISCORD_LIMIT`].
+    pub smaller: bool,
+}
+
+/// Makes the file to put on the clipboard from a screenshot taken only for
+/// copying, as `options` say, and deletes the screenshot, also when this
+/// fails. The caller puts [`ShotCopy::file`] on the clipboard.
+pub fn copy_shot(shot: &Path, options: &ConvertOptions, copy: CopyShot) -> Result<ShotCopy> {
+    let made = make_shot_copy(shot, options, copy);
+    let _ = std::fs::remove_file(shot);
+    made
+}
+
+fn make_shot_copy(shot: &Path, options: &ConvertOptions, copy: CopyShot) -> Result<ShotCopy> {
+    let output = if copy.hdr {
+        crate::Output::Hdr(crate::HdrFormat::Png(crate::PngOptions {
+            for_discord: copy.for_discord,
+            ..hdr_png(options)
+        }))
+    } else {
+        crate::Output::Sdr(crate::SdrFormat::Png)
+    };
+    let options = ConvertOptions {
+        output,
+        ..options.clone()
+    };
+    let image = input::read_image(shot, &options.input)?;
+    let (width, height) = (image.width, image.height);
+    let converted = crate::convert_image(image, &options)?;
+    let hdr = converted.hdr.is_some();
+    let png = converted.hdr.or(converted.sdr).unwrap_or_default();
+    let (mut png, mut width, mut height) = match options.max_height {
+        Some(max) => {
+            let (width, height) = resize::fit_height(width, height, max);
+            (png, width, height)
+        }
+        None => (png, width, height),
+    };
+    let mut smaller = false;
+    let for_discord = hdr && copy.for_discord;
+    if copy.small
+        && (for_discord || !hdr)
+        && png.len() as u64 > DISCORD_LIMIT
+        && let Some(small) = smaller_png(shot, &options, hdr, DISCORD_LIMIT)?
+    {
+        (png, width, height) = (small.png, small.width, small.height);
+        smaller = true;
+    }
+    let stem = shot.file_stem().unwrap_or_default().to_string_lossy();
+    let name = match (hdr, for_discord) {
+        (true, true) => format!("{stem}_hdr_discord.png"),
+        (true, false) => format!("{stem}_hdr.png"),
+        (false, _) => format!("{stem}.png"),
+    };
+    let file = clipboard_file(&name, &png, for_discord)?;
+    Ok(ShotCopy {
+        bytes: std::fs::metadata(&file)?.len(),
+        file,
+        hdr,
+        width,
+        height,
+        smaller,
+    })
+}
+
 /// The last component of `name`, so `../x.png` can't leave the folder.
 fn file_name_only(name: &str) -> std::io::Result<&std::ffi::OsStr> {
     Path::new(name)
@@ -244,6 +354,51 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!((smaller.width, smaller.height), (10, 5));
+    }
+
+    #[test]
+    fn a_shot_only_for_copying_is_deleted_once_copied() {
+        let dir = std::env::temp_dir().join(format!("hdrshot-copy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let shot = dir.join("Game.jxr");
+        let hdr = CopyShot {
+            hdr: true,
+            for_discord: true,
+            small: true,
+        };
+        let options = ConvertOptions {
+            output: crate::Output::Sdr(crate::SdrFormat::Jpeg { quality: 90 }),
+            max_height: Some(32),
+            ..Default::default()
+        };
+        for (copy, name, tagged) in [
+            (hdr, "Game_hdr_discord.png", false),
+            (
+                CopyShot {
+                    for_discord: false,
+                    ..hdr
+                },
+                "Game_hdr.png",
+                true,
+            ),
+            (CopyShot { hdr: false, ..hdr }, "Game.png", false),
+        ] {
+            std::fs::copy(FIXTURE, &shot).unwrap();
+            let made = make_shot_copy(&shot, &options, copy).unwrap();
+            assert_eq!(made.file.file_name().unwrap(), name);
+            assert_eq!((made.width, made.height, made.hdr), (32, 32, copy.hdr));
+            assert!(!made.smaller);
+            let _ = copy_shot(&shot, &options, copy).unwrap();
+            assert!(!shot.exists());
+            // Another test may have replaced the copy meanwhile.
+            if let Ok(png) = std::fs::read(&made.file) {
+                assert_eq!(png.windows(4).any(|w| w == b"cICP"), tagged, "{name}");
+            }
+        }
+        std::fs::write(&shot, "not an image").unwrap();
+        assert!(copy_shot(&shot, &options, hdr).is_err());
+        assert!(!shot.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
