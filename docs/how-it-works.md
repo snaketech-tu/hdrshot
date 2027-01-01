@@ -10,7 +10,7 @@ Rust JPEG XR decoder, so no C toolchain is needed.
 | Color | Rec.2020, PQ (absolute nits) | sRGB |
 | Bit depth | 16-bit, rounded to 10 bits | 8-bit |
 | Metadata | `cICP`, `mDCV`, `cLLI`, ICC v4.4 with `cicp` tag and SDR fallback | sRGB |
-| Brightness | Exactly the screenshot's | 80-nit SDR white, highlights rolled off |
+| Brightness | Exactly the screenshot's | SDR white at 80 nits, or at the screen's for hdrshot's own screenshots; highlights rolled off |
 
 ## Details
 
@@ -58,6 +58,17 @@ Rust JPEG XR decoder, so no C toolchain is needed.
   off smoothly up to the image's 99.9th percentile brightness. The curve is
   applied to each pixel's brightest channel and the other channels are
   scaled with it, which keeps hue and saturation.
+- **SDR of hdrshot's own screenshots**: with HDR on, Windows shows the
+  desktop and SDR apps brighter than 80 nits, as bright as **SDR content
+  brightness** in its display settings says. hdrshot writes that
+  brightness into the screenshot (XMP `SdrWhite`, in nits) and into the
+  HDR files made from it, and uses it as SDR white, so the SDR picture
+  shows the desktop in its own colors; HDR highlights next to it dim its
+  whites a little, as they roll off. Any `--sdr-white` but the default, 80,
+  overrides it. Screenshots from Game Bar and other tools, and from
+  hdrshot 2.11.0 and older, don't say; they get 80 nits. A screenshot
+  across an SDR and an HDR screen shows the desktop equally bright on
+  both, and one across two HDR screens uses the brighter SDR white.
 - **Transparency**: Game Bar captures carry an alpha channel that is always
   opaque, so it is dropped. A JXR with real transparency gives PNGs with an
   alpha channel; colors are weighted by alpha when scaling, so transparent

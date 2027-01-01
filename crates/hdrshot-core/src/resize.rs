@@ -69,6 +69,7 @@ pub fn resize(image: &ScRgbImage, width: u32, height: u32) -> ScRgbImage {
         alpha,
         hdr: image.hdr,
         sdr_white: image.sdr_white,
+        screen_white: image.screen_white,
     }
 }
 

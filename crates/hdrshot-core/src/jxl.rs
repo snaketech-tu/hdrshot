@@ -32,6 +32,7 @@ use zune_jpegxl::JxlSimpleEncoder;
 use crate::color::{PQ_MAX_NITS, pq_encode};
 use crate::decode::ScRgbImage;
 use crate::encode::{BT2020_PRIMARIES_XY, HdrTransform};
+use crate::screen_white::xmp;
 use crate::{Error, Precision, Result};
 
 /// Bits per sample of the alpha channel, when there is one.
@@ -112,21 +113,14 @@ pub fn write_hdr_jxl<W: Write>(
     if bits > LEVEL_5_MAX_BITS || (alpha && ALPHA_BITS > LEVEL_5_MAX_BITS) {
         write_box(&mut out, *b"jxll", &[&[LEVEL_10]])?;
     }
-    write_box(&mut out, *b"xml ", &[XMP.as_bytes()])?;
+    let xmp = xmp(transform.screen_white(image));
+    write_box(&mut out, *b"xml ", &[xmp.as_bytes()])?;
     write_box(&mut out, *b"jxlc", &[&ours, frame])?;
     Ok(())
 }
 
 /// The JPEG XL container's signature box.
 pub(crate) const CONTAINER_SIGNATURE: &[u8] = b"\0\0\0\x0cJXL \r\n\x87\n";
-
-/// XMP of hdrshot's JPEG XL files: no properties, only the toolkit name
-/// that [`crate::input::is_scan_input`] looks for.
-const XMP: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="hdrshot">
- <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
-  <rdf:Description rdf:about=""/>
- </rdf:RDF>
-</x:xmpmeta>"#;
 
 /// The image as 16-bit native-endian samples, PQ coded with `bits` of
 /// precision.

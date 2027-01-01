@@ -29,6 +29,11 @@ pub struct ScRgbImage {
     /// brighter. SDR outputs use it unless asked for another white (see
     /// [`crate::SdrOptions::for_image`]).
     pub sdr_white: Option<f32>,
+    /// The brightness, in nits, of SDR white on the HDR screen a screenshot
+    /// was taken on: what Windows' **SDR content brightness** slider was
+    /// set to. SDR outputs use it as they do `sdr_white`; in HDR the
+    /// picture stays as bright as it is. `None` when the file doesn't say.
+    pub screen_white: Option<f32>,
 }
 
 impl ScRgbImage {
@@ -41,6 +46,7 @@ impl ScRgbImage {
             alpha: None,
             hdr: true,
             sdr_white: None,
+            screen_white: None,
         }
     }
 }
@@ -120,6 +126,7 @@ pub fn decode(bytes: &[u8]) -> Result<ScRgbImage> {
         alpha,
         hdr,
         sdr_white: None,
+        screen_white: hdr.then(|| crate::screen_white::read(bytes)).flatten(),
     })
 }
 

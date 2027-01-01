@@ -89,7 +89,7 @@ pub(super) fn decode(bytes: &[u8], options: InputOptions) -> Result<ScRgbImage> 
             let mut linear: Vec<[f32; 3]> =
                 pixels.into_par_iter().map(|p| p.map(srgb_decode)).collect();
             super::gainmap::apply(&mut linear, width, height, &map, &GainMapKind::Iso(iso));
-            let white = options.gain_map_white(false);
+            let white = options.gain_map_white(None);
             let mut image = to_scrgb(
                 width,
                 height,

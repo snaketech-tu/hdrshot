@@ -31,7 +31,7 @@ hdrshot shot.jxr                         # writes shot_hdr.png (HDR only)
 hdrshot --both -o out/ a.jxr b.jxr       # HDR and SDR, into out/
 hdrshot *.jxr                            # wildcards work in cmd and PowerShell too
 hdrshot -r Captures/                     # a folder, including its subfolders
-hdrshot --sdr --sdr-white 203 shot.jxr   # darker SDR result
+hdrshot --sdr --sdr-white 203 shot.jxr   # SDR white at 203 nits
 hdrshot --format avif shot.jxr           # HDR as AVIF instead of PNG
 hdrshot --sdr --sdr-format jpeg --jpeg-quality 85 shot.jxr
 hdrshot --max-height 1440 --subfolders -o out/ Captures/
@@ -113,7 +113,7 @@ values are in nits and must be above 0.
 | --- | --- |
 | `--sdr-format <png\|jpeg>` | File format of the SDR output (default `png`). JPEG is a fraction of the size, but transparency is lost |
 | `--jpeg-quality <1-100>` | JPEG quality of the SDR output with `--sdr-format jpeg` (default 90); HDR PNG and JPEG XL are lossless |
-| `--sdr-white <NITS>` | HDR brightness that becomes SDR white (default 80); lower is brighter |
+| `--sdr-white <NITS>` | HDR brightness that becomes SDR white; lower is brighter. Default: 80, or the brightness of SDR content on the screen for [screenshots taken with hdrshot](how-it-works.md#details), and their own SDR white for phone photos |
 | `--sdr-peak <NITS>` | HDR brightness that maps to the SDR maximum (default: the image's 99.9th percentile) |
 
 ## Clipboard

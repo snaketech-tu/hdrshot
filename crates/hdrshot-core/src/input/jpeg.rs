@@ -270,7 +270,15 @@ pub(super) fn decode(bytes: &[u8], options: InputOptions) -> Result<ScRgbImage> 
         .as_deref()
         .and_then(icc_primaries)
         .unwrap_or(crate::color::Primaries::BT709);
-    let white = options.gain_map_white(base.xmp_text().is_some_and(made_by_hdrshot));
+    // hdrshot's own files say; those of version 2.11 and before were made
+    // with 80 nits unless asked for another white.
+    let file_white = base
+        .xmp_text()
+        .filter(|xmp| made_by_hdrshot(xmp))
+        .map(|xmp| {
+            crate::screen_white::read(xmp.as_bytes()).unwrap_or(crate::color::SCRGB_WHITE_NITS)
+        });
+    let white = options.gain_map_white(file_white);
     let mut image = to_scrgb(
         width,
         height,
@@ -280,6 +288,8 @@ pub(super) fn decode(bytes: &[u8], options: InputOptions) -> Result<ScRgbImage> 
         white / crate::color::SCRGB_WHITE_NITS,
     );
     image.sdr_white = Some(white);
+    // For HDR files made from this one, which aren't relative to it.
+    image.screen_white = file_white.map(|_| white);
     Ok(image)
 }
 

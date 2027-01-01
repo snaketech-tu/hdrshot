@@ -105,6 +105,7 @@ pub fn crop(image: &ScRgbImage, area: Crop) -> ScRgbImage {
         alpha,
         hdr: image.hdr,
         sdr_white: image.sdr_white,
+        screen_white: image.screen_white,
     }
 }
 
@@ -200,6 +201,7 @@ mod tests {
             alpha: Some((0..12).map(|i| i as f32 / 12.0).collect()),
             hdr: true,
             sdr_white: Some(203.0),
+            screen_white: Some(240.0),
             ..ScRgbImage::new(4, 3, pixels)
         };
         let part = crop(&image, area(1, 1, 2, 2));
@@ -212,6 +214,7 @@ mod tests {
         );
         assert!(part.hdr);
         assert_eq!(part.sdr_white, Some(203.0));
+        assert_eq!(part.screen_white, Some(240.0));
         assert_eq!(crop(&image, area(0, 0, 4, 3)).pixels, image.pixels);
     }
 

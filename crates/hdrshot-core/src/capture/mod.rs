@@ -503,7 +503,7 @@ impl Rect {
 
 /// A screen's picture, or part of one: half floats, red, green, blue and
 /// alpha, turned the way the screen shows them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Frame {
     pub width: usize,
     pub height: usize,
@@ -514,9 +514,67 @@ pub struct Frame {
     pub top: i32,
     /// Whether the screen showed HDR (see [`Shot::hdr`]).
     pub hdr: bool,
+    /// The brightness of SDR white on the HDR screen, in nits, if Windows
+    /// said (see [`crate::ScRgbImage::screen_white`]).
+    pub sdr_white: Option<f32>,
+}
+
+/// A screen that a picture shows, or shows part of.
+#[derive(Clone, Copy, Debug)]
+pub struct Screen {
+    /// Where it is on the desktop.
+    pub bounds: Rect,
+    /// As [`Frame::hdr`] and [`Frame::sdr_white`].
+    pub hdr: bool,
+    pub sdr_white: Option<f32>,
 }
 
 impl Frame {
+    /// The screen whose whole picture this is.
+    pub fn screen(&self) -> Screen {
+        Screen {
+            bounds: self.bounds(),
+            hdr: self.hdr,
+            sdr_white: self.sdr_white,
+        }
+    }
+
+    /// Makes a picture stitched together from `screens`, or cut out of
+    /// one, a picture of those it shows: HDR when one of them was, with
+    /// its SDR white, the brightest should they differ. Windows composes an
+    /// SDR screen with white at 1, 80 nits, so next to an HDR screen its
+    /// part is made as bright as SDR content is there.
+    pub fn match_screens(&mut self, screens: &[Screen]) {
+        let bounds = self.bounds();
+        let shown = || {
+            screens
+                .iter()
+                .filter_map(|s| Some((s, s.bounds.intersect(bounds)?)))
+        };
+        self.hdr = shown().any(|(s, _)| s.hdr);
+        self.sdr_white = shown()
+            .filter(|(s, _)| s.hdr)
+            .filter_map(|(s, _)| s.sdr_white)
+            .reduce(f32::max);
+        let Some(white) = self.sdr_white else { return };
+        let scale = white / crate::color::SCRGB_WHITE_NITS;
+        for (_, part) in shown().filter(|(s, _)| !s.hdr) {
+            let x = (part.left - self.left) as usize;
+            let y = (part.top - self.top) as usize;
+            self.pixels
+                .par_chunks_mut(self.width)
+                .skip(y)
+                .take(part.height() as usize)
+                .flat_map_iter(|row| &mut row[x..x + part.width() as usize])
+                .for_each(|[r, g, b, _]| {
+                    for c in [r, g, b] {
+                        *c = half::f16::from_f32(half::f16::from_bits(*c).to_f32() * scale)
+                            .to_bits();
+                    }
+                });
+        }
+    }
+
     /// Where the picture is on the desktop.
     pub fn bounds(&self) -> Rect {
         Rect {
@@ -547,6 +605,7 @@ impl Frame {
             left: part.left,
             top: part.top,
             hdr: self.hdr,
+            sdr_white: self.sdr_white,
         })
     }
 
@@ -580,7 +639,8 @@ pub fn union(rects: impl IntoIterator<Item = Rect>) -> Option<Rect> {
 
 /// The screens' pictures put together where the screens are on the
 /// desktop, in one picture. Where no screen is, as beside a smaller screen,
-/// it is black. HDR when any screen showed HDR. `None` without any.
+/// it is black. The pixels are as each screen gave them;
+/// [`Frame::match_screens`] makes one picture of them. `None` without any.
 pub fn stitch(frames: Vec<Frame>) -> Option<Frame> {
     if frames.len() <= 1 {
         return frames.into_iter().next();
@@ -604,6 +664,7 @@ pub fn stitch(frames: Vec<Frame>) -> Option<Frame> {
         left: bounds.left,
         top: bounds.top,
         hdr: frames.iter().any(|f| f.hdr),
+        sdr_white: None,
     })
 }
 
@@ -857,7 +918,9 @@ pub mod imp {
     use windows::Win32::Storage::FileSystem::{
         GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
     };
-    use windows::Win32::System::Com::StructuredStorage::{IPropertyBag2, PROPBAG2};
+    use windows::Win32::System::Com::StructuredStorage::{
+        IPropertyBag2, PROPBAG2, PROPVAR_CHANGE_FLAGS, PROPVARIANT, PropVariantChangeType,
+    };
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
     };
@@ -866,7 +929,7 @@ pub mod imp {
         GetCurrentProcessId, GetCurrentThreadId, OpenProcess, PROCESS_NAME_WIN32,
         PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
     };
-    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::System::Variant::{VARIANT, VT_LPWSTR};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey,
         UnregisterHotKey, VK_SNAPSHOT,
@@ -880,7 +943,7 @@ pub mod imp {
     use windows::core::{GUID, HSTRING, Interface, PCWSTR, PWSTR, w};
 
     use super::{
-        Area, Frame, Options, Rect, Rotation, Shortcut, Shot, Taken, Target, check_folder,
+        Area, Frame, Options, Rect, Rotation, Screen, Shortcut, Shot, Taken, Target, check_folder,
         check_not_black, file_stem, game_name, is_black, is_shell_class, rotate, shot_folder,
         window_area,
     };
@@ -1350,8 +1413,11 @@ pub mod imp {
 
     /// All screens in one picture (see `stitch`).
     pub fn capture_all() -> Result<Frame, String> {
-        let frames = capture_screens()?.into_iter().map(|(f, _)| f).collect();
-        super::stitch(frames).ok_or_else(|| "No screen found".to_owned())
+        let frames: Vec<Frame> = capture_screens()?.into_iter().map(|(f, _)| f).collect();
+        let screens: Vec<Screen> = frames.iter().map(Frame::screen).collect();
+        let mut all = super::stitch(frames).ok_or_else(|| "No screen found".to_owned())?;
+        all.match_screens(&screens);
+        Ok(all)
     }
 
     /// Each screen attached to the desktop: its name, size, whether HDR is
@@ -1461,6 +1527,10 @@ pub mod imp {
                 .map_or(true, |d| {
                     d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
                 });
+            let sdr_white = hdr
+                .then(|| super::region::imp::sdr_white(monitor))
+                .flatten()
+                .map(|white| white * crate::color::SCRGB_WHITE_NITS);
             let rotation = match duplication.GetDesc().Rotation {
                 DXGI_MODE_ROTATION_ROTATE90 => Rotation::Cw90,
                 DXGI_MODE_ROTATION_ROTATE180 => Rotation::Cw180,
@@ -1496,6 +1566,7 @@ pub mod imp {
                 left: place.left,
                 top: place.top,
                 hdr,
+                sdr_white,
             })
         }
     }
@@ -1696,6 +1767,10 @@ pub mod imp {
                     "Windows' JPEG XR encoder doesn't take the screen's pixels",
                 ));
             }
+            if let Some(white) = frame.sdr_white {
+                // The picture is worth keeping without it.
+                let _ = set_sdr_white(&encode, white);
+            }
             let (bytes, size) = if frame.hdr {
                 let bytes = std::slice::from_raw_parts(
                     frame.pixels.as_ptr().cast::<u8>(),
@@ -1714,6 +1789,30 @@ pub mod imp {
             encode.Commit()?;
             encoder.Commit()?;
             Ok(())
+        }
+    }
+
+    /// Notes the screen's SDR white, `white` nits, in the file's metadata
+    /// (see `screen_white`).
+    unsafe fn set_sdr_white(
+        encode: &IWICBitmapFrameEncode,
+        white: f32,
+    ) -> windows::core::Result<()> {
+        // SAFETY: COM calls on a live object with values made here.
+        unsafe {
+            // XMP takes an LPWSTR, but not the BSTR a string converts to.
+            let text = PROPVARIANT::from(white.to_string().as_str());
+            let mut value = PROPVARIANT::default();
+            PropVariantChangeType(
+                &raw mut value,
+                &raw const text,
+                PROPVAR_CHANGE_FLAGS(0),
+                VT_LPWSTR,
+            )?;
+            let name = HSTRING::from(crate::screen_white::wic_query());
+            encode
+                .GetMetadataQueryWriter()?
+                .SetMetadataByName(&name, &raw const value)
         }
     }
 
@@ -1749,6 +1848,7 @@ pub mod imp {
                 left: 0,
                 top: 0,
                 hdr: true,
+                sdr_white: Some(416.0),
             };
             let path =
                 std::env::temp_dir().join(format!("hdrshot-shot-{}.jxr", std::process::id()));
@@ -1757,10 +1857,60 @@ pub mod imp {
             let image = crate::decode::decode(&bytes).unwrap();
             let _ = std::fs::remove_file(&path);
             assert_eq!((image.width, image.height), (16, 8));
+            assert_eq!(image.screen_white, Some(416.0));
             for (i, p) in image.pixels.iter().enumerate() {
                 let v = [0.5, 1.0, 4.0][i % 3];
                 assert!((p[0] - v).abs() < 1e-3, "{p:?} at {i}");
                 assert!((p[1] - 1.0).abs() < 1e-3 && (p[2] - 0.5).abs() < 1e-3);
+            }
+        }
+
+        /// A desktop on an HDR screen, saved as a screenshot, gives an SDR
+        /// picture with the desktop's own colors (#113), from the file as
+        /// well as from memory.
+        #[test]
+        fn sdr_of_a_screenshot_is_the_desktop() {
+            // SAFETY: initializes COM for this test thread.
+            let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            let _lock = crate::capture::fresh::TEST_LOCK
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let gray = |i: usize| (i % 256) as u8;
+            let pixels = (0..64 * 16)
+                .map(|i| {
+                    let linear = crate::color::srgb_decode(f32::from(gray(i)) / 255.0);
+                    let half = half::f16::from_f32(linear * 3.0).to_bits();
+                    [half, half, half, HALF_ONE]
+                })
+                .collect();
+            let frame = Frame {
+                width: 64,
+                height: 16,
+                pixels,
+                left: 0,
+                top: 0,
+                hdr: true,
+                sdr_white: Some(240.0),
+            };
+            let dir = std::env::temp_dir().join(format!("hdrshot-sdr-{}", std::process::id()));
+            let options = Options {
+                folder: dir.clone(),
+                ..Default::default()
+            };
+            let path = save(frame, &options, "Sdr".to_owned(), Area::Screen)
+                .unwrap()
+                .path;
+            let input = crate::InputOptions::default();
+            let images = [
+                crate::input::decode_file(&path, &input).unwrap(),
+                crate::capture::fresh::image(&path).unwrap(),
+            ];
+            let _ = std::fs::remove_dir_all(&dir);
+            for image in images {
+                let levels = crate::light_levels(&image);
+                let rgb = crate::encode::sdr_rgb8(&image, &levels, &crate::SdrOptions::default());
+                let want: Vec<u8> = (0..64 * 16).flat_map(|i| [gray(i); 3]).collect();
+                assert_eq!(rgb, want);
             }
         }
 
@@ -1801,6 +1951,7 @@ pub mod imp {
                 left: 0,
                 top: 0,
                 hdr,
+                sdr_white: hdr.then_some(240.0),
             };
             let dir =
                 std::env::temp_dir().join(format!("hdrshot-kept-{}-{hdr}", std::process::id()));
@@ -1817,6 +1968,8 @@ pub mod imp {
             assert_eq!((kept.width, kept.height), (decoded.width, decoded.height));
             assert_eq!(kept.alpha, decoded.alpha);
             assert_eq!((kept.hdr, decoded.hdr), (hdr, hdr));
+            let white = hdr.then_some(240.0);
+            assert_eq!((kept.screen_white, decoded.screen_white), (white, white));
             let bits = |p: &[[f32; 3]]| -> Vec<[u32; 3]> {
                 p.iter().map(|c| c.map(f32::to_bits)).collect()
             };
@@ -1844,6 +1997,7 @@ mod tests {
             left: 0,
             top: 0,
             hdr: true,
+            sdr_white: None,
         };
         assert_eq!(
             check_not_black(&frame(vec![[0, 0, 0, one]; 2])),
@@ -1909,6 +2063,7 @@ mod tests {
             left: -4,
             top: 10,
             hdr: false,
+            sdr_white: None,
         }
     }
 
@@ -2040,6 +2195,7 @@ mod tests {
             left,
             top,
             hdr,
+            sdr_white: None,
         };
         // A 4 by 2 screen and a 2 by 3 one to its left, a row higher.
         let all = stitch(vec![
@@ -2070,6 +2226,64 @@ mod tests {
             })
             .unwrap();
         assert_eq!(part.pixels.iter().map(|p| p[0]).collect::<Vec<_>>(), [2, 1]);
+    }
+
+    /// A picture across an SDR and an HDR screen shows the desktop alike on
+    /// both: SDR white on the SDR screen, 1 in scRGB, becomes as bright as
+    /// SDR white on the HDR screen. A part of only one screen is as that
+    /// screen showed it.
+    #[test]
+    fn screens_are_matched() {
+        let half = |v: f32| half::f16::from_f32(v).to_bits();
+        let screen = |left: i32, value: f32, hdr: bool, sdr_white: Option<f32>| Frame {
+            width: 2,
+            height: 2,
+            pixels: vec![[half(value), half(0.0), half(value / 2.0), HALF_FLOAT_ONE]; 4],
+            left,
+            top: 0,
+            hdr,
+            sdr_white,
+        };
+        let part = |frames: &[Frame], left: i32, right: i32| {
+            let screens: Vec<Screen> = frames.iter().map(Frame::screen).collect();
+            let all = stitch(frames.to_vec()).unwrap();
+            let mut part = all
+                .crop(Rect {
+                    left,
+                    top: 0,
+                    right,
+                    bottom: 2,
+                })
+                .unwrap();
+            part.match_screens(&screens);
+            let reds: Vec<f32> = part
+                .pixels
+                .iter()
+                .map(|p| half::f16::from_bits(p[0]).to_f32())
+                .collect();
+            assert!(part.pixels.iter().all(|p| p[3] == HALF_FLOAT_ONE));
+            (part.hdr, part.sdr_white, reds)
+        };
+        // SDR white on both, HDR at 240 nits.
+        let frames = [
+            screen(0, 1.0, false, None),
+            screen(2, 3.0, true, Some(240.0)),
+        ];
+        assert_eq!(part(&frames, 0, 4), (true, Some(240.0), vec![3.0; 8]));
+        assert_eq!(part(&frames, 1, 3), (true, Some(240.0), vec![3.0; 4]));
+        assert_eq!(part(&frames, 0, 2), (false, None, vec![1.0; 4]));
+        assert_eq!(part(&frames, 2, 4), (true, Some(240.0), vec![3.0; 4]));
+        // Windows didn't say: as the screens gave them.
+        let unknown = [screen(0, 1.0, false, None), screen(2, 3.0, true, None)];
+        let as_is = [1.0, 1.0, 3.0, 3.0].repeat(2);
+        assert_eq!(part(&unknown, 0, 4), (true, None, as_is));
+        // Two HDR screens keep their brightness, and the brightest white.
+        let both = [
+            screen(0, 2.5, true, Some(200.0)),
+            screen(2, 5.0, true, Some(400.0)),
+        ];
+        let as_is = [2.5, 2.5, 5.0, 5.0].repeat(2);
+        assert_eq!(part(&both, 0, 4), (true, Some(400.0), as_is));
     }
 
     #[test]
