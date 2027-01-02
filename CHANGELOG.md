@@ -35,6 +35,8 @@
 
 ### Fixed
 
+- The browser version works in browsers that can't save to a folder,
+  such as Firefox. It stopped while loading, so nothing could be converted.
 - `hdrshot --capture` moves the screenshot's JPEG XR file to the Recycle Bin
   once converted again, instead of leaving it and exiting with code 1.
 - SDR pictures of screenshots taken with HDR on are no longer too bright

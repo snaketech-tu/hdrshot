@@ -684,7 +684,8 @@ function renderSettings() {
   }
   $("c-size").value = String(settings.max_height);
   const save = $("c-save");
-  save.querySelector('[value="folder"]').textContent = folder ? `Save to ${folder.name}` : "Save to a folder";
+  // Not in browsers that can't pick one.
+  if (canPickFolder) save.querySelector('[value="folder"]').textContent = folder ? `Save to ${folder.name}` : "Save to a folder";
   save.value = settings.save;
   $("s-format").value = String(settings.hdr_format);
   $("s-format-help").textContent = FORMAT_HELP[settings.hdr_format];
