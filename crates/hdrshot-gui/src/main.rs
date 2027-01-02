@@ -124,7 +124,7 @@ fn main() {
         .with_inner_size([560.0, 640.0])
         .with_min_inner_size([420.0, 480.0])
         .with_drag_and_drop(true)
-        .with_icon(icon());
+        .with_icon(icon(ICON_PNG));
     if let Err(e) = window::run(viewport, |ctx| {
         let mut app = App::new(ctx, files, launch, listener);
         if updated {
@@ -149,11 +149,10 @@ fn take_flag(args: &mut Vec<PathBuf>, flag: &str) -> bool {
     found
 }
 
-/// The app icon as a texture, for the header.
-fn logo(ctx: &egui::Context) -> egui::TextureHandle {
-    let icon = icon();
+fn logo_texture(ctx: &egui::Context, name: &str, png: &[u8]) -> egui::TextureHandle {
+    let icon = icon(png);
     ctx.load_texture(
-        "logo",
+        name,
         egui::ColorImage::from_rgba_unmultiplied(
             [icon.width as usize, icon.height as usize],
             &icon.rgba,
@@ -163,8 +162,8 @@ fn logo(ctx: &egui::Context) -> egui::TextureHandle {
 }
 
 #[expect(clippy::expect_used, reason = "the bundled icon is a fixed, valid PNG")]
-fn icon() -> egui::IconData {
-    let mut decoder = png::Decoder::new(std::io::Cursor::new(ICON_PNG));
+fn icon(bytes: &[u8]) -> egui::IconData {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().expect("bundled icon is a valid PNG");
     let mut rgba = vec![0; reader.output_buffer_size().expect("icon fits in memory")];
@@ -237,6 +236,8 @@ struct App {
     update: Update,
     /// The app icon, shown in the header.
     logo: egui::TextureHandle,
+    github: egui::TextureHandle,
+    stars: Option<u32>,
     watch: Watch,
     /// Images to convert right away, from the watch folder and "Convert
     /// with hdrshot" in another launch, waiting for the running batch to
@@ -333,6 +334,18 @@ impl App {
             app.settings.theme.apply(ctx);
         }
         app.weekly_update_check();
+        let cached = storage::load::<(u64, u32)>(STARS_KEY);
+        app.stars = cached.map(|(_, count)| count);
+        if app.settings.update_check
+            && cached.is_none_or(|(time, _)| {
+                update_ui::unix_now()
+                    .checked_sub(time)
+                    .is_none_or(|age| age >= 86_400)
+            })
+        {
+            app.events
+                .in_background(|| AppEvent::Stars(update::stars()));
+        }
         app
     }
 
@@ -345,7 +358,7 @@ impl App {
         inbox: Receiver<AppEvent>,
         hidden: bool,
     ) -> Self {
-        let logo = logo(ctx);
+        let logo = logo_texture(ctx, "logo", ICON_PNG);
         Self {
             settings,
             tuning: Tuning::default(),
@@ -375,6 +388,8 @@ impl App {
             asking: None,
             update: Update::Idle,
             logo,
+            github: logo_texture(ctx, "GitHub", include_bytes!("../assets/github.png")),
+            stars: None,
             watch: Watch::Off,
             waiting: Vec::new(),
             deferred: Vec::new(),
@@ -406,6 +421,12 @@ impl App {
                 AppEvent::Convert(path) => self.queue_convert(path, ctx),
                 AppEvent::Copied(copied) => self.copied_ui(copied, ctx),
                 AppEvent::Cropped(result) => self.cropped(result, ctx),
+                AppEvent::Stars(count) => {
+                    if let Some(count) = count {
+                        self.stars = Some(count);
+                        storage::save(STARS_KEY, &(update_ui::unix_now(), count));
+                    }
+                }
                 AppEvent::Update(message) => self.on_update(message, ctx),
                 AppEvent::Tray(event) => self.on_tray(event, ctx),
             }
@@ -485,7 +506,7 @@ impl App {
             + ui.spacing().item_spacing.x;
         let mut below = false;
         ui.horizontal(|ui| {
-            ui.add(egui::Image::new((self.logo.id(), Vec2::splat(26.0))).corner_radius(6.0));
+            ui.add(egui::Image::new((self.logo.id(), Vec2::splat(30.0))));
             ui.add_space(2.0);
             // Room between the logo and the buttons, less a gap on each side.
             let free = ui.available_width() - right - 12.0;
@@ -687,11 +708,138 @@ impl window::App for App {
 }
 
 const KOFI_URL: &str = "https://ko-fi.com/snake_tech";
+const GITHUB_URL: &str = "https://github.com/snaketech-tu/hdrshot";
+
+const STARS_KEY: &str = "github_stars";
+
+/// The GitHub badge's height, and its width with only the logo.
+const BADGE: f32 = 26.0;
+
+/// Where the count's bubble starts in the open badge, and how far it stays
+/// from the other edges.
+const BUBBLE_LEFT: f32 = 27.0;
+const BUBBLE_GAP: f32 = 2.0;
+
+/// The text in the GitHub badge's bubble.
+fn star_text(ui: &egui::Ui, stars: Option<u32>) -> std::sync::Arc<egui::Galley> {
+    let label = stars.map_or_else(|| "Star".to_owned(), |n| n.to_string());
+    ui.painter()
+        .layout_no_wrap(label, theme::semibold(11.5), Color32::PLACEHOLDER)
+}
+
+/// How wide the GitHub badge is when open, with `text` in its bubble.
+fn badge_width(text: &egui::Galley) -> f32 {
+    BUBBLE_LEFT + 32.0 + text.size().x + BUBBLE_GAP
+}
+
+/// The GitHub logo, opening to show the star count while pointed at or
+/// focused. It grows to the right, so the logo stays where it is.
+fn github_button(ui: &egui::Ui, left: egui::Pos2, mark: egui::TextureId, stars: Option<u32>) {
+    let text = star_text(ui, stars);
+    let id = ui.scope_id().with("github");
+    // From the last frame, as the size to react to depends on it: closed,
+    // only the logo opens the badge; open, all of it keeps it open.
+    let active = ui
+        .ctx()
+        .read_response(id)
+        .is_some_and(|r| r.hovered() || r.has_focus());
+    let t = theme::reveal(ui.ctx(), id.with("reveal"), active);
+    let rect = egui::Rect::from_min_size(
+        left - Vec2::new(0.0, BADGE / 2.0),
+        Vec2::new(egui::lerp(BADGE..=badge_width(&text), t), BADGE),
+    );
+    let response = ui
+        .interact(rect, id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Enjoying hdrshot? Give it a star on GitHub.");
+    response.widget_info(|| {
+        let label = match stars {
+            Some(1) => "Star hdrshot on GitHub, 1 star".to_owned(),
+            Some(n) => format!("Star hdrshot on GitHub, {n} stars"),
+            None => "Star hdrshot on GitHub".to_owned(),
+        };
+        egui::WidgetInfo::labeled(egui::Role::Link, true, label)
+    });
+    let visuals = ui.visuals();
+    let painter = ui.painter();
+    if t > 0.0 {
+        let fill = if response.is_pointer_button_down_on() {
+            visuals.widgets.active.bg_fill
+        } else {
+            visuals.widgets.hovered.bg_fill
+        };
+        painter.rect(
+            rect,
+            BADGE / 2.0,
+            fill.gamma_multiply(t),
+            Stroke::new(1.0, visuals.selection.bg_fill.gamma_multiply(t)),
+            StrokeKind::Inside,
+        );
+        paint_stars(ui, rect, text, t);
+    }
+    painter.image(
+        mark,
+        egui::Rect::from_center_size(left + Vec2::new(BADGE / 2.0, 0.0), Vec2::splat(16.0)),
+        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+        theme::mix(visuals.weak_text_color(), visuals.text_color(), t),
+    );
+    theme::focus_ring(ui, &response, BADGE / 2.0);
+    if response.clicked() {
+        ui.ctx().open_url(egui::OpenUrl::new_tab(GITHUB_URL));
+    }
+}
+
+/// The bubble with a star and the count, in the badge `rect` that is `t` of
+/// the way open.
+fn paint_stars(ui: &egui::Ui, rect: egui::Rect, text: std::sync::Arc<egui::Galley>, t: f32) {
+    let visuals = ui.visuals();
+    let bubble = egui::Rect::from_min_max(
+        rect.left_top() + Vec2::new(BUBBLE_LEFT, BUBBLE_GAP),
+        rect.right_bottom() - Vec2::splat(BUBBLE_GAP),
+    );
+    if !bubble.is_positive() {
+        return;
+    }
+    // What doesn't fit yet stays hidden, short of the rounded end.
+    let mut painter = ui.painter().with_clip_rect(
+        rect.with_max_x(rect.right() - 2.0 * BUBBLE_GAP)
+            .intersect(ui.clip_rect()),
+    );
+    painter.multiply_opacity(t);
+    ui.painter().rect_filled(
+        bubble,
+        bubble.height() / 2.0,
+        visuals.widgets.inactive.bg_fill.gamma_multiply(t),
+    );
+    let center = bubble.left_center() + Vec2::new(13.0, 0.0);
+    let points = (0..10)
+        .map(|i| {
+            let angle = std::f32::consts::PI * (i as f32 / 5.0 - 0.5);
+            center + Vec2::angled(angle) * if i % 2 == 0 { 5.8 } else { 2.9 }
+        })
+        .collect();
+    let gold = if visuals.dark_mode {
+        Color32::from_rgb(255, 207, 89)
+    } else {
+        Color32::from_rgb(165, 104, 0)
+    };
+    painter.add(egui::Shape::closed_line(points, Stroke::new(1.6, gold)));
+    painter.galley_with_override_text_color(
+        bubble.left_center() + Vec2::new(24.0, -text.size().y / 2.0),
+        text,
+        visuals.text_color(),
+    );
+}
 
 /// "Made with ♥ by snake.tech", centered, opening the Ko-fi page when
 /// clicked. The bundled fonts have no heart glyph, so it's drawn. Returns
-/// the line's rectangle.
-fn credit(ui: &mut egui::Ui, button_width: f32) -> egui::Rect {
+/// the button row's rectangle.
+fn credit(
+    ui: &mut egui::Ui,
+    button_width: f32,
+    mark: egui::TextureId,
+    stars: Option<u32>,
+) -> egui::Rect {
     let font = egui::FontId::proportional(11.5);
     let heart_size = 9.0;
     let gap = 4.0;
@@ -706,19 +854,33 @@ fn credit(ui: &mut egui::Ui, button_width: f32) -> egui::Rect {
         before.size().x + after.size().x + heart_size + 2.0 * gap,
         before.size().y,
     );
-    // Centered, or on the left in a window too narrow for it to clear the
-    // update button on the right.
-    let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size.y), Sense::hover());
-    let mut left = row.center().x - size.x / 2.0;
-    if left + size.x > row.right() - button_width - 8.0 {
-        left = row.left();
-    }
-    let rect = egui::Rect::from_min_size(egui::pos2(left, row.top()), size);
+    // On narrow windows, give the credit its own line above the two buttons.
+    // The badge counts as open, so that opening never covers the credit.
+    let github_width = badge_width(&star_text(ui, stars));
+    let stacked = ui.available_width() < size.x + 2.0 * (button_width.max(github_width) + 8.0);
+    let height = if stacked { size.y } else { BADGE };
+    let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+    let rect = egui::Rect::from_center_size(row.center(), size);
+    let buttons = if stacked {
+        ui.allocate_exact_size(Vec2::new(row.width(), BADGE), Sense::hover())
+            .0
+    } else {
+        row
+    };
+    github_button(ui, buttons.left_center(), mark, stars);
     let response = ui
         .interact(rect, ui.scope_id().with("credit"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(KOFI_URL);
-    let ink = if response.hovered() {
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Link,
+            true,
+            "Made with love by snake.tech, support on Ko-fi",
+        )
+    });
+    theme::focus_ring(ui, &response, 4.0);
+    let ink = if response.hovered() || response.has_focus() {
         ui.visuals().text_color()
     } else {
         color
@@ -734,7 +896,7 @@ fn credit(ui: &mut egui::Ui, button_width: f32) -> egui::Rect {
     if response.clicked() {
         ui.ctx().open_url(egui::OpenUrl::new_tab(KOFI_URL));
     }
-    rect
+    buttons
 }
 
 /// A filled heart `size` points wide, centered on `center`.

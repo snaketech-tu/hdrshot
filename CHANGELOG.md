@@ -19,6 +19,18 @@
 - The wait before a screenshot can be set in milliseconds in the app, as
   `--delay` already could with fractions of a second.
 - The shutter sound can be a WAV file of your own (`--shutter-sound-file`).
+- A link to hdrshot on GitHub in the desktop app's footer. Point at it to see
+  how many stars the project has. The browser version's link shows the count
+  too.
+
+### Changed
+
+- The Screenshots tab keeps its thumbnails on disk, so they show at once when
+  you come back to it or restart hdrshot.
+- The desktop app's drop area has a **Choose files** button. The browser
+  version has a larger one, and names its output, resolution and destination
+  menus.
+- A larger, clearer camera icon on the screenshot button.
 
 ### Fixed
 

@@ -20,10 +20,13 @@ impl App {
 
     /// The credit line at the bottom of the window, with the update button.
     pub(crate) fn credit_row(&mut self, ui: &mut egui::Ui) {
-        // Room for the update button, which is taller than the credit line
-        // it sits on.
-        ui.add_space(10.0);
-        let row = credit(ui, self.update_button_width(ui));
+        ui.add_space(4.0);
+        let row = credit(
+            ui,
+            self.update_button_width(ui),
+            self.github.id(),
+            self.stars,
+        );
         self.update_button(ui, row);
     }
 

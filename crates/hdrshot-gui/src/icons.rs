@@ -177,23 +177,41 @@ pub fn image(painter: &Painter, rect: Rect, color: Color32) {
     painter.circle_stroke(at(rect, 0.7, 0.34), rect.width() * 0.07, stroke);
 }
 
+/// The outline through `corners`, each a point in `rect` (see [`at`]) and
+/// how far from it the line starts to round it off.
+fn rounded(rect: Rect, corners: &[(f32, f32, f32)]) -> Vec<Pos2> {
+    const STEPS: u8 = 6;
+    let n = corners.len();
+    let point = |i: usize| at(rect, corners[i % n].0, corners[i % n].1);
+    let mut points = Vec::with_capacity(n * (usize::from(STEPS) + 1));
+    for (i, corner) in corners.iter().enumerate() {
+        let p = point(i);
+        let cut = corner.2 * rect.width();
+        let from = p + (point(i + n - 1) - p).normalized() * cut;
+        let to = p + (point(i + 1) - p).normalized() * cut;
+        points.extend((0..=STEPS).map(|step| {
+            let t = f32::from(step) / f32::from(STEPS);
+            from.lerp(p, t).lerp(p.lerp(to, t), t)
+        }));
+    }
+    points
+}
+
 /// A camera: take a screenshot.
 pub fn camera(painter: &Painter, rect: Rect, color: Color32) {
-    let stroke = stroke(rect, color);
-    painter.add(Shape::closed_line(
-        vec![
-            at(rect, 0.06, 0.3),
-            at(rect, 0.3, 0.3),
-            at(rect, 0.38, 0.16),
-            at(rect, 0.62, 0.16),
-            at(rect, 0.7, 0.3),
-            at(rect, 0.94, 0.3),
-            at(rect, 0.94, 0.84),
-            at(rect, 0.06, 0.84),
-        ],
-        stroke,
-    ));
-    painter.circle_stroke(at(rect, 0.5, 0.56), rect.width() * 0.17, stroke);
+    let stroke = Stroke::new((rect.width() / 11.5).clamp(1.2, 2.4), color);
+    let body = [
+        (0.06, 0.28, 0.1),
+        (0.28, 0.28, 0.06),
+        (0.37, 0.14, 0.06),
+        (0.63, 0.14, 0.06),
+        (0.72, 0.28, 0.06),
+        (0.94, 0.28, 0.1),
+        (0.94, 0.84, 0.1),
+        (0.06, 0.84, 0.1),
+    ];
+    painter.add(Shape::closed_line(rounded(rect, &body), stroke));
+    painter.circle_stroke(at(rect, 0.5, 0.55), rect.width() * 0.14, stroke);
 }
 
 /// An arrow pointing down onto a line: drop.

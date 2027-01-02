@@ -7,7 +7,9 @@
 //! scanned on a background thread (when the view opens, after each new
 //! screenshot and after one is deleted), only the tiles in sight are laid
 //! out and drawn, and only their thumbnails are decoded, on threads of
-//! their own. Thumbnails are freed when the view closes.
+//! their own. Closing frees textures but keeps a bounded local disk cache.
+
+mod cache;
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -662,11 +664,13 @@ impl Loader {
         for _ in 0..DECODERS {
             let (queue, sender, ctx) = (queue.clone(), sender.clone(), ctx.clone());
             std::thread::spawn(move || {
+                let dir = cache::directory();
                 while let Some(path) = next_wanted(&queue) {
-                    let image =
+                    let image = cache::load(dir.as_deref(), &path, || {
                         hdrshot_core::preview(&path, &Default::default(), THUMB_BOX, THUMB_BOX)
                             .ok()
-                            .map(|preview| previews::sdr_image(&preview, &SdrOptions::default()));
+                            .map(|preview| previews::sdr_image(&preview, &SdrOptions::default()))
+                    });
                     // Still busy until the app has it (see `take_done`).
                     if sender.send((path, image)).is_err() {
                         return;
@@ -1316,6 +1320,9 @@ impl App {
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let result = ::trash::delete_all(&files).map_err(|e| e.to_string());
+            if result.is_ok() {
+                cache::forget(&files);
+            }
             let _ = sender.send((first, result));
             ctx.request_repaint();
         });

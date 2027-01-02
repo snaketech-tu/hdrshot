@@ -743,6 +743,27 @@ function escapeHtml(text) {
 // ---------------------------------------------------------------- wiring
 
 if (!canPickFolder) $("c-save").querySelector('[value="folder"]').remove();
+async function showStars() {
+  const cached = store.get("stars", null);
+  const label = $("stars");
+  if (Number.isSafeInteger(cached?.count) && cached.count >= 0) {
+    label.textContent = cached.count;
+    const age = Date.now() - cached.time;
+    if (age >= 0 && age < 86400000) return;
+  }
+  try {
+    const response = await fetch("https://api.github.com/repos/snaketech-tu/hdrshot", { referrerPolicy: "no-referrer" });
+    if (!response.ok) return;
+    const { stargazers_count: count } = await response.json();
+    if (!Number.isSafeInteger(count) || count < 0) return;
+    label.textContent = count;
+    store.set("stars", { count, time: Date.now() });
+  } catch {
+    // Keep the cached count or the "Star" invitation offline.
+  }
+}
+showStars();
+
 if (store.get("noticeHidden", false)) $("notice").hidden = true;
 $("notice-close").addEventListener("click", () => {
   $("notice").hidden = true;

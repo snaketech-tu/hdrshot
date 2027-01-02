@@ -68,6 +68,12 @@ new file in the watch folder.
   list stands for that image. Only screenshots hdrshot just took lose
   their JPEG XR: one taken before, by another app or converted again
   later keeps it.
+- **Thumbnail cache.** The Screenshots tab keeps up to 512 small SDR previews
+  in `%LOCALAPPDATA%\hdrshot\thumbnails` on Windows. The first visit builds
+  previews as you scroll. Later visits reuse them across restarts. Deleting
+  a screenshot in the tab removes its preview. Files deleted elsewhere can
+  leave cached previews until replaced. To clear them, quit hdrshot and
+  delete the thumbnails folder. This leaves your screenshots untouched.
 - **Screenshot output.** **Output** under Screenshots in Settings is
   either **Same as converting files**, with a line under it saying what
   that makes (such as "Saves HDR PNG"), or **Own output**, which gives
@@ -431,8 +437,11 @@ preview's file details say whether a file carries HDR.
   The app also checks by itself when it starts, at most once a week; when
   there is a newer version, the button becomes **Update to** and the
   version, and nothing else happens until you click it. Turn this off with
-  **Check for updates once a week** in Settings. The app connects only to
-  GitHub, only for these checks and updates.
+  **Check for updates once a week** in Settings. With automatic checks enabled,
+  the footer also fetches the repository's star count from GitHub on
+  startup if the cached count is missing or at least 24 hours old.
+  Point at the GitHub logo at the bottom left to see the count, and click
+  it to open the repository and give it a star.
 - While converting, the Windows taskbar button shows the progress, and the
   button flashes (the Dock icon bounces on macOS) when a batch finishes
   while you're in another window.
