@@ -38,6 +38,8 @@ authors and contributors.
   [ron](https://github.com/ron-rs/ron): settings
 - The [Inter](https://rsms.me/inter/) typeface by Rasmus Andersson, under the
   [SIL Open Font License 1.1](https://github.com/snaketech-tu/hdrshot/blob/main/crates/hdrshot-gui/assets/fonts/Inter-LICENSE.txt)
+- The GitHub logo from [Octicons](https://github.com/primer/octicons), under the
+  [MIT License](https://github.com/snaketech-tu/hdrshot/blob/main/crates/hdrshot-gui/assets/octicons-LICENSE.txt)
 
 **Command line and browser version**
 

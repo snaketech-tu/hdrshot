@@ -56,7 +56,7 @@ pub fn save<T: Serialize>(key: &str, value: &T) {
 
 /// Writes `bytes` to a sibling temp file, flushes it to disk, and atomically
 /// renames it over `path` so a crash mid-write never corrupts `app.ron`.
-fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
 

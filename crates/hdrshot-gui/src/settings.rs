@@ -284,7 +284,9 @@ impl App {
                 ui,
                 "When hdrshot starts, ask GitHub for its latest release at most once \
                  a week. If there is a newer one, the link at the bottom of the window \
-                 offers it; nothing is downloaded until you choose Update.",
+                 offers it; nothing is downloaded until you choose Update. This also \
+                 asks GitHub about once a day how many stars hdrshot has, to show \
+                 by the GitHub logo.",
                 |ui| {
                     theme::checkbox(
                         ui,

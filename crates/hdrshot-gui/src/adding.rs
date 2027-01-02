@@ -286,47 +286,43 @@ impl App {
     fn drop_area(&mut self, ui: &mut egui::Ui, height: f32) {
         let (rect, response) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Choose files")
+        });
         let visuals = ui.visuals();
         let accent = visuals.selection.bg_fill;
-        let hovered = response.hovered();
+        let highlighted = response.hovered() || response.has_focus();
         let painter = ui.painter();
-        if hovered {
-            painter.rect_filled(rect, 12.0, accent.gamma_multiply(0.08));
-            painter.rect_stroke(rect, 12.0, Stroke::new(1.5, accent), StrokeKind::Inside);
+        painter.rect_filled(rect, 16.0, visuals.faint_bg_color);
+        if highlighted {
+            painter.rect_filled(rect, 16.0, accent.gamma_multiply(0.10));
+            painter.rect_stroke(rect, 16.0, Stroke::new(1.5, accent), StrokeKind::Inside);
         } else {
-            painter.rect_filled(rect, 12.0, visuals.faint_bg_color);
-            let stroke = Stroke::new(1.5, visuals.weak_text_color().gamma_multiply(0.45));
-            dashed_outline(painter, rect.shrink(1.0), 12.0, stroke);
+            let stroke = Stroke::new(1.5, accent.gamma_multiply(0.48));
+            dashed_outline(painter, rect.shrink(1.0), 16.0, stroke);
         }
 
-        // Everything moves up by half of any extra tag rows, so the whole
-        // stays centered, as far as the icon still fits below the top. In a
-        // drop area too short for it all, the tags are cut off at the
-        // bottom instead of drawing over what is below.
+        // Leave room for wrapped format tags and hide the logo first on short windows.
         let painter = &painter.with_clip_rect(rect);
         let tags = FormatTags::new(painter, visuals, rect.width());
-        // The icon's top is 76 above `center` and stays 4 inside the outline.
-        let lowest_center = rect.top() + 76.0 + 4.0;
-        let room_above = (rect.center().y - 16.0 - lowest_center).max(0.0);
-        let shift = (tags.extra_height() / 2.0).min(room_above);
-        let mut center = rect.center() - Vec2::new(0.0, 16.0 + shift);
-        center.y = center.y.max(lowest_center);
-        let circle = center - Vec2::new(0.0, 46.0);
-        painter.circle_filled(
-            circle,
-            30.0,
-            accent.gamma_multiply(if hovered { 0.24 } else { 0.14 }),
-        );
-        icons::image(
-            painter,
-            egui::Rect::from_center_size(circle, Vec2::splat(28.0)),
-            accent,
-        );
+        let extra = tags.extra_height();
+        let spacious = height >= 260.0 + extra;
+        let offset = if spacious { 18.0 } else { 52.0 };
+        let mut center = rect.center() - Vec2::new(0.0, offset + extra / 2.0);
+        center.y = center.y.max(rect.top() + 20.0);
+        if spacious {
+            painter.image(
+                self.logo.id(),
+                egui::Rect::from_center_size(center - Vec2::new(0.0, 52.0), Vec2::splat(54.0)),
+                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
         painter.text(
             center,
             egui::Align2::CENTER_CENTER,
             "Drop HDR images or folders here",
-            theme::semibold(16.0),
+            theme::semibold(18.0),
             visuals.text_color(),
         );
         let paste = if cfg!(target_os = "macos") {
@@ -337,11 +333,21 @@ impl App {
         painter.text(
             center + Vec2::new(0.0, 24.0),
             egui::Align2::CENTER_CENTER,
-            format!("or click to choose files. {paste} pastes copied files."),
+            format!("Or paste copied files with {paste}"),
             egui::FontId::proportional(13.0),
             visuals.weak_text_color(),
         );
-        tags.paint(painter, visuals, center + Vec2::new(0.0, 58.0));
+        let button =
+            egui::Rect::from_center_size(center + Vec2::new(0.0, 64.0), Vec2::new(134.0, 36.0));
+        painter.rect_filled(button, 9.0, accent);
+        painter.text(
+            button.center(),
+            egui::Align2::CENTER_CENTER,
+            "Choose files",
+            theme::semibold(14.0),
+            Color32::WHITE,
+        );
+        tags.paint(painter, visuals, center + Vec2::new(0.0, 105.0));
 
         if response
             .on_hover_cursor(egui::CursorIcon::PointingHand)

@@ -248,3 +248,38 @@ fn format_menu_grows_with_its_rows() {
     let gap = at("AVIF").left() - at("PNG").right();
     assert!(gap > 23.0, "the HDR format segments are squeezed");
 }
+
+#[test]
+fn star_count_shows_only_while_pointed_at() {
+    for size in SIZES {
+        let ctx = egui::Context::default();
+        let mut app = app(&ctx);
+        app.stars = Some(12345);
+        let closed = draw(&mut app, &ctx, size);
+        assert!(!shows(&closed, "12345"));
+        let credit = |drawn: &[Drawn]| {
+            let text = drawn.iter().find(|d| d.text == "by snake.tech");
+            text.expect("the credit is drawn").rect
+        };
+
+        let logo = Pos2::new(MARGIN + 13.0, size[1] - MARGIN - 13.0);
+        frame(&mut app, &ctx, size, vec![Event::PointerMoved(logo)]);
+        let open = draw(&mut app, &ctx, size);
+        assert_fits(&open, size);
+        assert_eq!(credit(&open), credit(&closed));
+        let count = open.iter().find(|d| d.text == "12345");
+        let count = count.expect("the count is drawn").rect;
+        assert!(!count.intersects(credit(&open)));
+
+        // Moving on to the count keeps it there; leaving hides it.
+        let on_count = Event::PointerMoved(count.center());
+        frame(&mut app, &ctx, size, vec![on_count]);
+        assert!(shows(&draw(&mut app, &ctx, size), "12345"));
+        frame(&mut app, &ctx, size, vec![Event::PointerGone]);
+        assert!(!shows(&draw(&mut app, &ctx, size), "12345"));
+        // Where the count was, nothing opens it.
+        let on_count = Event::PointerMoved(count.center());
+        frame(&mut app, &ctx, size, vec![on_count]);
+        assert!(!shows(&draw(&mut app, &ctx, size), "12345"));
+    }
+}

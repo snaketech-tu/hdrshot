@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Screenshots, the HDR viewer with its crop view, and folder watching
+  moved out of the `hdrshot-core` library into a new one,
+  `hdrshot-platform`, so the conversion library has no Windows- or
+  macOS-specific parts. The app and the command line work as before. For
+  users of the `hdrshot-core` crate: `capture`, `view`, `watch`,
+  `diagnostics` and `crop_frame` are now in `hdrshot-platform`;
+  `capture::lexical` is now `hdrshot_core::lexical`, and
+  `capture::fresh` is now `hdrshot_core::fresh`.
+
+## [2.12.0] - 2027-01-02
+
 ### Added
 
 - **Copy a region** without saving it: a third shortcut, off at first, puts
@@ -19,20 +32,24 @@
 - The wait before a screenshot can be set in milliseconds in the app, as
   `--delay` already could with fractions of a second.
 - The shutter sound can be a WAV file of your own (`--shutter-sound-file`).
+- A link to hdrshot on GitHub in the desktop app's footer. Point at it to see
+  how many stars the project has. The browser version's link shows the count
+  too.
 
 ### Changed
 
-- Screenshots, the HDR viewer with its crop view, and folder watching
-  moved out of the `hdrshot-core` library into a new one,
-  `hdrshot-platform`, so the conversion library has no Windows- or
-  macOS-specific parts. The app and the command line work as before. For
-  users of the `hdrshot-core` crate: `capture`, `view`, `watch`,
-  `diagnostics` and `crop_frame` are now in `hdrshot-platform`;
-  `capture::lexical` is now `hdrshot_core::lexical`, and
-  `capture::fresh` is now `hdrshot_core::fresh`.
+- The Screenshots tab keeps the thumbnails of about the last 500 screenshots
+  you looked at on disk, so they show faster when you come back to it or
+  restart hdrshot.
+- The desktop app's drop area has a **Choose files** button. The browser
+  version has a larger one, and names its output, resolution and destination
+  menus.
+- A larger, clearer camera icon on the screenshot button.
 
 ### Fixed
 
+- The browser version works in browsers that can't save to a folder,
+  such as Firefox. It stopped while loading, so nothing could be converted.
 - `hdrshot --capture` moves the screenshot's JPEG XR file to the Recycle Bin
   once converted again, instead of leaving it and exiting with code 1.
 - SDR pictures of screenshots taken with HDR on are no longer too bright
