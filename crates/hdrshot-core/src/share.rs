@@ -55,8 +55,7 @@ const SHOT_TO_COPY_FOR: std::time::Duration = std::time::Duration::from_hours(1)
 
 /// The temporary folder for a screenshot taken only for copying. Clears out
 /// any left there.
-#[cfg_attr(not(windows), allow(dead_code, reason = "used by the Windows capture"))]
-pub(crate) fn shot_to_copy_dir() -> PathBuf {
+pub fn shot_to_copy_dir() -> PathBuf {
     let dir = private_temp_dir("hdrshot-region-copy");
     for file in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
         let old = file
@@ -287,6 +286,16 @@ pub fn megabytes(bytes: u64) -> String {
 mod tests {
     use super::*;
 
+    /// Held by tests that write the clipboard file: each write empties its
+    /// folder, so another test's file could vanish before it is read.
+    static CLIPBOARD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn clipboard_lock() -> std::sync::MutexGuard<'static, ()> {
+        CLIPBOARD_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     #[test]
     fn clipboard_names_stay_in_their_folder() {
         assert_eq!(file_name_only("../../escape.png").unwrap(), "escape.png");
@@ -358,6 +367,7 @@ mod tests {
 
     #[test]
     fn a_shot_only_for_copying_is_deleted_once_copied() {
+        let _lock = clipboard_lock();
         let dir = std::env::temp_dir().join(format!("hdrshot-copy-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let shot = dir.join("Game.jxr");
@@ -403,6 +413,7 @@ mod tests {
 
     #[test]
     fn clipboard_file_strips_cicp_from_hdr_only() {
+        let _lock = clipboard_lock();
         let mut png = Vec::new();
         let image = decode(&std::fs::read(FIXTURE).unwrap()).unwrap();
         let options = ConvertOptions::default();

@@ -6,9 +6,10 @@
 
 use std::time::Duration;
 
+use hdrshot_core::share;
+use hdrshot_platform::capture;
 #[cfg(windows)]
-use hdrshot_core::capture::HotkeyKind;
-use hdrshot_core::{capture, share};
+use hdrshot_platform::capture::HotkeyKind;
 use screenshot::{Area, Shortcut, Taken, Target};
 
 use super::{
@@ -1270,7 +1271,8 @@ fn saved_note(shot: &screenshot::Shot, after: AfterShot, copy: CopyKind, convert
     }
 }
 
-use hdrshot_core::capture::{Folder, lexical};
+use hdrshot_core::lexical;
+use hdrshot_platform::capture::Folder;
 
 #[cfg(test)]
 mod tests {

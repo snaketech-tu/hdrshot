@@ -23,6 +23,7 @@ cargo run --release -p hdrshot -- --help
 | Crate | Purpose |
 | --- | --- |
 | `crates/hdrshot-core` | Decoding, color conversion and encoding (library) |
+| `crates/hdrshot-platform` | Screenshots, the HDR viewer and folder watching (library) |
 | `crates/hdrshot-cli` | `hdrshot` command-line tool |
 | `crates/hdrshot-gui` | Desktop app with drag-and-drop (egui) |
 | `crates/egui-software-backend` | CPU renderer for the desktop app |
@@ -59,7 +60,8 @@ wherever it makes sense on a command line. Add a row for it to
 [docs/feature-parity.md](docs/feature-parity.md), or a reason in its
 "Only on one side" table. Tests in both crates fail when a command-line
 option or a saved app setting is missing from that file. Code both sides
-share, such as screenshot capture, lives in `hdrshot-core`.
+share lives in a library: conversion in `hdrshot-core`, and screenshot
+capture, the HDR viewer and folder watching in `hdrshot-platform`.
 
 ## Before opening a pull request
 

@@ -6,8 +6,8 @@
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use egui::{Pos2, Rect};
-use hdrshot_core::crop_frame::{self, Area, Drag, Grip, Shape as Aspect};
-use hdrshot_core::view::{self, ViewOptions};
+use hdrshot_platform::crop_frame::{self, Area, Drag, Grip, Shape as Aspect};
+use hdrshot_platform::view::{self, ViewOptions};
 
 use super::{
     App, AppEvent, Color32, ConvertOptions, Outputs, PathBuf, Sense, Vec2, previews, theme,

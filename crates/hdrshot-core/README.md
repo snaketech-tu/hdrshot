@@ -34,4 +34,8 @@ and turns such a panic into an error. It installs a panic hook for this the
 first time it reads an AVIF; after a damaged one, don't replace the panic hook
 (`std::panic::set_hook` or `take_hook`), as that would wait forever.
 
+Screenshots, the full-screen HDR viewer and folder watching, which hdrshot's
+desktop app and command line share, are in
+[hdrshot-platform](https://crates.io/crates/hdrshot-platform).
+
 Licensed under Apache-2.0.

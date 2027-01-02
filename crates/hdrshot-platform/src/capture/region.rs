@@ -157,7 +157,7 @@ pub fn fill_preview(pixels: &[[u16; 4]], white: f32, bright: &mut [u32], dim: &m
     const STEPS: usize = 4096;
     let table: Vec<u8> = (0..STEPS)
         .map(|i| {
-            let v = crate::color::srgb_encode(i as f32 / (STEPS - 1) as f32);
+            let v = hdrshot_core::color::srgb_encode(i as f32 / (STEPS - 1) as f32);
             (v * 255.0).round() as u8
         })
         .collect();
@@ -278,7 +278,7 @@ pub mod imp {
     use crate::capture::{
         Area, Frame, Options, Rect, Screen, Taken, check_folder, stitch, union, window_area,
     };
-    use crate::color::SCRGB_WHITE_NITS;
+    use hdrshot_core::color::SCRGB_WHITE_NITS;
 
     /// A screen in the overlay.
     struct Part {

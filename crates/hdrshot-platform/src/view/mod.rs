@@ -19,8 +19,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::color::SCRGB_WHITE_NITS;
-use crate::{InputOptions, SdrOptions};
+use hdrshot_core::color::SCRGB_WHITE_NITS;
+use hdrshot_core::{InputOptions, SdrOptions};
 
 #[cfg_attr(
     not(any(windows, target_os = "macos")),
@@ -74,7 +74,7 @@ pub struct Cropped {
 
 impl Cropped {
     /// The pixels to cut from the image the viewer showed.
-    pub fn crop(&self) -> crate::Crop {
+    pub fn crop(&self) -> hdrshot_core::Crop {
         crate::crop_frame::scaled_crop(
             self.frame,
             (self.size.0 as f32, self.size.1 as f32),
@@ -225,7 +225,7 @@ pub fn files_to_show(paths: &[PathBuf]) -> Vec<PathBuf> {
             let mut found: Vec<PathBuf> = entries
                 .flatten()
                 .map(|e| e.path())
-                .filter(|p| p.is_file() && crate::is_supported(p))
+                .filter(|p| p.is_file() && hdrshot_core::is_supported(p))
                 .collect();
             found.sort();
             files.extend(found);

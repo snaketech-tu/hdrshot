@@ -739,7 +739,7 @@ mod tests {
         let taken = PathBuf::from("shots/Game 2026-11-28 09-05-02.jxr");
         let there_before = PathBuf::from("shots/Game 2026-11-27 10-00-00.jxr");
         let batch = [taken.clone(), there_before.clone()];
-        let place = hdrshot_core::capture::lexical;
+        let place = hdrshot_core::lexical;
         let mut captured = [place(&taken)].into();
         let originals = Originals::of_screenshots(&batch, false, &mut captured);
         assert!(originals.goes(&taken));

@@ -77,7 +77,7 @@ impl Originals {
     /// Those in `captured`, the screenshots hdrshot just took, go unless
     /// `keep`, and leave `captured`: each is only in one batch, so
     /// converted again, even after a stopped batch, it stays. They are
-    /// told by their exact [`hdrshot_core::capture::lexical`] path: when
+    /// told by their exact [`hdrshot_core::lexical`] path: when
     /// unsure, the original stays.
     pub fn of_screenshots<'a>(
         files: impl IntoIterator<Item = &'a PathBuf>,
@@ -86,7 +86,7 @@ impl Originals {
     ) -> Self {
         let mut these = std::collections::HashSet::new();
         for file in files {
-            if captured.remove(&hdrshot_core::capture::lexical(file)) {
+            if captured.remove(&hdrshot_core::lexical(file)) {
                 these.insert(file.clone());
             }
         }

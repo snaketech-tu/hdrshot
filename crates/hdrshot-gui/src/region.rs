@@ -1,9 +1,9 @@
 //! Region screenshots, as the app takes them: the overlay and the saving
-//! are in `hdrshot_core::capture::region`, shared with the command line.
+//! are in `hdrshot_platform::capture::region`, shared with the command line.
 
 use std::time::Duration;
 
-pub(crate) use hdrshot_core::capture::region::{showing, take};
+pub(crate) use hdrshot_platform::capture::region::{showing, take};
 
 use crate::screenshot::{Options, Taken};
 

@@ -7,7 +7,7 @@
 //! the pointer smoothly; [`pixels`] rounds them to the [`Crop`] that is
 //! cut.
 
-use crate::Crop;
+use hdrshot_core::Crop;
 
 /// A rectangle: left, top, right and bottom edges.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

@@ -39,8 +39,22 @@ node --test web/tests/*.test.mjs
 Every feature or setting goes into both the desktop app and the CLI in the
 same pull request, wherever it makes sense on a command line, with a row in
 [docs/feature-parity.md](docs/feature-parity.md). Tests fail when a CLI
-option or a saved app setting is missing from that file. Shared code, such
-as screenshot capture, belongs in `hdrshot-core`.
+option or a saved app setting is missing from that file. Code both share
+belongs in a library (see below), not in either of them.
+
+## Crates
+
+- `hdrshot-core` is the conversion library: reading, color and writing.
+  It is also the browser version, so it stays free of platform code:
+  no Windows or macOS APIs, no screen capture or viewer windows, no
+  folder watching.
+- `hdrshot-platform` holds what only the desktop app and the CLI use:
+  screenshot capture (`capture`), the full-screen HDR viewer and its crop
+  view (`view`, `crop_frame`), folder watching (`watch`) and the bug
+  report details (`diagnostics`). It depends on `hdrshot-core`, never the
+  other way round. A screenshot's picture is handed to
+  `hdrshot_core::fresh`, so that converting it right away doesn't decode
+  the file just saved.
 
 ## Output rules
 
@@ -73,7 +87,10 @@ as screenshot capture, belongs in `hdrshot-core`.
   or adding one means updating all of these; a test in `update.rs` reads
   `release.yml`.
 - Releases are made by running the Release workflow with a tag name. It
-  publishes the downloads and the crates on crates.io, then the browser
+  publishes the downloads and the crates on crates.io (in dependency
+  order, listed in the `crates-io` job; a new published crate goes into
+  that list and needs its first version published by hand, as crates.io
+  Trusted Publishing can only be set up for a crate that exists), then the browser
   version is deployed from the same commit.
   Release notes come from `CHANGELOG.md`, so user-visible changes need an
   entry under `[Unreleased]`.

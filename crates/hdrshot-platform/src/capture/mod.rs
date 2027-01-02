@@ -15,8 +15,10 @@ use std::path::PathBuf;
 
 use rayon::prelude::*;
 
+use hdrshot_core::color::sdr_byte;
+use hdrshot_core::lexical;
+
 pub mod controller;
-pub mod fresh;
 pub mod history;
 mod playstation;
 pub mod region;
@@ -91,7 +93,7 @@ pub struct Options {
     pub delay: std::time::Duration,
     /// Keep the JPEG XR files once converted, in an `originals` folder
     /// inside the folder the screenshot's images go to (see
-    /// [`crate::ConvertOptions::originals_folder`]). Otherwise they are
+    /// [`hdrshot_core::ConvertOptions::originals_folder`]). Otherwise they are
     /// saved next to the images and deleted once converted.
     pub keep_originals: bool,
     /// Let the user pick a region on the screen as it goes on, rather than
@@ -100,7 +102,7 @@ pub struct Options {
     pub live_region: bool,
     /// Take region screenshots only for copying: the file goes to a
     /// temporary folder instead of `folder`, and
-    /// [`crate::share::copy_shot`] makes the copy and deletes it.
+    /// [`hdrshot_core::share::copy_shot`] makes the copy and deletes it.
     pub clipboard_only: bool,
 }
 
@@ -233,29 +235,6 @@ impl Folder {
             .is_some_and(|e| e.eq_ignore_ascii_case("jxr"))
             && self.holds(path)
     }
-}
-
-/// `path` spelled so that two spellings of one file are equal, from its
-/// text alone: absolute, without `.` and `..`, and on Windows, where names
-/// are the same in any case, in lower case.
-pub fn lexical(path: &std::path::Path) -> PathBuf {
-    use std::path::{Component, PathBuf};
-    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    let mut clean = PathBuf::new();
-    for part in absolute.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                clean.pop();
-            }
-            part @ (Component::Prefix(_) | Component::RootDir | Component::Normal(_)) => {
-                clean.push(part);
-            }
-        }
-    }
-    #[cfg(windows)]
-    let clean = PathBuf::from(clean.to_string_lossy().to_lowercase());
-    clean
 }
 
 /// A path as Windows resolves it, `\\?\C:\…` or `\\?\UNC\server\…`, as
@@ -502,7 +481,7 @@ pub struct Frame {
     /// Whether the screen showed HDR (see [`Shot::hdr`]).
     pub hdr: bool,
     /// The brightness of SDR white on the HDR screen, in nits, if Windows
-    /// said (see [`crate::ScRgbImage::screen_white`]).
+    /// said (see [`hdrshot_core::ScRgbImage::screen_white`]).
     pub sdr_white: Option<f32>,
 }
 
@@ -544,7 +523,7 @@ impl Frame {
             .filter_map(|(s, _)| s.sdr_white)
             .reduce(f32::max);
         let Some(white) = self.sdr_white else { return };
-        let scale = white / crate::color::SCRGB_WHITE_NITS;
+        let scale = white / hdrshot_core::color::SCRGB_WHITE_NITS;
         for (_, part) in shown().filter(|(s, _)| !s.hdr) {
             let x = (part.left - self.left) as usize;
             let y = (part.top - self.top) as usize;
@@ -605,13 +584,6 @@ impl Frame {
             .flat_map_iter(|&[r, g, b, _]| [sdr_byte(b), sdr_byte(g), sdr_byte(r)])
             .collect()
     }
-}
-
-/// A half float of the screen as an 8-bit sRGB value.
-pub(crate) fn sdr_byte(half: u16) -> u8 {
-    let linear = half::f16::from_bits(half).to_f32();
-    // Clamped to 0..1 first, so the cast can't overflow.
-    (crate::color::srgb_encode(linear) * 255.0).round() as u8
 }
 
 /// The smallest rectangle that holds all of `rects`; `None` without any.
@@ -774,7 +746,7 @@ pub fn shot_folder(options: &Options, game: &str, (year, month): (u16, u16)) -> 
         folder.push(month_folder(year, month));
     }
     if options.keep_originals {
-        folder.push(crate::ORIGINALS_FOLDER);
+        folder.push(hdrshot_core::ORIGINALS_FOLDER);
     }
     folder
 }
@@ -1082,12 +1054,12 @@ pub mod imp {
     /// The shutter sounds once the folder is there, before the file is
     /// encoded, so it comes right away but not for a capture that can't
     /// be kept. The frame is then kept in memory for converting the
-    /// screenshot (see `fresh`).
+    /// screenshot (see `hdrshot_core::fresh`).
     pub fn save(frame: Frame, options: &Options, game: String, area: Area) -> Result<Shot, String> {
         // SAFETY: fills a plain struct.
         let now = unsafe { GetLocalTime() };
         let folder = &if options.clipboard_only {
-            crate::share::shot_to_copy_dir()
+            hdrshot_core::share::shot_to_copy_dir()
         } else {
             shot_folder(options, &game, (now.wYear, now.wMonth))
         };
@@ -1135,7 +1107,16 @@ pub mod imp {
             format!("Couldn't save the screenshot: {e}")
         })?;
         let hdr = frame.hdr;
-        super::fresh::keep(&path, frame);
+        hdrshot_core::fresh::keep(
+            &path,
+            hdrshot_core::fresh::Picture {
+                width: frame.width,
+                height: frame.height,
+                pixels: frame.pixels,
+                hdr,
+                sdr_white: frame.sdr_white,
+            },
+        );
         Ok(Shot {
             path,
             game,
@@ -1517,7 +1498,7 @@ pub mod imp {
             let sdr_white = hdr
                 .then(|| super::region::imp::sdr_white(monitor))
                 .flatten()
-                .map(|white| white * crate::color::SCRGB_WHITE_NITS);
+                .map(|white| white * hdrshot_core::color::SCRGB_WHITE_NITS);
             let rotation = match duplication.GetDesc().Rotation {
                 DXGI_MODE_ROTATION_ROTATE90 => Rotation::Cw90,
                 DXGI_MODE_ROTATION_ROTATE180 => Rotation::Cw180,
@@ -1796,7 +1777,10 @@ pub mod imp {
                 PROPVAR_CHANGE_FLAGS(0),
                 VT_LPWSTR,
             )?;
-            let name = HSTRING::from(crate::screen_white::wic_query());
+            let name = HSTRING::from(format!(
+                "/ifd/xmp/{{wstr={}}}:SdrWhite",
+                hdrshot_core::SCREEN_WHITE_NAMESPACE
+            ));
             encode
                 .GetMetadataQueryWriter()?
                 .SetMetadataByName(&name, &raw const value)
@@ -1806,6 +1790,10 @@ pub mod imp {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        /// Held by tests that save screenshots, as the pictures kept in
+        /// memory for them (`hdrshot_core::fresh`) are shared.
+        static KEPT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
         /// Windows' encoder writes a file that hdrshot reads back as the
         /// same HDR picture.
@@ -1841,7 +1829,7 @@ pub mod imp {
                 std::env::temp_dir().join(format!("hdrshot-shot-{}.jxr", std::process::id()));
             save_jxr(&frame, &path).unwrap();
             let bytes = std::fs::read(&path).unwrap();
-            let image = crate::decode::decode(&bytes).unwrap();
+            let image = hdrshot_core::decode::decode(&bytes).unwrap();
             let _ = std::fs::remove_file(&path);
             assert_eq!((image.width, image.height), (16, 8));
             assert_eq!(image.screen_white, Some(416.0));
@@ -1859,13 +1847,13 @@ pub mod imp {
         fn sdr_of_a_screenshot_is_the_desktop() {
             // SAFETY: initializes COM for this test thread.
             let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-            let _lock = crate::capture::fresh::TEST_LOCK
+            let _lock = KEPT_LOCK
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let gray = |i: usize| (i % 256) as u8;
             let pixels = (0..64 * 16)
                 .map(|i| {
-                    let linear = crate::color::srgb_decode(f32::from(gray(i)) / 255.0);
+                    let linear = hdrshot_core::color::srgb_decode(f32::from(gray(i)) / 255.0);
                     let half = half::f16::from_f32(linear * 3.0).to_bits();
                     [half, half, half, HALF_ONE]
                 })
@@ -1887,15 +1875,19 @@ pub mod imp {
             let path = save(frame, &options, "Sdr".to_owned(), Area::Screen)
                 .unwrap()
                 .path;
-            let input = crate::InputOptions::default();
+            let input = hdrshot_core::InputOptions::default();
             let images = [
-                crate::input::decode_file(&path, &input).unwrap(),
-                crate::capture::fresh::image(&path).unwrap(),
+                hdrshot_core::input::decode_file(&path, &input).unwrap(),
+                hdrshot_core::fresh::image(&path).unwrap(),
             ];
             let _ = std::fs::remove_dir_all(&dir);
             for image in images {
-                let levels = crate::light_levels(&image);
-                let rgb = crate::encode::sdr_rgb8(&image, &levels, &crate::SdrOptions::default());
+                let levels = hdrshot_core::light_levels(&image);
+                let rgb = hdrshot_core::encode::sdr_rgb8(
+                    &image,
+                    &levels,
+                    &hdrshot_core::SdrOptions::default(),
+                );
                 let want: Vec<u8> = (0..64 * 16).flat_map(|i| [gray(i); 3]).collect();
                 assert_eq!(rgb, want);
             }
@@ -1908,7 +1900,7 @@ pub mod imp {
         /// the kept picture is that SDR picture too.
         #[test]
         fn kept_picture_is_the_saved_file() {
-            let _lock = crate::capture::fresh::TEST_LOCK
+            let _lock = KEPT_LOCK
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             kept_picture_matches(true);
@@ -1949,8 +1941,8 @@ pub mod imp {
             let path = save(frame, &options, "Kept".to_owned(), Area::Screen)
                 .unwrap()
                 .path;
-            let decoded = crate::decode::decode(&std::fs::read(&path).unwrap()).unwrap();
-            let kept = crate::capture::fresh::image(&path).unwrap();
+            let decoded = hdrshot_core::decode::decode(&std::fs::read(&path).unwrap()).unwrap();
+            let kept = hdrshot_core::fresh::image(&path).unwrap();
             let _ = std::fs::remove_dir_all(&dir);
             assert_eq!((kept.width, kept.height), (decoded.width, decoded.height));
             assert_eq!(kept.alpha, decoded.alpha);

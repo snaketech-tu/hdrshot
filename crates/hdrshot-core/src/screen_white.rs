@@ -8,8 +8,9 @@
 //! of it, still tells once the JPEG XR file is gone.
 
 /// The XMP namespace of hdrshot's own property, which is plain text near
-/// the start of every format that carries it.
-const NAMESPACE: &str = "https://github.com/snaketech-tu/hdrshot/ns/";
+/// the start of every format that carries it. Screenshots write it into
+/// their JPEG XR file's metadata as `SdrWhite` in this namespace.
+pub const NAMESPACE: &str = "https://github.com/snaketech-tu/hdrshot/ns/";
 
 /// How far into a file [`read`] looks.
 const HEAD: usize = 64 * 1024;
@@ -52,12 +53,6 @@ pub(crate) fn exif(white: f32) -> Vec<u8> {
     tiff.extend(0u32.to_le_bytes());
     tiff.extend(xmp.as_bytes());
     tiff
-}
-
-/// Windows' name for the property in a JPEG XR file's metadata.
-#[cfg(windows)]
-pub(crate) fn wic_query() -> String {
-    format!("/ifd/xmp/{{wstr={NAMESPACE}}}:SdrWhite")
 }
 
 /// The SDR white in nits that the file in `bytes` carries, if it does.
