@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 
 use super::THUMB_BOX;
 
-/// How many tiles are kept, about 170 MB of them.
+/// How many tiles are kept: about 170 MB of 16:9 ones, 300 MB of square ones.
 const LIMIT: usize = 512;
 const TRIM_EVERY: usize = 32;
 /// After this long, a tile still being written was left by a copy of
@@ -130,38 +130,57 @@ fn save(file: &Path, key: u64, image: &egui::ColorImage) {
     let _ = crate::storage::write_atomic(file, &bytes);
 }
 
-pub(super) fn load(
-    dir: Option<&Path>,
-    path: &Path,
-    decode: impl FnOnce() -> Option<egui::ColorImage>,
-) -> Option<egui::ColorImage> {
-    let Some((dir, stamp)) = dir.zip(key(path)) else {
-        return decode();
-    };
-    let file = tile_file(dir, path);
-    if let Some(image) = read(&file, stamp) {
-        touch(&file);
-        return Some(image);
-    }
-    let image = decode()?;
-    if hdrshot_core::share::create_private_dir(dir).is_ok() && key(path) == Some(stamp) {
-        static SAVED: AtomicUsize = AtomicUsize::new(0);
-        save(&file, stamp, &image);
-        if SAVED
-            .fetch_add(1, Ordering::Relaxed)
-            .is_multiple_of(TRIM_EVERY)
-        {
-            trim(dir, LIMIT);
-        }
-    }
-    Some(image)
+/// The tiles on disk, shared by the loader's threads.
+pub(super) struct Cache {
+    dir: Option<PathBuf>,
+    limit: usize,
+    /// How many tiles were saved since it was opened.
+    saved: AtomicUsize,
 }
 
-pub(super) fn forget(paths: &[PathBuf]) {
-    if let Some(dir) = directory() {
-        for path in paths {
-            let _ = fs::remove_file(tile_file(&dir, path));
+impl Cache {
+    pub(super) fn open() -> Self {
+        Self::at(directory(), LIMIT)
+    }
+
+    const fn at(dir: Option<PathBuf>, limit: usize) -> Self {
+        Self {
+            dir,
+            limit,
+            saved: AtomicUsize::new(0),
         }
+    }
+
+    /// The tile of the image `path`, from `decode` if it isn't on disk.
+    pub(super) fn load(
+        &self,
+        path: &Path,
+        decode: impl FnOnce() -> Option<egui::ColorImage>,
+    ) -> Option<egui::ColorImage> {
+        let Some((dir, stamp)) = self.dir.as_deref().zip(key(path)) else {
+            return decode();
+        };
+        let file = tile_file(dir, path);
+        if let Some(image) = read(&file, stamp) {
+            touch(&file);
+            return Some(image);
+        }
+        let image = decode()?;
+        if hdrshot_core::share::create_private_dir(dir).is_ok() && key(path) == Some(stamp) {
+            save(&file, stamp, &image);
+            let saved = self.saved.fetch_add(1, Ordering::Relaxed);
+            if saved.is_multiple_of(TRIM_EVERY) {
+                trim(dir, self.limit);
+            }
+        }
+        Some(image)
+    }
+}
+
+/// Deletes the tiles of `paths`, which were deleted.
+pub(super) fn forget(dir: &Path, paths: &[PathBuf]) {
+    for path in paths {
+        let _ = fs::remove_file(tile_file(dir, path));
     }
 }
 
@@ -173,12 +192,13 @@ mod tests {
     fn reuses_tiles_and_recovers_from_changes_and_corruption() {
         let dir = std::env::temp_dir().join(format!("hdrshot-tiles-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
+        let cache = Cache::at(Some(dir.clone()), LIMIT);
         let path = dir.join("shot");
         fs::write(&path, b"first").unwrap();
         let tile = egui::ColorImage::from_rgba_unmultiplied([1, 1], &[150, 100, 25, 128]);
-        let load_tile = || load(Some(&dir), &path, || Some(tile.clone()));
+        let load_tile = || cache.load(&path, || Some(tile.clone()));
         load_tile().unwrap();
-        let hit = || load(Some(&dir), &path, || None);
+        let hit = || cache.load(&path, || None);
         assert_eq!(hit().unwrap().pixels(), tile.pixels());
         fs::write(&path, b"replacement").unwrap();
         assert!(hit().is_none());
@@ -197,17 +217,42 @@ mod tests {
     }
 
     #[test]
+    fn stays_bounded_and_forgets_deleted_files() {
+        let dir = std::env::temp_dir().join(format!("hdrshot-bound-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let cache = Cache::at(Some(dir.clone()), 10);
+        let tile = egui::ColorImage::from_rgba_unmultiplied([1, 1], &[150, 100, 25, 255]);
+        let paths: Vec<_> = (0..100).map(|i| dir.join(format!("shot {i}"))).collect();
+        for path in &paths {
+            fs::write(path, b"shot").unwrap();
+            cache.load(path, || Some(tile.clone())).unwrap();
+        }
+        let tiles = || paths.iter().filter(|p| tile_file(&dir, p).exists()).count();
+        assert!(
+            (10..10 + TRIM_EVERY).contains(&tiles()),
+            "{} tiles",
+            tiles()
+        );
+        let last = &paths[99];
+        assert!(cache.load(last, || None).is_some());
+        forget(&dir, std::slice::from_ref(last));
+        assert!(cache.load(last, || None).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn keeps_the_tiles_used_last() {
         let dir = std::env::temp_dir().join(format!("hdrshot-trim-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
+        let cache = Cache::at(Some(dir.clone()), LIMIT);
         let tile = egui::ColorImage::from_rgba_unmultiplied([1, 1], &[150, 100, 25, 255]);
         let paths: Vec<_> = (0..40).map(|i| dir.join(format!("shot {i}"))).collect();
-        let hit = |path: &PathBuf| load(Some(&dir), path, || None).is_some();
+        let hit = |path: &PathBuf| cache.load(path, || None).is_some();
         let hour = Duration::from_hours(1);
         let start = SystemTime::now() - 100 * hour;
         for (path, i) in paths.iter().zip(0..) {
             fs::write(path, b"shot").unwrap();
-            load(Some(&dir), path, || Some(tile.clone())).unwrap();
+            cache.load(path, || Some(tile.clone())).unwrap();
             let file = fs::File::options().write(true).open(tile_file(&dir, path));
             file.unwrap().set_modified(start + i * hour).unwrap();
         }

@@ -661,12 +661,13 @@ impl Loader {
     fn new(ctx: &egui::Context) -> Self {
         let queue = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
         let (sender, done) = channel();
+        let cache = Arc::new(cache::Cache::open());
         for _ in 0..DECODERS {
             let (queue, sender, ctx) = (queue.clone(), sender.clone(), ctx.clone());
+            let cache = Arc::clone(&cache);
             std::thread::spawn(move || {
-                let dir = cache::directory();
                 while let Some(path) = next_wanted(&queue) {
-                    let image = cache::load(dir.as_deref(), &path, || {
+                    let image = cache.load(&path, || {
                         hdrshot_core::preview(&path, &Default::default(), THUMB_BOX, THUMB_BOX)
                             .ok()
                             .map(|preview| previews::sdr_image(&preview, &SdrOptions::default()))
@@ -1320,8 +1321,10 @@ impl App {
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let result = ::trash::delete_all(&files).map_err(|e| e.to_string());
-            if result.is_ok() {
-                cache::forget(&files);
+            if result.is_ok()
+                && let Some(dir) = cache::directory()
+            {
+                cache::forget(&dir, &files);
             }
             let _ = sender.send((first, result));
             ctx.request_repaint();
