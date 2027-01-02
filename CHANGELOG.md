@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.12.0] - 2027-01-02
+
 ### Added
 
 - **Copy a region** without saving it: a third shortcut, off at first, puts
