@@ -515,8 +515,13 @@ pub fn capture_button(ui: &mut egui::Ui, paint: icons::Icon) -> egui::Response {
         )
     };
     let ink = Color32::from_rgb(46, 36, 10);
-    ui.painter().rect_filled(rect, RADIUS, mix(fill, hover, t));
-    paint(ui.painter(), rect.shrink(8.0), ink);
+    let mut fill = mix(fill, hover, t);
+    if response.is_pointer_button_down_on() {
+        fill = mix(fill, ink, 0.15);
+    }
+    ui.painter().rect_filled(rect, RADIUS, fill);
+    // Larger than other buttons' icons, as it has more detail.
+    paint(ui.painter(), rect.shrink(6.0), ink);
     focus_ring(ui, &response, f32::from(RADIUS));
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -646,6 +651,19 @@ pub fn slide(ctx: &egui::Context, id: egui::Id, shown: bool) -> f32 {
         id,
         shown,
         motion(ctx, SLIDE),
+        egui::emath::easing::cubic_out,
+    )
+}
+
+/// How long the GitHub badge takes to open or close, in seconds.
+const REVEAL: f32 = 0.15;
+
+/// How far the widget `id` has opened to show more, from 0 to 1, easing out.
+pub fn reveal(ctx: &egui::Context, id: egui::Id, open: bool) -> f32 {
+    ctx.animate_bool_with_time_and_easing(
+        id,
+        open,
+        motion(ctx, REVEAL),
         egui::emath::easing::cubic_out,
     )
 }

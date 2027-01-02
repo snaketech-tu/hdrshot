@@ -684,7 +684,8 @@ function renderSettings() {
   }
   $("c-size").value = String(settings.max_height);
   const save = $("c-save");
-  save.querySelector('[value="folder"]').textContent = folder ? `Save to ${folder.name}` : "Save to a folder";
+  // Not in browsers that can't pick one.
+  if (canPickFolder) save.querySelector('[value="folder"]').textContent = folder ? `Save to ${folder.name}` : "Save to a folder";
   save.value = settings.save;
   $("s-format").value = String(settings.hdr_format);
   $("s-format-help").textContent = FORMAT_HELP[settings.hdr_format];
@@ -743,6 +744,32 @@ function escapeHtml(text) {
 // ---------------------------------------------------------------- wiring
 
 if (!canPickFolder) $("c-save").querySelector('[value="folder"]').remove();
+async function showStars() {
+  const valid = (count) => Number.isSafeInteger(count) && count >= 0;
+  const show = (count) => {
+    $("stars").textContent = count;
+    document.querySelector(".github-link").ariaLabel = `Star hdrshot on GitHub, ${count} ${count === 1 ? "star" : "stars"}`;
+  };
+  const cached = store.get("stars", null);
+  const last = valid(cached?.count) ? cached.count : null;
+  if (last !== null) show(last);
+  const age = Date.now() - cached?.time;
+  if (age >= 0 && age < 86400000) return;
+  // Failed tries count too: GitHub is asked once a day either way.
+  store.set("stars", { count: last, time: Date.now() });
+  try {
+    const response = await fetch("https://api.github.com/repos/snaketech-tu/hdrshot", { referrerPolicy: "no-referrer" });
+    if (!response.ok) return;
+    const { stargazers_count: count } = await response.json();
+    if (!valid(count)) return;
+    show(count);
+    store.set("stars", { count, time: Date.now() });
+  } catch {
+    // Keep the cached count or the "Star" invitation offline.
+  }
+}
+showStars();
+
 if (store.get("noticeHidden", false)) $("notice").hidden = true;
 $("notice-close").addEventListener("click", () => {
   $("notice").hidden = true;

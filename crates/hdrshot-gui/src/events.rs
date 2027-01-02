@@ -22,6 +22,7 @@ pub enum AppEvent {
     Copied(Copied),
     /// Saving a cropped image finished: what it saved, or why it failed.
     Cropped(Result<Outputs, String>),
+    Stars(Option<u32>),
     Update(UpdateMessage),
     #[cfg_attr(not(windows), allow(dead_code, reason = "the tray is Windows-only"))]
     Tray(TrayEvent),

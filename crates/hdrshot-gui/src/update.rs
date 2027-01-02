@@ -172,6 +172,21 @@ fn get(url: &str, accept: &str) -> Result<ureq::http::Response<ureq::Body>, ureq
     Err(ureq::Error::TooManyRedirects)
 }
 
+/// Fetch only the public repository metadata for the footer.
+pub fn stars() -> Option<u32> {
+    #[derive(Deserialize)]
+    struct Repository {
+        stargazers_count: u32,
+    }
+    let mut response = get(
+        "https://api.github.com/repos/snaketech-tu/hdrshot",
+        "application/vnd.github+json",
+    )
+    .ok()?;
+    let repo: Repository = response.body_mut().read_json().ok()?;
+    Some(repo.stargazers_count)
+}
+
 /// Asks GitHub for the published releases.
 pub fn check() -> Result<Checked, String> {
     check_since(CURRENT)
