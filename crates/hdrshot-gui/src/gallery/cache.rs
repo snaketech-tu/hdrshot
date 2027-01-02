@@ -1,14 +1,22 @@
-//! Local SDR tiles for the Screenshots view. Only the loader threads do I/O.
-//! Fixed slots cap disk use without a directory scan or a shared index.
+//! Local SDR tiles for the Screenshots view, one file for each screenshot.
+//! Only the loader threads do I/O. Past [`LIMIT`] the tiles used longest ago
+//! are deleted, checked every [`TRIM_EVERY`] new tiles.
 
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, SystemTime};
 
 use super::THUMB_BOX;
 
-const SLOTS: u64 = 512;
+/// How many tiles are kept, about 170 MB of them.
+const LIMIT: usize = 512;
+const TRIM_EVERY: usize = 32;
+/// After this long, a tile still being written was left by a copy of
+/// hdrshot that quit meanwhile.
+const ABANDONED: Duration = Duration::from_hours(1);
 const HEADER: usize = 8 + 4 + 4;
 const MAX_SIZE: usize = HEADER + 4 * THUMB_BOX as usize * THUMB_BOX as usize + 8;
 
@@ -32,11 +40,45 @@ pub(super) fn directory() -> Option<PathBuf> {
     Some(base.join("hdrshot").join("thumbnails"))
 }
 
-fn slot(dir: &Path, path: &Path) -> PathBuf {
-    dir.join(format!("{}.tile", hash(path) % SLOTS))
+fn tile_file(dir: &Path, path: &Path) -> PathBuf {
+    dir.join(format!("{:016x}.tile", hash(path)))
 }
 
-// Include the full path in the fingerprint so slot collisions only cost a miss.
+/// Notes that the tile `file` was used now, for [`trim`].
+fn touch(file: &Path) {
+    if let Ok(file) = fs::OpenOptions::new().write(true).open(file) {
+        let _ = file.set_modified(SystemTime::now());
+    }
+}
+
+/// Deletes the tiles used longest ago beyond `limit`, and files left
+/// half-written.
+fn trim(dir: &Path, limit: usize) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut tiles = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(used) = entry.metadata().and_then(|m| m.modified()) else {
+            continue;
+        };
+        match path.extension().and_then(|e| e.to_str()) {
+            Some("tile") => tiles.push((used, path)),
+            Some("tmp") if used.elapsed().is_ok_and(|age| age > ABANDONED) => {
+                let _ = fs::remove_file(path);
+            }
+            _ => {}
+        }
+    }
+    tiles.sort_unstable();
+    for (_, path) in &tiles[..tiles.len().saturating_sub(limit)] {
+        let _ = fs::remove_file(path);
+    }
+}
+
+// Include the full path in the fingerprint, so two paths with the same file
+// name only cost a miss.
 // Bump the version if the preview rendering or tile format changes.
 fn key(path: &Path) -> Option<u64> {
     let meta = fs::metadata(path).ok()?;
@@ -96,13 +138,21 @@ pub(super) fn load(
     let Some((dir, stamp)) = dir.zip(key(path)) else {
         return decode();
     };
-    let file = slot(dir, path);
+    let file = tile_file(dir, path);
     if let Some(image) = read(&file, stamp) {
+        touch(&file);
         return Some(image);
     }
     let image = decode()?;
     if hdrshot_core::share::create_private_dir(dir).is_ok() && key(path) == Some(stamp) {
+        static SAVED: AtomicUsize = AtomicUsize::new(0);
         save(&file, stamp, &image);
+        if SAVED
+            .fetch_add(1, Ordering::Relaxed)
+            .is_multiple_of(TRIM_EVERY)
+        {
+            trim(dir, LIMIT);
+        }
     }
     Some(image)
 }
@@ -110,7 +160,7 @@ pub(super) fn load(
 pub(super) fn forget(paths: &[PathBuf]) {
     if let Some(dir) = directory() {
         for path in paths {
-            let _ = fs::remove_file(slot(&dir, path));
+            let _ = fs::remove_file(tile_file(&dir, path));
         }
     }
 }
@@ -133,7 +183,7 @@ mod tests {
         fs::write(&path, b"replacement").unwrap();
         assert!(hit().is_none());
         load_tile().unwrap();
-        let file = slot(&dir, &path);
+        let file = tile_file(&dir, &path);
         let mut bytes = fs::read(&file).unwrap();
         bytes[HEADER] ^= 1;
         fs::write(&file, bytes).unwrap();
@@ -144,5 +194,36 @@ mod tests {
         assert!(hit().is_none());
         fs::remove_file(file).unwrap();
         fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn keeps_the_tiles_used_last() {
+        let dir = std::env::temp_dir().join(format!("hdrshot-trim-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let tile = egui::ColorImage::from_rgba_unmultiplied([1, 1], &[150, 100, 25, 255]);
+        let paths: Vec<_> = (0..40).map(|i| dir.join(format!("shot {i}"))).collect();
+        let hit = |path: &PathBuf| load(Some(&dir), path, || None).is_some();
+        let hour = Duration::from_hours(1);
+        let start = SystemTime::now() - 100 * hour;
+        for (path, i) in paths.iter().zip(0..) {
+            fs::write(path, b"shot").unwrap();
+            load(Some(&dir), path, || Some(tile.clone())).unwrap();
+            let file = fs::File::options().write(true).open(tile_file(&dir, path));
+            file.unwrap().set_modified(start + i * hour).unwrap();
+        }
+        // Each has its own tile; using the oldest one keeps it.
+        assert!(hit(&paths[0]));
+        let half_written = [dir.join(".old.tmp"), dir.join(".new.tmp")];
+        for file in &half_written {
+            fs::write(file, b"").unwrap();
+        }
+        let old = fs::File::options().write(true).open(&half_written[0]);
+        old.unwrap().set_modified(start).unwrap();
+        trim(&dir, 10);
+        let kept: Vec<_> = (0..40).filter(|&i| hit(&paths[i])).collect();
+        assert_eq!(kept, [vec![0], (31..40).collect()].concat());
+        assert_eq!(half_written.map(|f| f.exists()), [false, true]);
+        assert!(paths.iter().all(|p| p.exists()));
+        fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -25,8 +25,9 @@
 
 ### Changed
 
-- The Screenshots tab keeps its thumbnails on disk, so they show at once when
-  you come back to it or restart hdrshot.
+- The Screenshots tab keeps the thumbnails of about the last 500 screenshots
+  you looked at on disk, so they show faster when you come back to it or
+  restart hdrshot.
 - The desktop app's drop area has a **Choose files** button. The browser
   version has a larger one, and names its output, resolution and destination
   menus.

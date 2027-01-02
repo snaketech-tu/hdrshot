@@ -744,19 +744,24 @@ function escapeHtml(text) {
 
 if (!canPickFolder) $("c-save").querySelector('[value="folder"]').remove();
 async function showStars() {
+  const valid = (count) => Number.isSafeInteger(count) && count >= 0;
+  const show = (count) => {
+    $("stars").textContent = count;
+    document.querySelector(".github-link").ariaLabel = `Star hdrshot on GitHub, ${count} ${count === 1 ? "star" : "stars"}`;
+  };
   const cached = store.get("stars", null);
-  const label = $("stars");
-  if (Number.isSafeInteger(cached?.count) && cached.count >= 0) {
-    label.textContent = cached.count;
-    const age = Date.now() - cached.time;
-    if (age >= 0 && age < 86400000) return;
-  }
+  const last = valid(cached?.count) ? cached.count : null;
+  if (last !== null) show(last);
+  const age = Date.now() - cached?.time;
+  if (age >= 0 && age < 86400000) return;
+  // Failed tries count too: GitHub is asked once a day either way.
+  store.set("stars", { count: last, time: Date.now() });
   try {
     const response = await fetch("https://api.github.com/repos/snaketech-tu/hdrshot", { referrerPolicy: "no-referrer" });
     if (!response.ok) return;
     const { stargazers_count: count } = await response.json();
-    if (!Number.isSafeInteger(count) || count < 0) return;
-    label.textContent = count;
+    if (!valid(count)) return;
+    show(count);
     store.set("stars", { count, time: Date.now() });
   } catch {
     // Keep the cached count or the "Star" invitation offline.

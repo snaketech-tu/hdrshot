@@ -336,7 +336,9 @@ impl App {
         app.weekly_update_check();
         let cached = storage::load::<(u64, u32)>(STARS_KEY);
         app.stars = cached.map(|(_, count)| count);
-        if app.settings.update_check
+        // Store copies have no automatic checks to turn off.
+        if !msix::packaged()
+            && app.settings.update_check
             && cached.is_none_or(|(time, _)| {
                 update_ui::unix_now()
                     .checked_sub(time)
